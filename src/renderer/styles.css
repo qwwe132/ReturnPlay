@@ -80,8 +80,8 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .day-card-big { font-size: 26px; font-weight: 600; }
 .day-card-big small { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
 .day-card-stat { font-size: 12px; color: #c3c6cd; }
-.day-card .bars { display: flex; gap: 3px; height: 22px; align-items: flex-end; margin-top: 4px; }
-.day-card .bars i { flex: 1; max-width: 14px; background: #4b4e56; border-radius: 2px 2px 0 0; min-height: 3px; }
+.day-card .bars { display: flex; gap: 3px; height: 22px; align-items: flex-end; margin-top: 4px; width: 100%; align-self: stretch; }
+.day-card .bars i { flex: 1; min-width: 6px; max-width: 14px; background: #4b4e56; border-radius: 2px 2px 0 0; min-height: 3px; }
 .day-card .bars i.pvp { background: var(--accent); }
 .status { display: flex; gap: 6px; margin-left: auto; }
 .dot-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 8px; white-space: nowrap; }
