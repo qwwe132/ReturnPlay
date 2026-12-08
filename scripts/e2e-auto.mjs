@@ -2,8 +2,10 @@
 //   node scripts/e2e-auto.mjs            (먼저 npm run build)
 // 1) 앱은 게임 감시 모드로 켜지고 OBS 는 꺼져 있다
 // 2) 가짜 게임(FakeGame.exe)이 뜨면 앱이 OBS(fake-obs64.exe)를 --startreplaybuffer 로 실행 → 연결 → 감지 시작
-// 3) 교전이 감지되어 클립 대기 중일 때 게임을 끄면 → 감지 중지 + 대기 클립 즉시 저장 + 이번 판 클립 알림
-// 4) 게임을 다시 켜면 이미 켜진 OBS 에 연결만 하고 다시 실행하지 않는다
+// 3) 화면 기준 판: 대기로비(시계 멈춤)에선 판이 안 열리고, 본게임 시계가 움직이면 판 시작
+// 4) 교전 클립이 저장 대기 중일 때 결과 화면("나가기")이 뜨면 → 판 끝 + 대기 클립 즉시 저장 + 이번 판 클립 알림
+// 5) 게임을 끄지 않아도 다음 판이 따로 열린다 (가짜 OBS 가 로비→판→결과 화면을 반복)
+// 6) 게임을 끄면 열린 판은 'exit' 로 닫히고, 다시 켜면 이미 켜진 OBS 에 연결만 한다
 // 사용자 설정·시작 프로그램은 건드리지 않는다 (임시 CLIP_ASSIST_USER_DATA). 프로세스는 PID 로만 종료.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -107,9 +109,13 @@ const gen = spawnSync(
 sys.path.insert(0, r'${path.join(ROOT, 'detector', 'tests')}'); sys.path.insert(0, r'${path.join(ROOT, 'detector')}')
 import test_engine as T
 import os; os.makedirs(sys.argv[1], exist_ok=True)
-# 10초 평상시 → 5초 교전 → 1초 교전+사망 → 10초 사망 → 평상시 (2fps). 가짜 OBS 는 이 순서를 반복한다
-F = lambda **k: T.frame(**k)
-seq = [F()]*20 + [F(combat=True)]*10 + [F(combat=True, dead=True)]*2 + [F(dead=True)]*20 + [F()]*400
+# 2fps 한 판: 대기로비 10초(시계 00:00 멈춤) → 본게임(시계가 1초마다 줄어듦) 15초 평상시 → 5초 교전 → 1초 교전+사망
+# → 10초 사망 → 20초 평상시 → 결과 화면 6초(HUD 없음 + 나가기) → 검은 화면 5초. 가짜 OBS 는 이 순서를 반복한다 (= 연속 여러 판)
+clk = lambda i: f"{9 - i // 120:02d}:{59 - (i // 2) % 60:02d}"
+seq = [T.frame(clock="00:00") for _ in range(20)]
+live = [{}]*30 + [dict(combat=True)]*10 + [dict(combat=True, dead=True)]*2 + [dict(dead=True)]*20 + [{}]*40
+seq += [T.frame(clock=clk(i), **k) for i, k in enumerate(live)]
+seq += [T.frame(hud=False, exit=True)]*12 + [T.frame(hud=False)]*10
 for i, f in enumerate(seq): cv2.imwrite(f"{sys.argv[1]}/{i:04d}.png", cv2.cvtColor(f, cv2.COLOR_RGB2BGR))`,
     framesDir,
   ],
@@ -139,7 +145,7 @@ fs.writeFileSync(
       obsUrl: `ws://127.0.0.1:${OBS_PORT}`,
       obsPassword: '',
       preSeconds: 10,
-      postSeconds: 120, // 게임 종료 시점에 아직 저장 대기 중이도록 길게 → 종료 시 즉시 저장되는지 확인
+      postSeconds: 120, // 판 끝(결과 화면) 시점에 아직 저장 대기 중이도록 길게 → 판 끝에 즉시 저장되는지 확인
       maxClipSeconds: 120,
       hotkey: 'F9',
       outputDir: clipsDir,
@@ -258,29 +264,38 @@ if (PACKAGED) {
   if (!/detector\.exe/i.test(t.stdout ?? '')) finish(false, '설치본인데 detector.exe 가 실행되지 않음');
   log('✓ 묶인 detector.exe 로 감지 중');
 }
-await stage('교전 감지 → 클립 저장 대기', 90_000, (s) => {
+await stage('본게임 시계 → 판 시작 (진행 중 표시)', 60_000, (s) =>
+  s.games.length === 1 && s.games[0].endAt === null && s.auto.inMatch && /판 진행 중/.test(s.autoPill) ? s.autoPill : null,
+);
+await stage('교전 감지 → 클립 저장 대기', 60_000, (s) => {
   const p = s.pending.find((x) => x.engagements > 0);
   return p ? `저장까지 ${Math.round((p.saveAt - Date.now()) / 1000)}초 남음` : null;
 });
-
-log('가짜 게임 종료');
-killPid(game.pid);
-const ended = await stage('게임 종료 → 감지 중지 + 대기 클립 즉시 저장', 40_000, (s) =>
-  s.auto.phase === 'waiting' && !s.detector.running && s.pending.length === 0 && s.clips.some((c) => c.engagements > 0)
-    ? `${s.auto.message}, 감지 ${s.detector.running ? '켜짐' : '꺼짐'}`
+const ended = await stage('결과 화면 → 판 끝 + 대기 클립 즉시 저장', 60_000, (s) =>
+  s.games[0]?.endAt && !s.auto.inMatch && s.pending.length === 0 && s.clips.some((c) => c.engagements > 0)
+    ? `끝난 이유 ${s.games[0].endReason}, 상태 "${s.autoPill}"`
     : null,
 );
 const notiFile = path.join(userData, 'last-notification.json');
 await stage('이번 판 클립 알림', 10_000, () => (fs.existsSync(notiFile) ? JSON.parse(fs.readFileSync(notiFile, 'utf8')).title : null));
 const noti = JSON.parse(fs.readFileSync(notiFile, 'utf8'));
 
+await stage('게임을 끄지 않고 다음 판 시작 → 판이 따로 열림', 90_000, (s) =>
+  s.games.length === 2 && s.games[1].endAt === null && s.auto.inMatch ? `판 ${s.games.length}개` : null,
+);
+log('가짜 게임 종료 (두 번째 판 도중)');
+killPid(game.pid);
+await stage('게임 종료 → 열린 판 닫힘 + 감지 중지', 40_000, (s) =>
+  s.auto.phase === 'waiting' && !s.detector.running && s.games.every((g) => g.endAt) ? `${s.auto.message}, 두 번째 판 끝 이유 ${s.games[1].endReason}` : null,
+);
+
 log('가짜 게임 다시 실행 (OBS 는 켜져 있음)');
 game = startGame();
-await stage('두 번째 판 — OBS 재실행 없이 감지 시작', 40_000, (s) =>
+await stage('게임 다시 켬 — OBS 재실행 없이 감지 시작', 40_000, (s) =>
   s.auto.phase === 'detecting' && s.detector.running ? `OBS 실행 횟수 ${launches().length}` : null,
 );
 killPid(game.pid);
-await stage('두 번째 판 종료', 40_000, (s) => (s.auto.phase === 'waiting' && !s.detector.running ? s.auto.message : null));
+await stage('게임 다시 끔', 40_000, (s) => (s.auto.phase === 'waiting' && !s.detector.running ? s.auto.message : null));
 
 // ---------- 결과 검증 ----------
 const problems = [];
@@ -293,11 +308,13 @@ const fight = ended.clips.find((c) => c.engagements > 0);
 if (!/^이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
 if (!noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망')) problems.push(`알림 내용 "${noti.body}"`);
 if (!ended.toasts.some((t) => t.includes('이번 판 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
-if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 게임 종료 시 즉시 저장되지 않음 (postSeconds 120)`);
-// 판 기록: 게임 두 번 → 끝난 판 2개, 첫 판 카드에 교전 표시
+if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 판 끝에 즉시 저장되지 않음 (postSeconds 120)`);
+// 판 기록: 첫 판은 결과 화면으로, 두 번째 판은 게임 종료로 끝남. 판 카드에 PvP 교전 표시
 const fin = await poll();
-if (fin.games?.length !== 2 || fin.games.some((g) => !g.endAt)) problems.push(`판 기록 ${JSON.stringify(fin.games)}`);
-if (!fin.matchCards?.some((t) => /교전 [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
+const reasons = (fin.games ?? []).map((g) => g.endReason);
+if ((fin.games?.length ?? 0) < 2 || fin.games.some((g) => !g.endAt) || reasons[0] !== 'result' || reasons[1] !== 'exit') problems.push(`판 기록 ${JSON.stringify(fin.games)}`);
+if (fin.games?.[0] && fin.games[0].endAt - fin.games[0].startAt > 90_000) problems.push(`첫 판 길이 ${(fin.games[0].endAt - fin.games[0].startAt) / 1000}s — 대기로비까지 판에 들어감`);
+if (!fin.matchCards?.some((t) => /PvP 교전 [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
 // 개발용 메뉴는 개발 실행에서만
 if (fin.dev !== !PACKAGED || fin.devMenuVisible !== !PACKAGED) problems.push(`개발 메뉴 dev=${fin.dev} 보임=${fin.devMenuVisible} (설치본=${PACKAGED})`);
 // 테스트 실행이 실제 시작 프로그램에 등록되면 안 됨

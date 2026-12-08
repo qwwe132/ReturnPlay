@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage,
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Events, Invoke, type AppState, type Clip, type ClipView, type FrameImage, type Settings } from '../shared/types';
+import { Events, Invoke, isUncertainClip, type AppState, type Clip, type ClipView, type FrameImage, type GameRecord, type Settings } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -177,12 +177,15 @@ function clipLine(c: Clip): string {
   return `${time} 교전 PvP ${best.score.toFixed(1)}${sig ? ` (${sig})` : ''}`;
 }
 
-/** 게임 종료 → 이번 판 클립 알림 (누르면 앱 열림) */
+/** 판 끝 → 이번 판 클립 알림 (누르면 앱 열림). 사냥/불확실(0점) 클립은 개수만 */
 function notifySession(list: Clip[]): void {
-  send(Events.notice, { level: 'info', message: `게임 종료 — 이번 판 클립 ${list.length}개` });
-  const lines = list.slice(0, 4).map(clipLine);
-  if (list.length > 4) lines.push(`외 ${list.length - 4}개`);
-  const title = list.length ? `이번 판 클립 ${list.length}개` : '이번 판 저장된 클립 없음';
+  const sure = list.filter((c) => !isUncertainClip(c));
+  const unsure = list.length - sure.length;
+  send(Events.notice, { level: 'info', message: `판 끝 — 이번 판 클립 ${sure.length}개${unsure ? ` (사냥/불확실 ${unsure}개 접어 둠)` : ''}` });
+  const lines = sure.slice(0, 4).map(clipLine);
+  if (sure.length > 4) lines.push(`외 ${sure.length - 4}개`);
+  if (unsure) lines.push(`사냥/불확실 ${unsure}개는 접어 둠`);
+  const title = sure.length ? `이번 판 클립 ${sure.length}개` : '이번 판 교전 클립 없음';
   const body = lines.join('\n') || '교전 감지나 F9 마커로 저장된 클립이 없습니다.';
   // E2E(scripts/e2e-auto.mjs)는 윈도우 알림 센터를 볼 수 없어 내용을 파일로 확인한다
   if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-notification.json'), JSON.stringify({ title, body, supported: Notification.isSupported() }));
@@ -193,6 +196,38 @@ function notifySession(list: Clip[]): void {
   lastNotification = n; // 가비지 컬렉션되면 클릭 이벤트가 사라짐
 }
 let lastNotification: Notification | null = null;
+
+function inGame(c: Clip, g: GameRecord): boolean {
+  return c.endAt >= g.startAt && c.startAt <= (g.endAt ?? Date.now());
+}
+
+/** 판 끝: 대기 중 클립을 지금까지 분량으로 저장 → 판 기록 → 알림 → 오래된 사냥/불확실 정리 */
+async function endMatch(id: string, endAt: number, reason: string): Promise<void> {
+  const g = store.endGame(id, endAt, reason);
+  auto.setInMatch(false);
+  if (!g) return;
+  send(Events.games, store.games);
+  await clips.flushAll().catch(() => undefined);
+  // 판 끝 직후 저장된 클립(교전 뒤 여유 구간이 판 끝을 넘는 경우)도 이 판으로 친다
+  notifySession(store.clips.filter((c) => c.startAt <= g.endAt! && c.endAt >= g.startAt));
+  await cleanupUncertain();
+}
+
+/** 설정에 따라 오래된·넘치는 사냥/불확실 클립을 휴지통으로 (F9 마커나 PvP 점수가 있는 클립은 건드리지 않음) */
+async function cleanupUncertain(): Promise<void> {
+  const { uncertainKeepCount: keep, uncertainKeepDays: days } = store.settings;
+  if (!keep && !days) return;
+  const list = store.clips.filter(isUncertainClip).sort((a, b) => b.startAt - a.startAt);
+  const cutoff = days ? Date.now() - days * 86_400_000 : -Infinity;
+  const victims = list.filter((c, i) => (keep && i >= keep) || c.endAt < cutoff);
+  if (!victims.length) return;
+  for (const c of victims) {
+    store.removeClip(c.id);
+    if (c.trimmed && fs.existsSync(c.filePath)) await shell.trashItem(c.filePath).catch(() => undefined);
+  }
+  send(Events.clips, store.clips.map(toView));
+  send(Events.notice, { level: 'info', message: `사냥/불확실 클립 ${victims.length}개를 휴지통으로 보냈습니다 (설정 → 클립 정리)` });
+}
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -238,6 +273,7 @@ function applySettings(patch: Partial<Settings>): void {
   if (s.hotkey !== prev.hotkey) registerHotkey(s.hotkey);
   if (s.detectLog !== prev.detectLog) detector.reconfigure();
   if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
+  if (s.uncertainKeepCount !== prev.uncertainKeepCount || s.uncertainKeepDays !== prev.uncertainKeepDays) void cleanupUncertain();
   if (s.autoGame !== prev.autoGame || s.gameProcess !== prev.gameProcess || s.obsPath !== prev.obsPath) {
     void auto.apply();
   }
@@ -374,6 +410,8 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.maxClipSeconds !== undefined) out.maxClipSeconds = num(patch.maxClipSeconds, 10, 3600);
   if (patch.detectFps !== undefined) out.detectFps = Math.min(5, Math.max(0.5, Number(patch.detectFps) || 2));
   if (patch.minPvpScore !== undefined) out.minPvpScore = Math.min(1, Math.max(0, Number(patch.minPvpScore) || 0));
+  if (patch.uncertainKeepCount !== undefined) out.uncertainKeepCount = num(patch.uncertainKeepCount, 0, 100_000);
+  if (patch.uncertainKeepDays !== undefined) out.uncertainKeepDays = num(patch.uncertainKeepDays, 0, 3650);
   if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
   if (patch.obsPath !== undefined) out.obsPath = String(patch.obsPath).trim().replace(/^"|"$/g, '');
   return out;
@@ -406,14 +444,25 @@ app.whenReady().then(() => {
     updateTray();
   });
   auto.on('notice', (n) => send(Events.notice, n));
-  auto.on('session-end', (list: Clip[]) => notifySession(list));
-  auto.on('game-start', (g: { process: string; startAt: number }) => {
-    store.startGame(g.process, g.startAt);
-    send(Events.games, store.games);
+  // 게임 프로그램 종료: 열린 판이 있으면 닫고 알림, 판으로 안 잡힌 클립만 있으면 그것만 알림
+  auto.on('session-end', (s: { startedAt: number; endedAt: number }) => {
+    const open = store.openGame();
+    if (open) void endMatch(open.id, s.endedAt, 'exit');
+    else {
+      const loose = store.clips.filter((c) => c.endAt >= s.startedAt && !store.games.some((g) => inGame(c, g)));
+      if (loose.length) notifySession(loose);
+    }
   });
-  auto.on('game-end', (g: { startAt: number; endAt: number }) => {
-    store.endGame(g.startAt, g.endAt);
-    send(Events.games, store.games);
+  detector.on('match', (m: { event: 'start' | 'end'; t: number; reason: string }) => {
+    const open = store.openGame();
+    if (m.event === 'start') {
+      if (open) return;
+      store.startGame(auto.status.game ?? 'screen', m.t);
+      send(Events.games, store.games);
+      auto.setInMatch(true);
+    } else if (open) {
+      void endMatch(open.id, m.t, m.reason);
+    }
   });
   if (shouldDetect()) detector.start();
 
@@ -430,6 +479,7 @@ app.whenReady().then(() => {
   createTray();
   registerHotkey(store.settings.hotkey);
   applyLoginItem();
+  void cleanupUncertain();
 
   // 이전에 연결 정보가 있으면 자동 연결 시도 (게임 감시 모드면 게임이 뜰 때 연결)
   win?.webContents.once('did-finish-load', () => {

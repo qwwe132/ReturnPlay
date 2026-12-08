@@ -30,6 +30,8 @@ function defaultSettings(): Settings {
     autoGame: true,
     gameProcess: 'EternalReturn.exe',
     obsPath: '',
+    uncertainKeepCount: 0,
+    uncertainKeepDays: 0,
   };
 }
 
@@ -76,11 +78,18 @@ export class Store {
     return g;
   }
 
-  endGame(startAt: number, endAt: number): void {
-    const g = this.data.games.find((x) => x.startAt === startAt && x.endAt === null);
-    if (!g) return;
-    g.endAt = endAt;
+  /** 진행 중인 판 (화면 기준) */
+  openGame(): GameRecord | undefined {
+    return this.data.games.find((x) => x.endAt === null);
+  }
+
+  endGame(id: string, endAt: number, reason: string): GameRecord | undefined {
+    const g = this.data.games.find((x) => x.id === id && x.endAt === null);
+    if (!g) return undefined;
+    g.endAt = Math.max(g.startAt, endAt);
+    g.endReason = reason;
     this.save();
+    return g;
   }
 
   updateSettings(patch: Partial<Settings>): Settings {

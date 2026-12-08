@@ -3,6 +3,9 @@
 - ShapeChange: K/A 칸의 흰 글자 모양이 '새 모양으로 안정'되면 값이 바뀐 것 (킬/어시 시점).
   숫자가 무엇인지는 모르므로 바뀔 때마다 +1 로 센다. 숫자 본보기가 생기면 엔진이 그걸로 대체한다.
 - ClockStill: 상단 시계 글자가 오래 그대로면 대기로비 (본게임 시계는 매초 바뀜).
+- exit_button_score: 결과 화면·순위표 아래 가운데 "나가기" 버튼 글자 (판 끝).
+  참고 저장소(detect/result.py)는 결과 패널을 OCR 로 읽지만, 여기선 판 끝만 알면 되므로
+  두 화면에 똑같이 나오는 버튼 글자 모양(흰 글자 58x19)을 템플릿으로 찾는다.
 
 실제 녹화본(video.mp4, 23분)에서 맞춰 본 값:
   K 0→1 192.5초, A 0→1 406.5초, K 1→2 415.5초 (모두 교전 중), 사냥 중 변화 없음.
@@ -10,8 +13,12 @@
 """
 from __future__ import annotations
 
+import sys
 from collections import deque
+from functools import lru_cache
+from pathlib import Path
 
+import cv2
 import numpy as np
 
 INK_MIN_VALUE = 190  # 흰 글자: 밝고
@@ -21,6 +28,9 @@ SAME_SHAPE = 0.25  # Dice 거리 이하면 같은 모양
 CONFIRM_SAMPLES = 2  # 새 모양이 이만큼 연달아 보여야 '바뀜'
 # 시계: 로비에선 글자가 3~6픽셀만 달라지고(압축 잡음), 본게임은 초 자리만 바뀌어도 보통 20픽셀 넘게 바뀐다
 CLOCK_STILL_MAX_PIXELS = 15
+# "나가기" 버튼: 결과 화면은 글자 위쪽이 y=968, 순위표는 987 → 둘 다 들어가게 넉넉히 (1080 기준)
+EXIT_ROI_1080 = (880, 930, 1040, 1040)
+EXIT_MIN_INK = 120  # 글자 픽셀이 이보다 적으면 버튼 없음
 
 
 def ink_mask(rgb: np.ndarray) -> np.ndarray:
@@ -88,3 +98,29 @@ class ClockStill:
         if any(int((m ^ h).sum()) > CLOCK_STILL_MAX_PIXELS for _, h in self.hist):
             return False
         return True if t - self.hist[0][0] >= self.still_sec - 1.0 else None
+
+
+@lru_cache(maxsize=1)
+def exit_template() -> np.ndarray:
+    """detector/templates/exit_button.png (설치본은 PyInstaller 압축 해제 폴더)."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    # cv2.imread 는 한글 경로를 못 읽어서 바이트로 읽어 디코드
+    path = base / "templates" / "exit_button.png"
+    img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_GRAYSCALE) if path.exists() else None
+    if img is None:
+        raise FileNotFoundError(path)
+    return (img > 127).astype(np.float32)
+
+
+def exit_button_score(crop: np.ndarray | None) -> float:
+    """EXIT_ROI_1080 조각(RGB)에서 "나가기" 글자 모양과 가장 잘 맞는 정도 (0~1)."""
+    if crop is None:
+        return 0.0
+    ink = ink_mask(crop)
+    if int(ink.sum()) < EXIT_MIN_INK:
+        return 0.0
+    tmpl = exit_template()
+    if ink.shape[0] < tmpl.shape[0] or ink.shape[1] < tmpl.shape[1]:
+        return 0.0
+    res = cv2.matchTemplate(ink.astype(np.float32), tmpl, cv2.TM_CCOEFF_NORMED)
+    return float(max(0.0, res.max()))

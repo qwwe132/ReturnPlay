@@ -30,7 +30,7 @@ const RESTART_DELAYS_MS = [1_000, 3_000, 10_000, 30_000];
  * GetSourceScreenshot 을 찍어 넘긴다. 한 번에 한 프레임만 보내고
  * frame_done 을 받은 뒤 다음 프레임을 찍는다 (느리면 fps 가 자연히 떨어짐).
  *
- * 이벤트: 'status' (DetectorStatus), 'engagement' (EngagementTag), 'log' (string)
+ * 이벤트: 'status' (DetectorStatus), 'engagement' (EngagementTag), 'match' ({event, t, reason}), 'log' (string)
  */
 export class Detector extends EventEmitter {
   private proc: ChildProcessWithoutNullStreams | null = null;
@@ -212,6 +212,10 @@ export class Detector extends EventEmitter {
       }
       case 'engagement':
         this.emit('engagement', toTag(msg));
+        break;
+      case 'match':
+        // 화면 기준 판 시작/끝 (detector/match_state.py)
+        this.emit('match', { event: msg.event, t: Math.round(msg.t * 1000), reason: msg.reason });
         break;
       case 'error':
         if (msg.for === 'frame') this.inFlight = false;

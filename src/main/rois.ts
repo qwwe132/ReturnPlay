@@ -31,7 +31,8 @@ export const DETECT_ROIS = [
  * 원본 프로필에 없는 우리 ROI (1920x1080 실측). 다른 해상도는 비율로 스케일.
  * clock: 상단 가운데 게임 시계 "00:00" — 오래 멈춰 있으면 대기로비 (detector/hud_signals.py)
  */
-const EXTRA_1080: Record<string, Box> = { clock: [922, 14, 998, 36] };
+// 원본 프로필에 없는 영역 (1080 기준): 상단 시계(대기로비·본게임 구분), 결과 화면 "나가기" 버튼(판 끝)
+const EXTRA_1080: Record<string, Box> = { clock: [922, 14, 998, 36], exit_button: [880, 930, 1040, 1040] };
 const DETECT_ALL = [...DETECT_ROIS, ...Object.keys(EXTRA_1080)];
 
 function withExtra(rois: Record<string, Box>, width: number, height: number): Record<string, Box> {

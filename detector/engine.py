@@ -29,7 +29,8 @@ from lumia_detect.intervals import GAP_FILL_SAMPLES, to_intervals
 from lumia_detect.pvp import DEFAULT_WEIGHTS, score_interval
 from lumia_detect.teammate import combat_slots, dead_slots, new_deaths
 from lumia_detect.types import CombatInterval
-from hud_signals import ClockStill, ShapeChange
+from hud_signals import EXIT_ROI_1080, MIN_INK, ClockStill, ShapeChange, exit_button_score, ink_mask
+from match_state import MatchEvent, MatchTracker
 from swords import HOLD_SEC, SwordModel, badge_patch
 
 HOLD_WINDOW_SEC = 2.5  # 유지 조건: 이 시간 안에 밝은 칼이 2번 이상
@@ -47,6 +48,7 @@ EXTRA_WEIGHTS = {"team_fight": 0.5}
 # 구간 샘플 중 이 비율 이상이 대기로비(상단 시계 멈춤)면 그 교전은 내보내지 않는다 (본게임 아님)
 LOBBY_RATIO = 0.5
 CLOCK_SIZE = (76, 22)  # 1080p 시계 ROI 크기 — 다른 해상도면 이 크기로 맞춰 픽셀 수 기준을 유지
+EXIT_SIZE = (EXIT_ROI_1080[2] - EXIT_ROI_1080[0], EXIT_ROI_1080[3] - EXIT_ROI_1080[1])  # 1080 기준 크기로 맞춰 템플릿과 비교
 # 구간이 닫힌 뒤 꼬리 킬·사망·팀원 사망이 확정될 때까지 기다리는 시간
 SETTLE_SEC = TRAILING_KILL_EXTEND_SEC + 1.5
 HISTORY_SEC = 600.0
@@ -102,6 +104,8 @@ class Sample:
     k_shape_event: float | None = None
     a_shape_event: float | None = None
     lobby: bool | None = None  # 상단 시계가 멈춰 있음 = 대기로비
+    clock_ink: int = 0  # 상단 시계 글자 픽셀 수 (HUD 가 보이는지)
+    exit_score: float = 0.0  # 결과 화면 "나가기" 버튼 점수
 
 
 @dataclass
@@ -146,6 +150,8 @@ class Engine:
         self.a_shape = ShapeChange()
         self.clock = ClockStill()
         self.lobby_skipped: list[Engagement] = []
+        self.match = MatchTracker()
+        self.match_events: list[MatchEvent] = []  # main.py 가 꺼내 보낸다
         self.samples: deque[Sample] = deque()
         self.closed_until = -math.inf
         self.swords_times: deque[float] = deque()
@@ -177,7 +183,11 @@ class Engine:
         if not swords and len(self.swords_times) >= 2 and t - self.swords_times[-1] <= HOLD_SEC:
             combat = True
         s = Sample(t=t, combat=combat, swords=swords)
-        s.lobby = self.clock.update(t, self.native_crop(frame, "clock", CLOCK_SIZE))
+        clock_crop = self.native_crop(frame, "clock", CLOCK_SIZE)
+        s.lobby = self.clock.update(t, clock_crop)
+        s.clock_ink = int(ink_mask(clock_crop).sum()) if clock_crop is not None else 0
+        s.exit_score = exit_button_score(self.native_crop(frame, "exit_button", EXIT_SIZE))
+        self.match_events += self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score)
         if combat is None:
             # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다
             return s

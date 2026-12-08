@@ -215,3 +215,5 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .rcard img { width: 86px; image-rendering: pixelated; border-radius: 3px; background: #000; }
 .progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .progress > i { display: block; height: 100%; background: var(--clip); transition: width .3s; }
+.tl-tools .check { display: flex; align-items: center; gap: 4px; font-size: 12px; margin-left: 12px; cursor: pointer; }
+.tl-tools .check[hidden] { display: none; }

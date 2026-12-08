@@ -23,8 +23,9 @@ R1080 = json.loads((PROFILES / "1920x1080.json").read_text(encoding="utf-8"))["r
 R1440 = json.loads((PROFILES / "2560x1440.json").read_text(encoding="utf-8"))["rois"]
 NAMES = ["badge", "face", "k_value", "a_value", "tk_value", "team_ring1", "team_ring2", "team_bar1", "team_bar2"]
 CLOCK1080 = [922, 14, 998, 36]  # src/main/rois.ts EXTRA_1080.clock
-R1080 = {**R1080, "clock": CLOCK1080}
-PROFILE = Profile({n: R1080[n] for n in NAMES + ["clock"]}, {n: R1440[n] for n in NAMES})
+EXIT1080 = [880, 930, 1040, 1040]  # src/main/rois.ts EXTRA_1080.exit_button
+R1080 = {**R1080, "clock": CLOCK1080, "exit_button": EXIT1080}
+PROFILE = Profile({n: R1080[n] for n in NAMES + ["clock", "exit_button"]}, {n: R1440[n] for n in NAMES})
 
 ORANGE, YELLOW = (255, 120, 0), (255, 230, 0)
 FACE_ALIVE, FACE_DEAD = (200, 100, 50), (60, 50, 45)
@@ -54,10 +55,22 @@ def draw_swords(img, rois, name):
                  (235, 230, 225), max(2, round(3 * sx)), cv2.LINE_AA)
 
 
-def frame(*, combat=False, dead=False, mate_dead=False, k=None, a=None, res=1080, mate_fight=False, clock=None):
+def paste_exit(img):
+    """결과 화면의 흰 "나가기" 글자 (템플릿 잉크 마스크) 를 실제 위치 (926,964) 에 붙인다."""
+    from hud_signals import exit_template
+    m = exit_template() > 0.5
+    y, x = 964, 926
+    img[y:y + m.shape[0], x:x + m.shape[1]][m] = (240, 240, 240)
+
+
+def frame(*, combat=False, dead=False, mate_dead=False, k=None, a=None, res=1080, mate_fight=False, clock=None, exit=False, hud=True):
     """res=1080 → 1920x1080 프레임, res=1440 → 2560x1440 프레임 (각 실측 프로필 좌표에 그림)"""
     rois, (w, h), scale = (R1080, (1920, 1080), 0.5) if res == 1080 else (R1440, (2560, 1440), 0.65)
     img = np.full((h, w, 3), 40, np.uint8)
+    if exit:
+        paste_exit(img)
+    if not hud:
+        return img
     # face ROI 아래쪽이 badge ROI 와 겹친다(실제 HUD 배치) → badge 를 나중에 칠한다
     fill(img, rois, "face", FACE_DEAD if dead else FACE_ALIVE)
     # 커스텀 배지처럼 링 색은 평상시/교전이 같고, 교전 때만 칼 X 가 뜬다
@@ -181,6 +194,19 @@ class EngineTest(unittest.TestCase):
         frames += [frame(clock=clock(50 + i)) for i in range(40)]
         out, _ = run(e, frames)
         self.assertEqual(len(out), 1)
+
+    def test_result_screen_ends_match(self):
+        """본게임 시계가 움직이면 판 시작, 결과 화면 "나가기" 가 뜨면 판 끝"""
+        e = Engine(PROFILE)
+        clock = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+        frames = [frame(clock="00:00") for _ in range(40)]
+        frames += [frame(clock=clock(i)) for i in range(80)]
+        frames += [frame(hud=False, exit=True) for _ in range(6)]
+        run(e, frames)
+        got = [(m.kind, m.reason) for m in e.match_events]
+        self.assertEqual(got, [("start", "hud"), ("end", "result")])
+        self.assertAlmostEqual(e.match_events[0].t, 1020.0, delta=1.0)
+        self.assertAlmostEqual(e.match_events[1].t, 1059.5, delta=1.0)
 
     def test_short_dark_flash_is_not_death(self):
         """화면 전환·스킬 연출로 2~3초 어두워지는 건 사망이 아니다 (실제 녹화본 오탐 3건)"""

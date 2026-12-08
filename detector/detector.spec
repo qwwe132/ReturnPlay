@@ -8,6 +8,7 @@ a = Analysis(
     [str(HERE / "entry.py")],
     pathex=[str(HERE)],
     hiddenimports=["main", "scan_video", "badge_calib"],
+    datas=[(str(HERE / "templates"), "templates")],  # 결과 화면 "나가기" 템플릿
     excludes=["tkinter", "unittest", "pydoc", "matplotlib", "PIL"],
 )
 pyz = PYZ(a.pure)

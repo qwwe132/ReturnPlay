@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
-import type { AutoStatus, Clip, ObsStatus, Settings } from '../shared/types';
+import type { AutoStatus, ObsStatus, Settings } from '../shared/types';
 import type { ClipManager } from './clipManager';
 import type { Detector } from './detector';
 import type { ObsController } from './obs';
@@ -34,7 +34,8 @@ export const OBS_ARGS = ['--startreplaybuffer', '--disable-shutdown-check'];
  * obs-websocket 연결될 때까지 재시도 → 리플레이 버퍼 확인 → 감지 시작.
  * 게임이 꺼지면: 열린 교전 닫기 → 대기 중 클립 저장 → 감지 중지 → 'session-end' (이번 판 클립 목록).
  *
- * 이벤트: 'status' (AutoStatus), 'notice' ({level, message}), 'game-start' / 'game-end' (판 기록), 'session-end' (Clip[])
+ * 이벤트: 'status' (AutoStatus), 'notice' ({level, message}), 'session-end' ({startedAt, endedAt}: 게임 프로그램 종료)
+ * 판 기록(시작·끝)은 게임 프로그램이 아니라 화면 기준 — main.ts 가 감지기의 'match' 이벤트로 한다.
  */
 export class AutoSession extends EventEmitter {
   private readonly watcher: ProcessWatcher;
@@ -89,7 +90,6 @@ export class AutoSession extends EventEmitter {
   private async onGameStart(game: string): Promise<void> {
     const token = ++this.token;
     this.session = { startedAt: Date.now(), token };
-    this.emit('game-start', { process: game, startAt: this.session.startedAt });
     const alive = () => this.session?.token === token;
     this.setStatus({ ...this.status, phase: 'connecting', game, message: '게임 감지 — OBS 연결 중' });
 
@@ -175,18 +175,19 @@ export class AutoSession extends EventEmitter {
     const s = this.session;
     this.session = null;
     if (!s) return;
-    this.emit('game-end', { startAt: s.startedAt, endAt: Date.now() });
     this.setStatus({ ...this.status, phase: 'finishing', game: null, message: '게임 종료 — 클립 정리 중' });
     await this.d.detector.flush().catch(() => undefined); // 열린 교전 구간을 닫아 클립 대기열로
     await this.d.clips.flushAll().catch(() => undefined); // 대기 중인 클립을 지금까지 분량으로 저장
     await this.d.detector.stop();
-    const clips: Clip[] = this.d.store.clips.filter((c) => c.endAt >= s.startedAt);
-    this.setStatus({
-      ...this.status,
-      phase: this.settings.autoGame ? 'waiting' : 'off',
-      message: `지난 판 클립 ${clips.length}개`,
-    });
-    this.emit('session-end', clips);
+    this.setStatus({ ...this.status, phase: this.settings.autoGame ? 'waiting' : 'off', inMatch: false, message: '게임 종료' });
+    this.emit('session-end', { startedAt: s.startedAt, endedAt: Date.now() });
+  }
+
+  /** 화면 기준 판 진행 여부 (main.ts 가 감지기 이벤트로 알려 줌) */
+  setInMatch(inMatch: boolean): void {
+    if (this.status.inMatch === inMatch) return;
+    const message = this.status.phase === 'detecting' ? (inMatch ? '판 진행 중 — 교전 감지 중' : '게임 켜짐 — 다음 판 기다리는 중') : this.status.message;
+    this.setStatus({ ...this.status, inMatch, message });
   }
 
   private setStatus(s: AutoStatus): void {

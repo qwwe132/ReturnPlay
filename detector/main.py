@@ -153,6 +153,7 @@ class Sidecar:
         for e in self.engine.push(sample):
             emit({"type": "engagement", **e.to_json()})
         self.report_lobby()
+        self.report_match()
         emit({
             "type": "frame_done",
             "t": msg["t"],
@@ -168,6 +169,11 @@ class Sidecar:
         if time.monotonic() - self.last_collect_save > COLLECT_SAVE_INTERVAL_SEC:
             self.collector.save()
             self.last_collect_save = time.monotonic()
+
+    def report_match(self) -> None:
+        while self.engine and self.engine.match_events:
+            ev = self.engine.match_events.pop(0)
+            emit({"type": "match", **ev.to_json()})
 
     def report_lobby(self) -> None:
         while self.engine and self.engine.lobby_skipped:

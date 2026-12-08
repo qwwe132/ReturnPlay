@@ -17,6 +17,7 @@ import type {
   RendererApi,
   RoiSet,
 } from '../shared/types';
+import { isUncertainClip } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { fillIcons, ICONS } from './icons';
 
@@ -51,6 +52,9 @@ const el = {
   daySelect: $<HTMLSelectElement>('daySelect'),
   matchStrip: $('matchStrip'),
   tlInfo: $('tlInfo'),
+  tlUncertain: $<HTMLLabelElement>('tlUncertain'),
+  tlUncertainChk: $<HTMLInputElement>('tlUncertainChk'),
+  tlUncertainText: $('tlUncertainText'),
   tlIcons: $('tlIcons'),
   tlTrack: $('tlTrack'),
   tlSpans: $('tlSpans'),
@@ -63,6 +67,8 @@ const el = {
   setHotkey: $<HTMLInputElement>('setHotkey'),
   setAuto: $<HTMLInputElement>('setAuto'),
   setKeepSource: $<HTMLInputElement>('setKeepSource'),
+  setKeepCount: $<HTMLInputElement>('setKeepCount'),
+  setKeepDays: $<HTMLInputElement>('setKeepDays'),
   setDetect: $<HTMLInputElement>('setDetect'),
   setFps: $<HTMLInputElement>('setFps'),
   setMinScore: $<HTMLInputElement>('setMinScore'),
@@ -86,6 +92,8 @@ let state: AppState;
 let selectedId: string | null = null;
 let selectedMatch: string | null = null;
 let selectedDay: string | null = null;
+/** 사냥/불확실(0점) 클립·교전도 보여 줄지 (기본: 접음) */
+let showUncertain = localStorage.getItem('showUncertain') === '1';
 
 // ---------- helpers ----------
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -240,6 +248,12 @@ function buildMatches(): Match[] {
 let matches: Match[] = [];
 const currentMatch = () => matches.find((m) => m.key === selectedMatch);
 
+/** 화면에 보일 클립: 접었으면 사냥/불확실(0점) 클립은 뺀다 */
+const shownClips = (m: Match) => (showUncertain ? m.clips : m.clips.filter((c) => !isUncertainClip(c)));
+/** 화면에 보일 교전: 접었으면 PvP 점수가 있는 것만 */
+const shownEngs = (m: Match) => (showUncertain ? m.engs : m.engs.filter((e) => e.tag.score > 0));
+const uncertainCount = (m: Match) => m.clips.filter(isUncertainClip).length;
+
 function selectedClip(): ClipView | undefined {
   return state.clips.find((c) => c.id === selectedId);
 }
@@ -263,9 +277,10 @@ function selectMatch(key: string, opts: { autoload?: boolean } = {}): void {
   selectedMatch = key;
   const m = currentMatch();
   if (m) selectedDay = dayKey(m.startAt);
-  if (m && opts.autoload !== false && !m.clips.some((c) => c.id === selectedId)) {
-    const first = m.engs[0]?.clip ?? m.clips[0];
-    if (first) loadClip(first, m.engs[0] ? engSeek(m.engs[0]) : 0, false);
+  if (m && opts.autoload !== false && !shownClips(m).some((c) => c.id === selectedId)) {
+    const engs = shownEngs(m);
+    const first = engs[0]?.clip ?? shownClips(m)[0];
+    if (first) loadClip(first, engs[0] ? engSeek(engs[0]) : 0, false);
     else unloadClip();
   }
   renderAll();
@@ -295,8 +310,9 @@ function nowAt(): number | null {
 function stepEng(dir: 1 | -1): void {
   const m = currentMatch();
   const t = nowAt();
-  if (!m || !m.engs.length) return;
-  const list = dir > 0 ? m.engs.filter((e) => t === null || e.tag.start > t + 4000) : m.engs.filter((e) => t !== null && e.tag.start < t - 1000).reverse();
+  const engs = m ? shownEngs(m) : [];
+  if (!engs.length) return;
+  const list = dir > 0 ? engs.filter((e) => t === null || e.tag.start > t + 4000) : engs.filter((e) => t !== null && e.tag.start < t - 1000).reverse();
   const target = dir > 0 ? list[0] : (list[1] ?? list[0]); // 이전: 지금 교전의 시작이 아니라 그 앞 교전
   if (target) playEng(target);
 }
@@ -329,9 +345,11 @@ function renderMatchStrip(): void {
   el.matchStrip.replaceChildren(
     ...list.map((m) => {
       const pvp = m.engs.filter((e) => e.tag.score > 0).length;
+      const unc = uncertainCount(m);
+      const pvpClips = m.clips.length - unc;
       const card = h('button', `mcard${m.key === selectedMatch ? ' sel' : ''}${m.live ? ' live' : ''}`);
-      const ico = h('div', `mcard-ico${m.engs.length ? '' : ' none'}`);
-      ico.append(icon('swords'), h('b', undefined, String(m.engs.length)));
+      const ico = h('div', `mcard-ico${pvp ? '' : ' none'}`);
+      ico.append(icon('swords'), h('b', undefined, String(pvp)));
       const body = h('div', 'mcard-body');
       const title = h('div', 'mcard-title');
       title.append(h('b', undefined, `판 ${pad(m.index)}`));
@@ -340,7 +358,7 @@ function renderMatchStrip(): void {
       body.append(
         title,
         h('span', 'muted', `${fmtHm(m.startAt)} · ${fmtMin(m.endAt - m.startAt)}`),
-        h('span', 'mcard-stat', m.engs.length ? `교전 ${m.engs.length} · PvP ${pvp} · 클립 ${m.clips.length}` : `교전 없음 · 클립 ${m.clips.length}`),
+        h('span', 'mcard-stat', [pvp ? `PvP 교전 ${pvp}` : 'PvP 교전 없음', `클립 ${pvpClips}`, unc ? `사냥/불확실 ${unc}` : ''].filter(Boolean).join(' · ')),
       );
       card.append(ico, body);
       card.title = m.recorded ? '게임 감시로 기록한 판' : '게임 기록 없이 클립 시간으로 묶은 구간';
@@ -356,7 +374,7 @@ function renderPlayerHead(): void {
   el.emptyPlayer.style.display = clip ? 'none' : '';
   el.video.style.visibility = clip ? 'visible' : 'hidden';
   el.btnReveal.disabled = el.btnDelete.disabled = !clip;
-  el.btnPrevEng.disabled = el.btnNextEng.disabled = !m?.engs.length;
+  el.btnPrevEng.disabled = el.btnNextEng.disabled = !(m && shownEngs(m).length);
   if (!m) {
     el.clipTitle.textContent = '판을 선택하세요';
     el.clipTime.textContent = '';
@@ -364,7 +382,11 @@ function renderPlayerHead(): void {
   }
   el.clipTitle.textContent = `판 ${pad(m.index)}`;
   if (!clip) {
-    el.clipTime.textContent = m.clips.length ? '' : '이 판에는 저장된 클립이 없습니다';
+    el.clipTime.textContent = shownClips(m).length
+      ? ''
+      : m.clips.length
+        ? '이 판에는 사냥/불확실 클립만 있습니다 — 타임라인 위 "보기"를 켜면 나옵니다'
+        : '이 판에는 저장된 클립이 없습니다';
     return;
   }
   const engs = clip.engagements ?? [];
@@ -387,15 +409,22 @@ function renderTimeline(): void {
   el.tlAxis.replaceChildren();
   if (!m) {
     el.tlInfo.textContent = '';
+    el.tlUncertain.hidden = true;
     el.tlPlayhead.style.display = 'none';
     return;
   }
+  const unc = uncertainCount(m);
+  el.tlUncertain.hidden = unc === 0;
+  el.tlUncertainChk.checked = showUncertain;
+  el.tlUncertainText.textContent = `사냥/불확실 ${unc}개 보기`;
+  const clips = shownClips(m);
+  const engs = shownEngs(m);
   const t0 = m.startAt;
   const t1 = Math.max(m.live ? Date.now() : m.endAt, t0 + 60_000);
   const x = (t: number) => Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100));
-  el.tlInfo.textContent = `${fmtHm(t0)} ~ ${m.live ? '진행 중' : fmtHm(m.endAt)} · 교전 ${m.engs.length}개`;
+  el.tlInfo.textContent = `${fmtHm(t0)} ~ ${m.live ? '진행 중' : fmtHm(m.endAt)} · ${showUncertain ? `교전 ${engs.length}개` : `PvP 교전 ${engs.length}개`}`;
 
-  for (const c of m.clips) {
+  for (const c of clips) {
     const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}`);
     b.style.left = `${x(c.startAt)}%`;
     b.style.width = `${Math.max(0.3, x(c.endAt) - x(c.startAt))}%`;
@@ -419,7 +448,7 @@ function renderTimeline(): void {
   };
   type Item = { at: number; el: HTMLElement };
   const items: Item[] = [];
-  for (const e of m.engs) {
+  for (const e of engs) {
     const pvp = e.tag.score > 0;
     const span = h('div', `tl-eng${pvp ? ' pvp' : ''}`);
     span.style.left = `${x(e.tag.start)}%`;
@@ -459,7 +488,7 @@ function renderTimeline(): void {
 function updatePlayhead(): void {
   const m = currentMatch();
   const t = nowAt();
-  if (!m || t === null || !m.clips.some((c) => c.id === selectedId)) {
+  if (!m || t === null || !shownClips(m).some((c) => c.id === selectedId)) {
     el.tlPlayhead.style.display = 'none';
     return;
   }
@@ -484,6 +513,8 @@ function renderSettings(): void {
   el.setHotkey.value = s.hotkey;
   el.setAuto.checked = s.autoStartBuffer;
   el.setKeepSource.checked = s.keepSourceReplay;
+  el.setKeepCount.value = String(s.uncertainKeepCount);
+  el.setKeepDays.value = String(s.uncertainKeepDays);
   el.setDetect.checked = s.detectEnabled;
   el.setFps.value = String(s.detectFps);
   el.setMinScore.value = String(s.minPvpScore);
@@ -529,7 +560,7 @@ function renderAuto(s: AutoStatus): void {
   chip(
     el.autoStatus,
     cls,
-    s.game && s.phase === 'detecting' ? `${text} (${s.game.replace(/\.exe$/i, '')})` : text,
+    s.phase === 'detecting' ? `${s.inMatch ? '판 진행 중' : '게임 켜짐 (판 대기)'}${s.game ? ` (${s.game.replace(/\.exe$/i, '')})` : ''}` : text,
     [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n'),
   );
   renderObsPath();
@@ -560,6 +591,17 @@ el.btnDelete.addEventListener('click', () => {
 });
 
 el.video.addEventListener('timeupdate', updatePlayhead);
+el.tlUncertainChk.addEventListener('change', () => {
+  showUncertain = el.tlUncertainChk.checked;
+  localStorage.setItem('showUncertain', showUncertain ? '1' : '0');
+  const m = currentMatch();
+  const c = selectedClip();
+  // 접을 때 보던 클립이 사냥/불확실이면 첫 PvP 교전으로
+  if (m && c && !showUncertain && isUncertainClip(c)) {
+    unloadClip();
+    selectMatch(m.key);
+  } else renderAll();
+});
 el.video.addEventListener('error', () => {
   if (selectedClip()) toast({ level: 'error', message: '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)' });
 });
@@ -568,7 +610,7 @@ el.video.addEventListener('ended', () => {
   const m = currentMatch();
   const c = selectedClip();
   if (!m || !c) return;
-  const next = m.clips.filter((x) => x.startAt > c.startAt).sort((a, b) => a.startAt - b.startAt)[0];
+  const next = shownClips(m).filter((x) => x.startAt > c.startAt).sort((a, b) => a.startAt - b.startAt)[0];
   if (next) loadClip(next, 0);
 });
 
@@ -625,6 +667,8 @@ el.btnSaveSettings.addEventListener('click', () =>
       hotkey: el.setHotkey.value.trim() || 'F9',
       autoStartBuffer: el.setAuto.checked,
       keepSourceReplay: el.setKeepSource.checked,
+      uncertainKeepCount: Number(el.setKeepCount.value),
+      uncertainKeepDays: Number(el.setKeepDays.value),
       detectEnabled: el.setDetect.checked,
       minPvpScore: Number(el.setMinScore.value),
       autoGame: el.setAutoGame.checked,

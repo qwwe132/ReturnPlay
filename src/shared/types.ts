@@ -31,13 +31,25 @@ export interface Settings {
   gameProcess: string;
   /** OBS 실행 파일 (비우면 자동으로 찾음) */
   obsPath: string;
+  /** 사냥/불확실(PvP 0점·마커 없음) 클립을 최근 N개만 남기고 휴지통으로 (0 = 끔) */
+  uncertainKeepCount: number;
+  /** 사냥/불확실 클립을 N일 지나면 휴지통으로 (0 = 끔) */
+  uncertainKeepDays: number;
 }
 
-/** 게임 감시로 기록한 한 판 (게임 프로세스가 떠 있던 시간) */
+/** PvP 점수가 붙은 교전도, F9 마커도 없는 클립 = 사냥/불확실 */
+export function isUncertainClip(c: Clip): boolean {
+  if (c.markers.some((m) => m.kind === 'manual')) return false;
+  return !(c.engagements ?? []).some((e) => e.score > 0);
+}
+
+/** 한 판 (화면 기준: 본게임 HUD 가 나타난 때 ~ 결과 화면/HUD 사라짐) */
 export interface GameRecord {
   id: string;
-  /** 게임 프로세스 이름 */
+  /** 게임 프로세스 이름 (게임 감시 없이 감지만 켰으면 'screen') */
   process: string;
+  /** 판이 끝난 이유: result(결과 화면) / lobby(대기로비 시계) / hud_gone(HUD 사라짐) / exit(게임 종료) */
+  endReason?: string;
   startAt: number;
   /** 진행 중이면 null */
   endAt: number | null;
@@ -52,6 +64,8 @@ export interface AutoStatus {
   game: string | null;
   /** 자동으로 찾은(또는 지정한) OBS 실행 파일. 못 찾으면 null */
   obsPath: string | null;
+  /** 화면 기준으로 판이 진행 중인지 */
+  inMatch?: boolean;
   message?: string;
 }
 
