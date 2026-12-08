@@ -12,6 +12,7 @@ const api: RendererApi = {
   chooseObsPath: () => ipcRenderer.invoke(Invoke.chooseObsPath),
   onAutoStatus: (cb) => on(Events.autoStatus, cb),
   onSettings: (cb) => on(Events.settings, cb),
+  onGames: (cb) => on(Events.games, cb),
   connectObs: (url, password) => ipcRenderer.invoke(Invoke.connectObs, url, password),
   disconnectObs: () => ipcRenderer.invoke(Invoke.disconnectObs),
   startBuffer: () => ipcRenderer.invoke(Invoke.startBuffer),

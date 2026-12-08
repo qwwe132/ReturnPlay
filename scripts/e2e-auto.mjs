@@ -199,6 +199,9 @@ function withTimeout(p, what) {
 const STATE_EXPR = `window.api.getState().then(s => ({
   obs: s.obs, auto: s.auto, detector: { running: s.detector.running, feeding: s.detector.feeding }, pending: s.pending,
   autoPill: document.getElementById('autoStatus')?.textContent,
+  games: s.games, dev: s.dev,
+  devMenuVisible: document.getElementById('btnCalib').offsetParent !== null,
+  matchCards: [...document.querySelectorAll('.mcard')].map(e => e.textContent),
   toasts: [...document.querySelectorAll('#toasts > *')].map(e => e.textContent),
   clips: s.clips.map(c => ({ file: c.filePath, duration: c.duration, engagements: c.engagements?.length ?? 0, endAt: c.endAt }))
 }))`;
@@ -291,6 +294,12 @@ if (!/^이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "
 if (!noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망')) problems.push(`알림 내용 "${noti.body}"`);
 if (!ended.toasts.some((t) => t.includes('이번 판 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
 if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 게임 종료 시 즉시 저장되지 않음 (postSeconds 120)`);
+// 판 기록: 게임 두 번 → 끝난 판 2개, 첫 판 카드에 교전 표시
+const fin = await poll();
+if (fin.games?.length !== 2 || fin.games.some((g) => !g.endAt)) problems.push(`판 기록 ${JSON.stringify(fin.games)}`);
+if (!fin.matchCards?.some((t) => /교전 [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
+// 개발용 메뉴는 개발 실행에서만
+if (fin.dev !== !PACKAGED || fin.devMenuVisible !== !PACKAGED) problems.push(`개발 메뉴 dev=${fin.dev} 보임=${fin.devMenuVisible} (설치본=${PACKAGED})`);
 // 테스트 실행이 실제 시작 프로그램에 등록되면 안 됨
 const run = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'], { encoding: 'utf8' });
 if (/electron\.exe/i.test(run.stdout ?? '')) problems.push('시작 프로그램에 electron.exe 가 등록됨');

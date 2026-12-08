@@ -10,12 +10,15 @@ import type {
   DigitCollection,
   EngagementTag,
   FrameImage,
+  GameRecord,
   Notice,
   ObsStatus,
   PendingCapture,
   RendererApi,
   RoiSet,
 } from '../shared/types';
+import { APP_NAME } from '../shared/brand';
+import { fillIcons, ICONS } from './icons';
 
 declare global {
   interface Window {
@@ -31,6 +34,7 @@ const el = {
   obsPw: $<HTMLInputElement>('obsPw'),
   btnConnect: $<HTMLButtonElement>('btnConnect'),
   obsStatus: $('obsStatus'),
+  obsStatusText: $('obsStatusText'),
   btnBuffer: $<HTMLButtonElement>('btnBuffer'),
   bufferStatus: $('bufferStatus'),
   btnMark: $<HTMLButtonElement>('btnMark'),
@@ -40,14 +44,19 @@ const el = {
   emptyPlayer: $('emptyPlayer'),
   clipTitle: $('clipTitle'),
   clipTime: $('clipTime'),
-  clipTimeline: $('clipTimeline'),
-  playhead: $('playhead'),
-  clipMarkers: $('clipMarkers'),
+  btnPrevEng: $<HTMLButtonElement>('btnPrevEng'),
+  btnNextEng: $<HTMLButtonElement>('btnNextEng'),
+  btnReveal: $<HTMLButtonElement>('btnReveal'),
+  btnDelete: $<HTMLButtonElement>('btnDelete'),
   daySelect: $<HTMLSelectElement>('daySelect'),
-  sessionTimeline: $('sessionTimeline'),
-  sessionAxis: $('sessionAxis'),
-  clipCount: $('clipCount'),
-  clipList: $('clipList'),
+  matchStrip: $('matchStrip'),
+  tlInfo: $('tlInfo'),
+  tlIcons: $('tlIcons'),
+  tlTrack: $('tlTrack'),
+  tlSpans: $('tlSpans'),
+  tlPlayhead: $('tlPlayhead'),
+  tlAxis: $('tlAxis'),
+  settingsModal: $('settingsModal'),
   setPre: $<HTMLInputElement>('setPre'),
   setPost: $<HTMLInputElement>('setPost'),
   setMax: $<HTMLInputElement>('setMax'),
@@ -75,6 +84,7 @@ const el = {
 
 let state: AppState;
 let selectedId: string | null = null;
+let selectedMatch: string | null = null;
 let selectedDay: string | null = null;
 
 // ---------- helpers ----------
@@ -83,7 +93,12 @@ const fmtClock = (ms: number) => {
   const d = new Date(ms);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 };
+const fmtHm = (ms: number) => fmtClock(ms).slice(0, 5);
 const fmtSec = (s: number) => `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
+const fmtMin = (ms: number) => {
+  const m = Math.round(ms / 60_000);
+  return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${Math.max(1, m)}분`;
+};
 const dayKey = (ms: number) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -93,6 +108,11 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: s
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+function icon(name: string, cls?: string): HTMLElement {
+  const s = h('span', `ico${cls ? ` ${cls}` : ''}`);
+  s.innerHTML = ICONS[name]; // 고정 문자열 (사용자 입력 아님)
+  return s;
 }
 
 function toast(n: Notice): void {
@@ -110,28 +130,26 @@ async function guard(fn: () => Promise<unknown>): Promise<void> {
   }
 }
 
+function chip(e: HTMLElement, cls: '' | 'ok' | 'warn' | 'err' | 'rec', text: string, title = ''): void {
+  e.className = `dot-chip${cls ? ` ${cls}` : ''}`;
+  e.textContent = text;
+  e.title = title;
+}
+
 // ---------- OBS / buffer ----------
 function renderObs(s: ObsStatus): void {
   state.obs = s;
-  const st = el.obsStatus;
-  if (s.connecting) {
-    st.className = 'pill warn';
-    st.textContent = '연결 중…';
-  } else if (s.connected) {
-    st.className = 'pill ok';
-    st.textContent = `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}`;
-  } else {
-    st.className = s.error ? 'pill err' : 'pill';
-    st.textContent = s.error ? '연결 실패' : '연결 안 됨';
-  }
-  st.title = s.error ?? '';
+  if (s.connecting) chip(el.obsStatus, 'warn', 'OBS 연결 중', '');
+  else if (s.connected) chip(el.obsStatus, 'ok', 'OBS', `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}`);
+  else chip(el.obsStatus, s.error ? 'err' : '', 'OBS', s.error ?? '연결 안 됨 — 설정에서 연결');
+  el.obsStatusText.textContent = s.connecting ? '연결 중…' : s.connected ? `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}` : (s.error ?? '연결 안 됨');
+  el.obsStatusText.style.color = s.error && !s.connected ? 'var(--err)' : '';
   el.btnConnect.textContent = s.connected ? '연결 해제' : '연결';
   el.btnConnect.disabled = s.connecting;
 
   el.btnBuffer.disabled = !s.connected;
   el.btnBuffer.textContent = s.bufferActive ? '리플레이 버퍼 정지' : '리플레이 버퍼 시작';
-  el.bufferStatus.className = s.bufferActive ? 'pill rec ok' : 'pill';
-  el.bufferStatus.textContent = s.bufferActive ? '버퍼 기록 중' : '버퍼 꺼짐';
+  chip(el.bufferStatus, s.bufferActive ? 'rec' : '', s.bufferActive ? '녹화 버퍼' : '버퍼 꺼짐', s.bufferActive ? 'OBS 리플레이 버퍼 기록 중' : '');
   el.btnMark.disabled = !(s.connected && s.bufferActive);
 }
 
@@ -142,19 +160,19 @@ function renderPending(list: PendingCapture[]): void {
   const draw = () => {
     el.pending.replaceChildren(
       ...state.pending.map((p) => {
-        const chip = h('div', 'pending-chip');
+        const c = h('div', 'pending-chip');
         const left = Math.max(0, (p.saveAt - Date.now()) / 1000);
         const total = state.settings.postSeconds;
         const bar = h('div', 'bar');
         const fill = h('i');
         fill.style.width = `${Math.min(100, 100 - (left / total) * 100)}%`;
         bar.appendChild(fill);
-        chip.append(
-          h('span', undefined, `◆ ${fmtClock(p.markers[0])}${p.markers.length > 1 ? ` +${p.markers.length - 1}` : ''}`),
+        c.append(
+          icon(p.engagements ? 'swords' : 'diamond'),
           bar,
           h('span', 'muted', left > 0 ? `${Math.ceil(left)}초 후 저장` : '저장 중…'),
         );
-        return chip;
+        return c;
       }),
     );
   };
@@ -162,191 +180,300 @@ function renderPending(list: PendingCapture[]): void {
   if (list.length) pendingTimer = window.setInterval(draw, 250);
 }
 
-// ---------- clips ----------
+// ---------- 판 (게임 한 판) ----------
+interface EngView {
+  tag: EngagementTag;
+  clip: ClipView;
+}
+interface Match {
+  key: string;
+  /** 같은 날 안에서 몇 번째 판인지 (시간순, 1부터) */
+  index: number;
+  startAt: number;
+  endAt: number;
+  live: boolean;
+  /** 게임 감시로 시작·끝을 기록한 판인지 (아니면 클립 시간 간격으로 묶은 것) */
+  recorded: boolean;
+  clips: ClipView[];
+  engs: EngView[];
+  marks: { at: number; clip: ClipView; offset: number }[];
+}
+
+/** 기록이 없는 클립은 이 간격 이상 떨어지면 다른 판으로 본다 */
+const UNRECORDED_GAP_MS = 15 * 60_000;
+
+function buildMatches(): Match[] {
+  const now = Date.now();
+  const clips = [...state.clips].sort((a, b) => a.startAt - b.startAt);
+  const used = new Set<string>();
+  const out: Omit<Match, 'index' | 'engs' | 'marks'>[] = [];
+  const games: GameRecord[] = [...state.games].sort((a, b) => a.startAt - b.startAt);
+  for (const g of games) {
+    const end = g.endAt ?? now;
+    const mine = clips.filter((c) => !used.has(c.id) && c.endAt >= g.startAt && c.startAt <= end);
+    if (!mine.length && end - g.startAt < 60_000) continue; // 바로 꺼진 게임
+    mine.forEach((c) => used.add(c.id));
+    out.push({ key: g.id, startAt: g.startAt, endAt: end, live: g.endAt === null, recorded: true, clips: mine });
+  }
+  let cur: Omit<Match, 'index' | 'engs' | 'marks'> | null = null;
+  for (const c of clips.filter((x) => !used.has(x.id))) {
+    if (cur && c.startAt - cur.endAt <= UNRECORDED_GAP_MS) {
+      cur.clips.push(c);
+      cur.endAt = Math.max(cur.endAt, c.endAt);
+    } else {
+      cur = { key: `clips-${c.id}`, startAt: c.startAt, endAt: c.endAt, live: false, recorded: false, clips: [c] };
+      out.push(cur);
+    }
+  }
+  out.sort((a, b) => a.startAt - b.startAt);
+  const perDay = new Map<string, number>();
+  return out.map((m) => {
+    const d = dayKey(m.startAt);
+    perDay.set(d, (perDay.get(d) ?? 0) + 1);
+    const seen = new Map<number, EngView>();
+    for (const c of m.clips) for (const t of c.engagements ?? []) if (!seen.has(t.start)) seen.set(t.start, { tag: t, clip: c });
+    const marks = m.clips.flatMap((c) => c.markers.filter((k) => k.kind === 'manual').map((k) => ({ at: k.at, clip: c, offset: k.offset })));
+    return { ...m, index: perDay.get(d)!, engs: [...seen.values()].sort((a, b) => a.tag.start - b.tag.start), marks };
+  });
+}
+
+let matches: Match[] = [];
+const currentMatch = () => matches.find((m) => m.key === selectedMatch);
+
 function selectedClip(): ClipView | undefined {
   return state.clips.find((c) => c.id === selectedId);
 }
 
-function selectClip(id: string, seekTo?: number): void {
-  const clip = state.clips.find((c) => c.id === id);
-  if (!clip) return;
-  const changed = selectedId !== id;
-  selectedId = id;
-  if (dayKey(clip.startAt) !== selectedDay) selectedDay = dayKey(clip.startAt);
-
-  if (changed || !el.video.src) {
+function loadClip(clip: ClipView, seekTo?: number, play = true): void {
+  const changed = selectedId !== clip.id || !el.video.src;
+  selectedId = clip.id;
+  const go = () => {
+    if (seekTo !== undefined) el.video.currentTime = Math.max(0, Math.min(seekTo, (el.video.duration || clip.duration) - 0.1));
+    if (play) void el.video.play().catch(() => undefined);
+  };
+  if (changed) {
     el.video.src = clip.fileUrl;
-    el.video.addEventListener(
-      'loadedmetadata',
-      () => {
-        if (seekTo !== undefined) el.video.currentTime = seekTo;
-        void el.video.play().catch(() => undefined);
-      },
-      { once: true },
-    );
-  } else if (seekTo !== undefined) {
-    el.video.currentTime = seekTo;
-    void el.video.play().catch(() => undefined);
+    el.video.addEventListener('loadedmetadata', go, { once: true });
+  } else go();
+  renderPlayerHead();
+  renderTimeline();
+}
+
+function selectMatch(key: string, opts: { autoload?: boolean } = {}): void {
+  selectedMatch = key;
+  const m = currentMatch();
+  if (m) selectedDay = dayKey(m.startAt);
+  if (m && opts.autoload !== false && !m.clips.some((c) => c.id === selectedId)) {
+    const first = m.engs[0]?.clip ?? m.clips[0];
+    if (first) loadClip(first, m.engs[0] ? engSeek(m.engs[0]) : 0, false);
+    else unloadClip();
   }
   renderAll();
 }
 
-function renderPlayer(): void {
-  const clip = selectedClip();
-  el.emptyPlayer.style.display = clip ? 'none' : '';
-  el.playhead.style.display = clip ? 'block' : 'none';
-  el.clipMarkers.replaceChildren();
-  if (!clip) {
-    el.clipTitle.textContent = '선택된 클립 없음';
-    el.clipTime.textContent = '';
-    if (el.video.src) {
-      el.video.removeAttribute('src');
-      el.video.load();
-    }
-    return;
+function unloadClip(): void {
+  selectedId = null;
+  if (el.video.src) {
+    el.video.removeAttribute('src');
+    el.video.load();
   }
-  el.clipTitle.textContent = clip.filePath.split(/[\\/]/).pop() ?? '';
-  el.clipTime.textContent = `${fmtClock(clip.startAt)} – ${fmtClock(clip.endAt)} · ${fmtSec(clip.duration)}${clip.missing ? ' · 파일 없음' : ''}`;
-
-  const dur = el.video.duration || clip.duration;
-  clip.markers.forEach((m, i) => {
-    const pct = (m.offset / dur) * 100;
-    const eng = m.kind === 'engagement';
-    if (eng && m.endOffset !== undefined) {
-      const span = h('div', 'eng-span');
-      span.style.left = `${pct}%`;
-      span.style.width = `${((m.endOffset - m.offset) / dur) * 100}%`;
-      el.clipMarkers.append(span);
-    }
-    const dot = h('div', `cmarker${eng ? ' eng' : ''}`);
-    dot.style.left = `${pct}%`;
-    const tag = eng ? engagementFor(clip, m.at) : undefined;
-    dot.title = eng
-      ? `교전 ${fmtClock(m.at)} (${fmtSec(m.offset)}) · ${m.label ?? ''}${tag ? ` · ${signalText(tag.signals)}` : ''}`
-      : `마커 ${i + 1} · ${fmtClock(m.at)} (${fmtSec(m.offset)})`;
-    dot.addEventListener('click', (e) => {
-      e.stopPropagation();
-      el.video.currentTime = Math.max(0, m.offset - 3); // 마커 3초 전부터
-      void el.video.play();
-    });
-    const label = h('div', `cmarker-label${eng ? ' eng' : ''}`, eng ? `${m.label ?? '교전'} ${fmtSec(m.offset)}` : fmtSec(m.offset));
-    label.style.left = `${pct}%`;
-    el.clipMarkers.append(dot, label);
-  });
-  updatePlayhead();
 }
 
-function updatePlayhead(): void {
-  const clip = selectedClip();
-  if (!clip) return;
-  const dur = el.video.duration || clip.duration;
-  el.playhead.style.left = `${Math.min(100, (el.video.currentTime / dur) * 100)}%`;
+/** 교전 시작 3초 전부터 */
+const engSeek = (e: EngView) => Math.max(0, (e.tag.start - e.clip.startAt) / 1000 - 3);
+
+function playEng(e: EngView): void {
+  loadClip(e.clip, engSeek(e));
 }
 
+/** 지금 재생 위치의 실제 시각 (epoch ms) */
+function nowAt(): number | null {
+  const c = selectedClip();
+  return c ? c.startAt + el.video.currentTime * 1000 : null;
+}
+
+function stepEng(dir: 1 | -1): void {
+  const m = currentMatch();
+  const t = nowAt();
+  if (!m || !m.engs.length) return;
+  const list = dir > 0 ? m.engs.filter((e) => t === null || e.tag.start > t + 4000) : m.engs.filter((e) => t !== null && e.tag.start < t - 1000).reverse();
+  const target = dir > 0 ? list[0] : (list[1] ?? list[0]); // 이전: 지금 교전의 시작이 아니라 그 앞 교전
+  if (target) playEng(target);
+}
+
+// ---------- 화면 그리기 ----------
 function renderDays(): void {
-  const days = [...new Set(state.clips.map((c) => dayKey(c.startAt)))].sort().reverse();
+  const days = [...new Set(matches.map((m) => dayKey(m.startAt)))].sort().reverse();
   if (!selectedDay || !days.includes(selectedDay)) selectedDay = days[0] ?? null;
   el.daySelect.replaceChildren(
     ...days.map((d) => {
-      const o = h('option', undefined, d);
+      const o = h('option', undefined, d.replace(/^(\d+)-(\d+)-(\d+)$/, '$1년 $2월 $3일'));
       o.value = d;
       o.selected = d === selectedDay;
       return o;
     }),
   );
-  el.daySelect.disabled = days.length === 0;
+  el.daySelect.hidden = days.length === 0;
 }
 
-function renderSessionTimeline(): void {
-  const clips = state.clips.filter((c) => dayKey(c.startAt) === selectedDay);
-  el.sessionTimeline.replaceChildren();
-  el.sessionAxis.replaceChildren();
-  if (!clips.length) {
-    el.sessionTimeline.appendChild(h('div', 'empty-note', '아직 저장된 클립이 없습니다'));
+function renderMatchStrip(): void {
+  const list = matches.filter((m) => dayKey(m.startAt) === selectedDay).reverse(); // 최근 판이 왼쪽
+  if (!selectedMatch || !matches.some((m) => m.key === selectedMatch)) {
+    const live = list.find((m) => m.live);
+    selectedMatch = (live ?? list[0])?.key ?? null;
+  }
+  if (!list.length) {
+    el.matchStrip.replaceChildren(h('div', 'strip-empty', '아직 기록된 판이 없습니다 — 게임을 켜면 여기에 판이 생깁니다'));
     return;
   }
-  const min = Math.min(...clips.map((c) => c.startAt));
-  const max = Math.max(...clips.map((c) => c.endAt));
-  const pad = Math.max(30_000, (max - min) * 0.03);
-  const t0 = min - pad;
-  const span = max + pad - t0;
-  const x = (t: number) => ((t - t0) / span) * 100;
-
-  for (const c of clips) {
-    const b = h('div', `sblock${c.id === selectedId ? ' sel' : ''}`);
-    b.style.left = `${x(c.startAt)}%`;
-    b.style.width = `${x(c.endAt) - x(c.startAt)}%`;
-    b.title = `${fmtClock(c.startAt)} – ${fmtClock(c.endAt)}`;
-    b.addEventListener('click', () => selectClip(c.id, 0));
-    el.sessionTimeline.appendChild(b);
-    for (const m of c.markers) {
-      const mk = h('div', `smarker${m.kind === 'engagement' ? ' eng' : ''}`);
-      mk.style.left = `${x(m.at)}%`;
-      mk.title = m.kind === 'engagement' ? `교전 ${fmtClock(m.at)} · ${m.label ?? ''}` : `마커 ${fmtClock(m.at)}`;
-      mk.addEventListener('click', (e) => {
-        e.stopPropagation();
-        selectClip(c.id, Math.max(0, m.offset - 3));
-      });
-      el.sessionTimeline.appendChild(mk);
-    }
-  }
-  const ticks = 4;
-  for (let i = 0; i <= ticks; i++) {
-    const t = t0 + (span * i) / ticks;
-    const s = h('span', undefined, fmtClock(t).slice(0, 5));
-    s.style.left = `${(i / ticks) * 100}%`;
-    el.sessionAxis.appendChild(s);
-  }
-}
-
-function renderClipList(): void {
-  const clips = [...state.clips].sort((a, b) => b.startAt - a.startAt);
-  el.clipCount.textContent = `(${clips.length})`;
-  el.clipList.replaceChildren(
-    ...clips.map((c) => {
-      const li = h('li', `clip-item${c.id === selectedId ? ' sel' : ''}`);
-      const row = h('div', 'row');
-      const name = h('span', 'name', `${dayKey(c.startAt).slice(5)} ${fmtClock(c.startAt)}`);
-      const info = h('span', 'muted', `${fmtSec(c.duration)} · ◆${c.markers.length}`);
-      const engs = c.engagements ?? [];
-      if (engs.length) {
-        const best = engs.reduce((a, b) => (b.score > a.score ? b : a));
-        row.append(name, h('span', 'score', `PvP ${best.score}`), info);
-      } else {
-        row.append(name, info);
-      }
-
-      const mini = h('div', 'mini');
-      for (const m of c.markers) {
-        const i = h('i', m.kind === 'engagement' ? 'eng' : undefined);
-        i.style.left = `${(m.offset / c.duration) * 100}%`;
-        mini.appendChild(i);
-      }
-      const sig = engs.length ? h('div', 'signals', engs.map((e) => signalText(e.signals)).join(' / ')) : null;
-
-      const row2 = h('div', 'row');
-      const badges = h('span', 'badge', c.missing ? '파일 없음' : c.trimmed ? '' : '원본(트림 안 됨)');
-      const actions = h('div', 'actions');
-      const reveal = h('button', 'btn small', '폴더');
-      reveal.addEventListener('click', (e) => {
-        e.stopPropagation();
-        void guard(() => api.revealClip(c.id));
-      });
-      const del = h('button', 'btn small danger', '삭제');
-      del.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const withFile = c.trimmed && !c.missing && confirm('클립 파일도 휴지통으로 보낼까요?\n(취소 = 목록에서만 제거)');
-        if (selectedId === c.id) selectedId = null;
-        void guard(() => api.deleteClip(c.id, withFile));
-      });
-      actions.append(reveal, del);
-      row2.append(badges, actions);
-
-      li.append(row, mini, ...(sig ? [sig] : []), row2);
-      li.addEventListener('click', () => selectClip(c.id, 0));
-      return li;
+  el.matchStrip.replaceChildren(
+    ...list.map((m) => {
+      const pvp = m.engs.filter((e) => e.tag.score > 0).length;
+      const card = h('button', `mcard${m.key === selectedMatch ? ' sel' : ''}${m.live ? ' live' : ''}`);
+      const ico = h('div', `mcard-ico${m.engs.length ? '' : ' none'}`);
+      ico.append(icon('swords'), h('b', undefined, String(m.engs.length)));
+      const body = h('div', 'mcard-body');
+      const title = h('div', 'mcard-title');
+      title.append(h('b', undefined, `판 ${pad(m.index)}`));
+      if (m.live) title.append(h('span', 'live-badge', '진행 중'));
+      else if (!m.recorded) title.append(h('span', 'muted small', '기록 없음'));
+      body.append(
+        title,
+        h('span', 'muted', `${fmtHm(m.startAt)} · ${fmtMin(m.endAt - m.startAt)}`),
+        h('span', 'mcard-stat', m.engs.length ? `교전 ${m.engs.length} · PvP ${pvp} · 클립 ${m.clips.length}` : `교전 없음 · 클립 ${m.clips.length}`),
+      );
+      card.append(ico, body);
+      card.title = m.recorded ? '게임 감시로 기록한 판' : '게임 기록 없이 클립 시간으로 묶은 구간';
+      card.addEventListener('click', () => selectMatch(m.key));
+      return card;
     }),
   );
+}
+
+function renderPlayerHead(): void {
+  const m = currentMatch();
+  const clip = selectedClip();
+  el.emptyPlayer.style.display = clip ? 'none' : '';
+  el.video.style.visibility = clip ? 'visible' : 'hidden';
+  el.btnReveal.disabled = el.btnDelete.disabled = !clip;
+  el.btnPrevEng.disabled = el.btnNextEng.disabled = !m?.engs.length;
+  if (!m) {
+    el.clipTitle.textContent = '판을 선택하세요';
+    el.clipTime.textContent = '';
+    return;
+  }
+  el.clipTitle.textContent = `판 ${pad(m.index)}`;
+  if (!clip) {
+    el.clipTime.textContent = m.clips.length ? '' : '이 판에는 저장된 클립이 없습니다';
+    return;
+  }
+  const engs = clip.engagements ?? [];
+  const best = engs.length ? engs.reduce((a, b) => (b.score > a.score ? b : a)) : null;
+  const sig = [...new Set(engs.flatMap((e) => e.signals))];
+  el.clipTime.textContent = [
+    `${fmtClock(clip.startAt)} 클립 (${fmtSec(clip.duration)})`,
+    best ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}` : 'F9 마커',
+    clip.missing ? '파일 없음' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** 판 타임라인: 판 전체 길이 위에 저장된 구간, 교전(칼 아이콘 + 활성 구간), F9 마커 */
+function renderTimeline(): void {
+  const m = currentMatch();
+  el.tlIcons.replaceChildren();
+  el.tlSpans.replaceChildren();
+  el.tlAxis.replaceChildren();
+  if (!m) {
+    el.tlInfo.textContent = '';
+    el.tlPlayhead.style.display = 'none';
+    return;
+  }
+  const t0 = m.startAt;
+  const t1 = Math.max(m.live ? Date.now() : m.endAt, t0 + 60_000);
+  const x = (t: number) => Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100));
+  el.tlInfo.textContent = `${fmtHm(t0)} ~ ${m.live ? '진행 중' : fmtHm(m.endAt)} · 교전 ${m.engs.length}개`;
+
+  for (const c of m.clips) {
+    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}`);
+    b.style.left = `${x(c.startAt)}%`;
+    b.style.width = `${Math.max(0.3, x(c.endAt) - x(c.startAt))}%`;
+    b.title = `저장된 클립 ${fmtClock(c.startAt)} – ${fmtClock(c.endAt)}`;
+    b.addEventListener('click', (e) => {
+      const r = b.getBoundingClientRect();
+      loadClip(c, ((e.clientX - r.left) / r.width) * c.duration);
+    });
+    el.tlSpans.appendChild(b);
+  }
+
+  // 아이콘은 겹치지 않게 최대 2줄로
+  const widthPx = el.tlIcons.clientWidth || 800;
+  const rows = [-Infinity, -Infinity];
+  const place = (pct: number) => {
+    const px = (pct / 100) * widthPx;
+    const row = rows.findIndex((last) => px - last >= 26);
+    const r = row < 0 ? 0 : row;
+    rows[r] = px;
+    return r;
+  };
+  type Item = { at: number; el: HTMLElement };
+  const items: Item[] = [];
+  for (const e of m.engs) {
+    const pvp = e.tag.score > 0;
+    const span = h('div', `tl-eng${pvp ? ' pvp' : ''}`);
+    span.style.left = `${x(e.tag.start)}%`;
+    span.style.width = `${Math.max(0.35, x(e.tag.end) - x(e.tag.start))}%`;
+    el.tlSpans.appendChild(span);
+    const b = h('button', `tl-icon eng${pvp ? ' pvp' : ''}`);
+    b.append(icon('swords'));
+    const secs = Math.round((e.tag.end - e.tag.start) / 1000);
+    b.title = `교전 ${fmtClock(e.tag.start)} (${secs}초) · PvP ${e.tag.score.toFixed(1)} · ${signalText(e.tag.signals)}`;
+    b.addEventListener('click', () => playEng(e));
+    items.push({ at: (e.tag.start + e.tag.end) / 2, el: b });
+  }
+  for (const k of m.marks) {
+    const b = h('button', 'tl-icon mark');
+    b.append(icon('diamond'));
+    b.title = `F9 마커 ${fmtClock(k.at)}`;
+    b.addEventListener('click', () => loadClip(k.clip, Math.max(0, k.offset - 3)));
+    items.push({ at: k.at, el: b });
+  }
+  for (const it of items.sort((a, b) => a.at - b.at)) {
+    const pct = x(it.at);
+    it.el.style.left = `${pct}%`;
+    it.el.style.top = `${place(pct) * 26}px`;
+    el.tlIcons.appendChild(it.el);
+  }
+
+  const span = t1 - t0;
+  const stepMin = [1, 2, 5, 10, 15, 30, 60].find((s) => span / (s * 60_000) <= 10) ?? 120;
+  for (let t = 0; t <= span; t += stepMin * 60_000) {
+    const s = h('span', undefined, `${Math.round(t / 60_000)}m`);
+    s.style.left = `${(t / span) * 100}%`;
+    el.tlAxis.appendChild(s);
+  }
+  updatePlayhead();
+}
+
+function updatePlayhead(): void {
+  const m = currentMatch();
+  const t = nowAt();
+  if (!m || t === null || !m.clips.some((c) => c.id === selectedId)) {
+    el.tlPlayhead.style.display = 'none';
+    return;
+  }
+  const t1 = Math.max(m.live ? Date.now() : m.endAt, m.startAt + 60_000);
+  el.tlPlayhead.style.display = 'block';
+  el.tlPlayhead.style.left = `${Math.min(100, Math.max(0, ((t - m.startAt) / (t1 - m.startAt)) * 100))}%`;
+}
+
+function renderAll(): void {
+  matches = buildMatches();
+  renderDays();
+  renderMatchStrip();
+  renderPlayerHead();
+  renderTimeline();
 }
 
 function renderSettings(): void {
@@ -370,7 +497,7 @@ function renderSettings(): void {
   el.setDir.title = s.outputDir;
   el.hotkeyLabel.textContent = s.hotkey;
   el.hotkeyLabel.style.textDecoration = state.hotkeyRegistered ? '' : 'line-through';
-  el.btnMark.title = state.hotkeyRegistered ? '' : '전역 단축키 등록 실패';
+  el.btnMark.title = state.hotkeyRegistered ? '지금 장면 저장 (전역 단축키)' : '전역 단축키 등록 실패';
 }
 
 function renderObsPath(): void {
@@ -386,31 +513,27 @@ function renderObsPath(): void {
   el.btnObsAuto.disabled = !configured;
 }
 
-const AUTO_LABEL: Record<AutoStatus['phase'], [string, string]> = {
-  off: ['게임 감시 꺼짐', 'pill'],
-  waiting: ['게임 기다리는 중', 'pill'],
-  launching: ['OBS 실행 중…', 'pill warn'],
-  connecting: ['OBS 연결 중…', 'pill warn'],
-  detecting: ['게임 중', 'pill ok'],
-  finishing: ['클립 정리 중…', 'pill warn'],
-  error: ['자동 실행 오류', 'pill err'],
+const AUTO_LABEL: Record<AutoStatus['phase'], [string, '' | 'ok' | 'warn' | 'err']> = {
+  off: ['게임 감시 꺼짐', ''],
+  waiting: ['게임 기다리는 중', ''],
+  launching: ['OBS 실행 중…', 'warn'],
+  connecting: ['OBS 연결 중…', 'warn'],
+  detecting: ['게임 중', 'ok'],
+  finishing: ['클립 정리 중…', 'warn'],
+  error: ['자동 실행 오류', 'err'],
 };
 
 function renderAuto(s: AutoStatus): void {
   state.auto = s;
   const [text, cls] = AUTO_LABEL[s.phase];
-  el.autoStatus.textContent = s.game && s.phase === 'detecting' ? `${text} (${s.game})` : text;
-  el.autoStatus.className = cls;
-  el.autoStatus.title = [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n');
+  chip(
+    el.autoStatus,
+    cls,
+    s.game && s.phase === 'detecting' ? `${text} (${s.game.replace(/\.exe$/i, '')})` : text,
+    [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n'),
+  );
   renderObsPath();
   renderDetector(state.detector);
-}
-
-function renderAll(): void {
-  renderDays();
-  renderSessionTimeline();
-  renderClipList();
-  renderPlayer();
 }
 
 // ---------- events ----------
@@ -423,27 +546,53 @@ el.btnConnect.addEventListener('click', () =>
     }
   }),
 );
-el.btnBuffer.addEventListener('click', () =>
-  guard(() => (state.obs.bufferActive ? api.stopBuffer() : api.startBuffer())),
-);
+el.btnBuffer.addEventListener('click', () => guard(() => (state.obs.bufferActive ? api.stopBuffer() : api.startBuffer())));
 el.btnMark.addEventListener('click', () => guard(() => api.mark()));
-
-el.clipTimeline.addEventListener('click', (e) => {
-  const clip = selectedClip();
-  if (!clip) return;
-  const r = el.clipTimeline.getBoundingClientRect();
-  const dur = el.video.duration || clip.duration;
-  el.video.currentTime = ((e.clientX - r.left) / r.width) * dur;
+el.btnPrevEng.addEventListener('click', () => stepEng(-1));
+el.btnNextEng.addEventListener('click', () => stepEng(1));
+el.btnReveal.addEventListener('click', () => selectedId && void guard(() => api.revealClip(selectedId!)));
+el.btnDelete.addEventListener('click', () => {
+  const c = selectedClip();
+  if (!c) return;
+  const withFile = c.trimmed && !c.missing && confirm('클립 파일도 휴지통으로 보낼까요?\n(취소 = 목록에서만 제거)');
+  unloadClip();
+  void guard(() => api.deleteClip(c.id, withFile));
 });
+
 el.video.addEventListener('timeupdate', updatePlayhead);
-el.video.addEventListener('loadedmetadata', renderPlayer);
 el.video.addEventListener('error', () => {
   if (selectedClip()) toast({ level: 'error', message: '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)' });
+});
+// 한 클립이 끝나면 같은 판의 다음 클립으로
+el.video.addEventListener('ended', () => {
+  const m = currentMatch();
+  const c = selectedClip();
+  if (!m || !c) return;
+  const next = m.clips.filter((x) => x.startAt > c.startAt).sort((a, b) => a.startAt - b.startAt)[0];
+  if (next) loadClip(next, 0);
 });
 
 el.daySelect.addEventListener('change', () => {
   selectedDay = el.daySelect.value;
-  renderSessionTimeline();
+  selectedMatch = null;
+  renderMatchStrip();
+  if (selectedMatch) selectMatch(selectedMatch);
+});
+
+// 진행 중인 판은 타임라인 끝이 계속 늘어난다
+setInterval(() => {
+  if (currentMatch()?.live) renderTimeline();
+}, 5000);
+window.addEventListener('resize', () => renderTimeline());
+
+// 설정 (톱니바퀴)
+$('btnSettings').addEventListener('click', () => {
+  renderSettings();
+  el.settingsModal.hidden = false;
+});
+$('settingsClose').addEventListener('click', () => (el.settingsModal.hidden = true));
+el.settingsModal.addEventListener('click', (e) => {
+  if (e.target === el.settingsModal) el.settingsModal.hidden = true;
 });
 
 el.btnDir.addEventListener('click', () =>
@@ -477,13 +626,12 @@ el.btnSaveSettings.addEventListener('click', () =>
       autoStartBuffer: el.setAuto.checked,
       keepSourceReplay: el.setKeepSource.checked,
       detectEnabled: el.setDetect.checked,
-      detectFps: Number(el.setFps.value),
       minPvpScore: Number(el.setMinScore.value),
-      pythonPath: el.setPython.value.trim(),
-      detectLog: el.setLog.checked,
       autoGame: el.setAutoGame.checked,
       gameProcess: el.setGame.value.trim(),
       launchAtLogin: el.setLogin.checked,
+      // 개발용 항목은 개발 버전에서만 바꾼다
+      ...(state.dev ? { detectFps: Number(el.setFps.value), pythonPath: el.setPython.value.trim(), detectLog: el.setLog.checked } : {}),
     });
     renderSettings();
     if (state.hotkeyRegistered) toast({ level: 'success', message: '설정을 저장했습니다' });
@@ -513,33 +661,23 @@ function engagementFor(clip: ClipView, at: number): EngagementTag | undefined {
 
 function renderDetector(s: DetectorStatus): void {
   state.detector = s;
-  const p = el.detStatus;
   const details = [
     s.frameSize ? `프레임 ${s.frameSize}` : '',
     s.profile ? `프로필 ${s.profile}` : '',
-    `K/A 판독 ${s.countersAvailable ? '켜짐' : '꺼짐 (숫자 본보기 필요)'}`,
+    `K/A 판독 ${s.countersAvailable ? '숫자 본보기' : 'K/A 칸 모양 변화'}`,
+    `배지 판정: ${s.badgeMode === 'calibrated' ? '녹화본으로 보정한 칼 기준' : '기본 칼(X) 모양'}`,
     s.logDir ? `감지 기록 중: ${s.logDir}` : '',
     s.error ?? '',
   ].filter(Boolean);
-  p.title = details.join('\n');
-  if (!state.settings.detectEnabled) {
-    p.className = 'pill';
-    p.textContent = '감지 꺼짐';
-  } else if (!s.running && state.settings.autoGame && state.auto?.phase !== 'detecting') {
-    p.className = 'pill';
-    p.textContent = '감지 대기 (게임 꺼짐)';
-  } else if (!s.running) {
-    p.className = s.error ? 'pill err' : 'pill warn';
-    p.textContent = s.error ? '감지 오류' : '감지 시작 중…';
-  } else if (!s.feeding) {
-    p.className = 'pill';
-    p.textContent = '감지 대기 (버퍼 꺼짐)';
-  } else {
+  const title = details.join('\n');
+  if (!state.settings.detectEnabled) chip(el.detStatus, '', '감지 꺼짐', title);
+  else if (!s.running && state.settings.autoGame && state.auto?.phase !== 'detecting') chip(el.detStatus, '', '감지 대기', `게임이 켜지면 감지를 시작합니다\n${title}`);
+  else if (!s.running) chip(el.detStatus, s.error ? 'err' : 'warn', s.error ? '감지 오류' : '감지 시작 중', title);
+  else if (!s.feeding) chip(el.detStatus, '', '감지 대기', `리플레이 버퍼가 꺼져 있습니다\n${title}`);
+  else {
     const c = s.last?.combat;
-    p.className = c ? 'pill err' : 'pill ok';
-    const what = c === true ? '교전 중' : c === false ? '평상시' : 'HUD 없음';
-    p.title += `\n배지 판정: ${s.badgeMode === 'calibrated' ? '녹화본으로 보정한 칼 기준' : '기본 칼(X) 모양 (보정 전)'}`;
-    p.textContent = `감지: ${what} · ${s.fps}fps${s.countersAvailable ? '' : ' · K/A 없음'}${s.logDir ? ' · 기록 중' : ''}`;
+    const what = c === true ? '교전 중' : c === false ? '감지 중' : 'HUD 없음';
+    chip(el.detStatus, c ? 'err' : 'ok', state.dev ? `${what} · ${s.fps}fps` : what, title);
   }
 }
 
@@ -1126,13 +1264,24 @@ document.addEventListener('keydown', (e) => {
   e.stopPropagation();
 }, true); // 캡처 단계: 영상 컨트롤의 기본 단축키보다 먼저
 
-// 앱 창에 포커스가 있을 때 Space = 재생/일시정지
+// 앱 창에 포커스가 있을 때: Space = 재생/일시정지, ←/→ = 이전/다음 교전, Esc = 설정 닫기
 document.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !el.settingsModal.hidden) {
+    el.settingsModal.hidden = true;
+    return;
+  }
   if (document.querySelector('.modal:not([hidden])')) return; // 보정 창 등은 자기 단축키를 쓴다
-  if (e.code === 'Space' && !(e.target instanceof HTMLInputElement) && selectedClip()) {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (e.code === 'Space' && selectedClip()) {
     e.preventDefault();
     if (el.video.paused) void el.video.play();
     else el.video.pause();
+  } else if (e.code === 'ArrowRight' && e.altKey) {
+    e.preventDefault();
+    stepEng(1);
+  } else if (e.code === 'ArrowLeft' && e.altKey) {
+    e.preventDefault();
+    stepEng(-1);
   }
 });
 
@@ -1144,25 +1293,41 @@ api.onSettings((s) => {
   state.settings = s;
   renderSettings();
 });
+api.onGames((g) => {
+  if (!state) return;
+  const wasLive = state.games.find((x) => x.endAt === null)?.id;
+  state.games = g;
+  const live = g.find((x) => x.endAt === null);
+  if (live && live.id !== wasLive) selectedMatch = live.id; // 새 판이 시작되면 그 판을 보여 줌
+  renderAll();
+});
 api.onPending(renderPending);
 api.onNotice(toast);
 api.onClips((clips) => {
   state.clips = clips;
-  if (selectedId && !clips.some((c) => c.id === selectedId)) selectedId = null;
+  if (selectedId && !clips.some((c) => c.id === selectedId)) unloadClip();
   renderAll();
 });
 api.onClipAdded((c) => {
-  // 플레이어가 재생 중이 아니면 새 클립을 자동 선택
-  if (el.video.paused) {
-    selectedId = c.id;
-    selectedDay = dayKey(c.startAt);
-    el.video.src = c.fileUrl;
+  // 재생 중이 아니면 새 클립이 들어온 판을 보여 줌 (재생은 하지 않음)
+  if (!el.video.paused) return;
+  matches = buildMatches();
+  const m = matches.find((x) => x.clips.some((y) => y.id === c.id));
+  if (m) {
+    selectedMatch = m.key;
+    const clip = m.clips.find((y) => y.id === c.id)!;
+    loadClip(clip, 0, false);
   }
+  renderAll();
 });
 
 // ---------- init ----------
 void (async () => {
   state = await api.getState();
+  document.title = APP_NAME;
+  $('brandName').textContent = APP_NAME;
+  document.body.classList.toggle('dev', state.dev);
+  fillIcons();
   el.obsUrl.value = state.settings.obsUrl;
   el.obsPw.value = state.settings.obsPassword;
   renderObs(state.obs);
@@ -1171,4 +1336,5 @@ void (async () => {
   renderDetector(state.detector);
   renderAuto(state.auto);
   renderAll();
+  if (selectedMatch) selectMatch(selectedMatch);
 })();

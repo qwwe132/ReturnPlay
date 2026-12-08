@@ -34,7 +34,7 @@ export const OBS_ARGS = ['--startreplaybuffer', '--disable-shutdown-check'];
  * obs-websocket 연결될 때까지 재시도 → 리플레이 버퍼 확인 → 감지 시작.
  * 게임이 꺼지면: 열린 교전 닫기 → 대기 중 클립 저장 → 감지 중지 → 'session-end' (이번 판 클립 목록).
  *
- * 이벤트: 'status' (AutoStatus), 'notice' ({level, message}), 'session-end' (Clip[])
+ * 이벤트: 'status' (AutoStatus), 'notice' ({level, message}), 'game-start' / 'game-end' (판 기록), 'session-end' (Clip[])
  */
 export class AutoSession extends EventEmitter {
   private readonly watcher: ProcessWatcher;
@@ -89,6 +89,7 @@ export class AutoSession extends EventEmitter {
   private async onGameStart(game: string): Promise<void> {
     const token = ++this.token;
     this.session = { startedAt: Date.now(), token };
+    this.emit('game-start', { process: game, startAt: this.session.startedAt });
     const alive = () => this.session?.token === token;
     this.setStatus({ ...this.status, phase: 'connecting', game, message: '게임 감지 — OBS 연결 중' });
 
@@ -174,6 +175,7 @@ export class AutoSession extends EventEmitter {
     const s = this.session;
     this.session = null;
     if (!s) return;
+    this.emit('game-end', { startAt: s.startedAt, endAt: Date.now() });
     this.setStatus({ ...this.status, phase: 'finishing', game: null, message: '게임 종료 — 클립 정리 중' });
     await this.d.detector.flush().catch(() => undefined); // 열린 교전 구간을 닫아 클립 대기열로
     await this.d.clips.flushAll().catch(() => undefined); // 대기 중인 클립을 지금까지 분량으로 저장

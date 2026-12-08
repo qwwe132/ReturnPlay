@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Events, Invoke, type AppState, type Clip, type ClipView, type FrameImage, type Settings } from '../shared/types';
+import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
 import { ClipManager } from './clipManager';
@@ -15,11 +16,13 @@ import { Store } from './store';
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
 app.setPath('userData', process.env.CLIP_ASSIST_USER_DATA || path.join(app.getPath('appData'), 'game-clip-assistant'));
 
-const APP_ID = 'com.clipassist.gameclip'; // package.json build.appId 와 같아야 알림이 앱 이름으로 뜸
+const APP_ID = 'com.timetrail.app'; // package.json build.appId 와 같아야 알림이 앱 이름으로 뜸
 /** 윈도우 시작 시 자동 실행 → 창 없이 트레이로 */
 const START_HIDDEN = process.argv.includes('--hidden');
 /** 테스트는 실제 사용자 시작 프로그램을 건드리지 않는다 */
 const IS_TEST = !!process.env.CLIP_ASSIST_USER_DATA;
+/** 개발용 메뉴(배지 보정·숫자 본보기·ROI 확인·Python 경로 등)는 개발 실행이나 --dev 일 때만 */
+const DEV = !app.isPackaged || process.argv.includes('--dev');
 
 /** 이미 켜져 있으면 그쪽 창을 띄우고(second-instance) 이 프로세스는 바로 끝낸다 */
 const GOT_LOCK = app.requestSingleInstanceLock();
@@ -54,6 +57,8 @@ function state(): AppState {
     hotkeyRegistered,
     detector: detector.status,
     auto: auto.status,
+    games: store.games,
+    dev: DEV,
   };
 }
 
@@ -105,7 +110,7 @@ function quitApp(): void {
 
 function createTray(): void {
   tray = new Tray(nativeImage.createFromPath(iconPath('tray.png')));
-  tray.setToolTip('게임 클립 보조');
+  tray.setToolTip(APP_NAME);
   tray.on('click', showWindow);
   updateTray();
 }
@@ -123,7 +128,7 @@ const PHASE_LABEL: Record<string, string> = {
 function updateTray(): void {
   if (!tray) return;
   const label = PHASE_LABEL[auto.status.phase] ?? auto.status.phase;
-  tray.setToolTip(`게임 클립 보조 — ${label}`);
+  tray.setToolTip(`${APP_NAME} — ${label}`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '열기', click: showWindow },
@@ -196,7 +201,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#14161a',
-    title: '게임 클립 보조',
+    title: APP_NAME,
     icon: iconPath('icon.png'),
     show: false,
     webPreferences: {
@@ -402,6 +407,14 @@ app.whenReady().then(() => {
   });
   auto.on('notice', (n) => send(Events.notice, n));
   auto.on('session-end', (list: Clip[]) => notifySession(list));
+  auto.on('game-start', (g: { process: string; startAt: number }) => {
+    store.startGame(g.process, g.startAt);
+    send(Events.games, store.games);
+  });
+  auto.on('game-end', (g: { startAt: number; endAt: number }) => {
+    store.endGame(g.startAt, g.endAt);
+    send(Events.games, store.games);
+  });
   if (shouldDetect()) detector.start();
 
   obs.on('status', (s) => send(Events.obsStatus, s));

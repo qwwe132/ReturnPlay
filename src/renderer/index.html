@@ -6,38 +6,136 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src file:; img-src 'self' data: file:"
     />
-    <title>게임 클립 보조</title>
+    <title>타임 트레일</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">● 클립 보조</div>
+    <div class="app">
+      <!-- 왼쪽 레일: 하이라이트 / (개발용 도구) / 설정 -->
+      <nav class="rail">
+        <div class="rail-logo"><img src="../../assets/icon.png" alt="" id="brandIcon" /></div>
+        <button class="rail-btn active" title="하이라이트" data-icon="film"></button>
+        <div class="rail-spacer"></div>
+        <button id="btnCalib" class="rail-btn dev-only" title="배지 보정 (개발용)" data-icon="target"></button>
+        <button id="btnDigits" class="rail-btn dev-only" title="숫자 본보기 (개발용)" data-icon="hash"></button>
+        <button id="btnRoi" class="rail-btn dev-only" title="ROI 확인 (개발용)" data-icon="crop"></button>
+        <button id="btnSettings" class="rail-btn" title="설정" data-icon="gear"></button>
+      </nav>
 
-      <div class="group">
-        <input id="obsUrl" class="inp" placeholder="ws://127.0.0.1:4455" spellcheck="false" />
-        <input id="obsPw" class="inp narrow" type="password" placeholder="비밀번호" />
-        <button id="btnConnect" class="btn">연결</button>
-        <span id="obsStatus" class="pill">연결 안 됨</span>
+      <div class="main">
+        <!-- 위: 상태 + 마커 -->
+        <header class="topbar">
+          <div class="crumbs">
+            <b id="brandName"></b>
+            <span class="sep">›</span>
+            <span>하이라이트</span>
+            <select id="daySelect" class="day-select"></select>
+          </div>
+          <div id="pending" class="pending"></div>
+          <div class="status">
+            <span id="autoStatus" class="dot-chip">게임 감시 꺼짐</span>
+            <span id="obsStatus" class="dot-chip">OBS</span>
+            <span id="bufferStatus" class="dot-chip">버퍼</span>
+            <span id="detStatus" class="dot-chip">감지</span>
+          </div>
+          <button id="btnMark" class="btn accent mark" disabled title="지금 장면 저장 (전역 단축키)">◆ 마커 <kbd id="hotkeyLabel">F9</kbd></button>
+        </header>
+
+        <!-- 판 목록 -->
+        <section id="matchStrip" class="match-strip"></section>
+
+        <!-- 선택한 판 / 클립 -->
+        <div class="clip-head">
+          <b id="clipTitle">판을 선택하세요</b>
+          <span id="clipTime" class="muted"></span>
+          <div class="spacer"></div>
+          <button id="btnPrevEng" class="icon-btn" title="이전 교전" data-icon="prev"></button>
+          <button id="btnNextEng" class="icon-btn" title="다음 교전" data-icon="next"></button>
+          <button id="btnReveal" class="icon-btn" title="폴더에서 보기" data-icon="folder"></button>
+          <button id="btnDelete" class="icon-btn" title="이 클립 삭제" data-icon="trash"></button>
+        </div>
+
+        <!-- 가운데: 큰 화면 -->
+        <section class="stage">
+          <video id="video" controls preload="metadata"></video>
+          <div id="emptyPlayer" class="empty">
+            <div class="empty-big" data-icon="swords"></div>
+            <div>게임을 켜면 교전이 자동으로 저장됩니다</div>
+            <div class="muted">위에서 판을 고르거나, 아래 타임라인의 칼 아이콘을 누르면 그 교전부터 재생됩니다</div>
+          </div>
+        </section>
+
+        <!-- 아래: 판 타임라인 -->
+        <section class="timeline">
+          <div class="tl-tools">
+            <span id="tlInfo" class="muted"></span>
+            <div class="spacer"></div>
+            <span class="legend"><i class="lg-eng"></i>교전 <i class="lg-pvp"></i>PvP 신호 <i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>
+          </div>
+          <div id="tlIcons" class="tl-icons"></div>
+          <div id="tlTrack" class="tl-track" title="저장된 구간을 누르면 그 시점부터 재생">
+            <div id="tlSpans"></div>
+            <div id="tlPlayhead" class="tl-playhead"></div>
+          </div>
+          <div id="tlAxis" class="tl-axis"></div>
+        </section>
       </div>
+    </div>
 
-      <div class="group">
-        <button id="btnBuffer" class="btn" disabled>리플레이 버퍼 시작</button>
-        <span id="bufferStatus" class="pill">버퍼 꺼짐</span>
+    <!-- 설정 (톱니바퀴) -->
+    <div id="settingsModal" class="modal" hidden>
+      <div class="modal-box settings-box">
+        <div class="modal-head">
+          <b>설정</b>
+          <div class="spacer"></div>
+          <button id="btnSaveSettings" class="btn accent">저장</button>
+          <button id="settingsClose" class="btn">닫기</button>
+        </div>
+        <div class="settings-body">
+          <section>
+            <h3>OBS 연결</h3>
+            <div class="row">
+              <input id="obsUrl" class="inp" placeholder="ws://127.0.0.1:4455" spellcheck="false" />
+              <input id="obsPw" class="inp narrow" type="password" placeholder="비밀번호" />
+              <button id="btnConnect" class="btn">연결</button>
+              <span id="obsStatusText" class="muted"></span>
+            </div>
+            <div class="row">
+              <button id="btnBuffer" class="btn" disabled>리플레이 버퍼 시작</button>
+              <label class="check"><input id="setAuto" type="checkbox" /> 연결 시 리플레이 버퍼 자동 시작</label>
+            </div>
+            <label>OBS 실행 파일 <span id="setObsPath" class="path"></span> <button id="btnObsPath" class="btn small">지정</button> <button id="btnObsAuto" class="btn small">자동</button></label>
+            <p class="hint">OBS → 도구 → WebSocket 서버 설정에서 서버를 켜고, 설정 → 출력 → 리플레이 버퍼의 최대 리플레이 시간을 "최대 클립 길이" 이상(예: 120초)으로 두세요.</p>
+          </section>
+          <section>
+            <h3>게임</h3>
+            <label class="check"><input id="setAutoGame" type="checkbox" /> 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 이번 판 클립 알림</label>
+            <label>게임 프로세스 <input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></label>
+            <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
+          </section>
+          <section>
+            <h3>클립</h3>
+            <label>교전·마커 앞(초) <input id="setPre" class="inp tiny" type="number" min="1" /></label>
+            <label>교전·마커 뒤(초) <input id="setPost" class="inp tiny" type="number" min="1" /></label>
+            <label>최대 클립 길이(초) <input id="setMax" class="inp tiny" type="number" min="10" /></label>
+            <label>마커 단축키 <input id="setHotkey" class="inp narrow" placeholder="F9" /></label>
+            <label>저장 폴더 <span id="setDir" class="path"></span> <button id="btnDir" class="btn small">변경</button></label>
+            <label class="check"><input id="setKeepSource" type="checkbox" /> OBS 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
+          </section>
+          <section>
+            <h3>교전 감지</h3>
+            <label class="check"><input id="setDetect" type="checkbox" /> 실시간 교전 감지 (교전이 끝나면 앞뒤를 자동 저장)</label>
+            <label>최소 PvP 점수 (0 = 교전 전부 저장) <input id="setMinScore" class="inp tiny" type="number" min="0" max="1" step="0.05" /></label>
+          </section>
+          <section class="dev-only">
+            <h3>개발용</h3>
+            <label>감지 프레임(초당) <input id="setFps" class="inp tiny" type="number" min="0.5" max="5" step="0.5" /></label>
+            <label>Python 경로 <input id="setPython" class="inp narrow" placeholder="detector/.venv" /></label>
+            <label class="check"><input id="setLog" type="checkbox" /> 감지 기록 (배지 조각·화면 축소본 저장)</label>
+          </section>
+        </div>
       </div>
-
-      <div class="group">
-        <span id="autoStatus" class="pill">게임 감시 꺼짐</span>
-        <span id="detStatus" class="pill">감지 꺼짐</span>
-      </div>
-
-      <div class="group right">
-        <button id="btnCalib" class="btn">배지 보정</button>
-        <button id="btnDigits" class="btn">숫자 본보기</button>
-        <button id="btnRoi" class="btn">ROI 확인</button>
-        <button id="btnMark" class="btn accent" disabled>◆ 마커 <kbd id="hotkeyLabel">F9</kbd></button>
-      </div>
-    </header>
-
+    </div>
     <div id="roiModal" class="modal" hidden>
       <div class="modal-box">
         <div class="modal-head">
@@ -57,7 +155,6 @@
       </div>
     </div>
 
-    <div id="pending" class="pending"></div>
 
     <div id="calibModal" class="modal" hidden>
       <div class="modal-box">
@@ -122,60 +219,6 @@
         <div id="digitGrid" class="digit-grid"></div>
       </div>
     </div>
-
-    <main class="layout">
-      <section class="player">
-        <div class="video-wrap">
-          <video id="video" controls preload="metadata"></video>
-          <div id="emptyPlayer" class="empty">클립을 선택하면 여기서 재생됩니다</div>
-        </div>
-        <div class="clip-meta">
-          <span id="clipTitle">선택된 클립 없음</span>
-          <span id="clipTime" class="muted"></span>
-        </div>
-        <div id="clipTimeline" class="clip-timeline" title="클릭해서 이동">
-          <div class="track"></div>
-          <div id="playhead" class="playhead"></div>
-          <div id="clipMarkers"></div>
-        </div>
-      </section>
-
-      <aside class="library">
-        <div class="lib-head">
-          <h2>세션 타임라인</h2>
-          <select id="daySelect" class="inp narrow"></select>
-        </div>
-        <div id="sessionTimeline" class="session-timeline"></div>
-        <div id="sessionAxis" class="session-axis"></div>
-
-        <h2>클립 <span id="clipCount" class="muted"></span></h2>
-        <ul id="clipList" class="clip-list"></ul>
-
-        <details class="settings">
-          <summary>설정</summary>
-          <label class="check"><input id="setAutoGame" type="checkbox" /> 게임 감시: 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 클립 알림</label>
-          <label>게임 프로세스 <input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></label>
-          <label>OBS 실행 파일 <span id="setObsPath" class="path"></span> <button id="btnObsPath" class="btn small">지정</button> <button id="btnObsAuto" class="btn small">자동</button></label>
-          <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
-          <label>마커 이전(초) <input id="setPre" class="inp tiny" type="number" min="1" /></label>
-          <label>마커 이후(초) <input id="setPost" class="inp tiny" type="number" min="1" /></label>
-          <label>최대 클립 길이(초) <input id="setMax" class="inp tiny" type="number" min="10" /></label>
-          <label>단축키 <input id="setHotkey" class="inp narrow" placeholder="F9" /></label>
-          <label class="check"><input id="setAuto" type="checkbox" /> 연결 시 리플레이 버퍼 자동 시작</label>
-          <label class="check"><input id="setKeepSource" type="checkbox" /> OBS 원본 리플레이 유지 (끄면 트림 후 삭제)</label>
-          <label>저장 폴더 <span id="setDir" class="path"></span> <button id="btnDir" class="btn small">변경</button></label>
-          <label class="check"><input id="setDetect" type="checkbox" /> 실시간 교전 감지</label>
-          <label>감지 프레임(초당) <input id="setFps" class="inp tiny" type="number" min="0.5" max="5" step="0.5" /></label>
-          <label>최소 PvP 점수 (0 = 전부 저장) <input id="setMinScore" class="inp tiny" type="number" min="0" max="1" step="0.05" /></label>
-          <label>Python 경로 <input id="setPython" class="inp narrow" placeholder="detector/.venv" /></label>
-          <label class="check"><input id="setLog" type="checkbox" /> 감지 기록 (배지 조각·화면 축소본 저장, 디버그용)</label>
-          <button id="btnSaveSettings" class="btn">설정 저장</button>
-          <p class="hint">
-            OBS 설정 → 출력 → 리플레이 버퍼의 <b>최대 리플레이 시간</b>을 "최대 클립 길이" 이상(예: 120초)으로 설정하세요.
-          </p>
-        </details>
-      </aside>
-    </main>
 
     <div id="toasts" class="toasts"></div>
     <script src="renderer.js"></script>

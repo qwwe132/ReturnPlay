@@ -33,6 +33,16 @@ export interface Settings {
   obsPath: string;
 }
 
+/** 게임 감시로 기록한 한 판 (게임 프로세스가 떠 있던 시간) */
+export interface GameRecord {
+  id: string;
+  /** 게임 프로세스 이름 */
+  process: string;
+  startAt: number;
+  /** 진행 중이면 null */
+  endAt: number | null;
+}
+
 export type AutoPhase = 'off' | 'waiting' | 'launching' | 'connecting' | 'detecting' | 'finishing' | 'error';
 
 /** 게임 감시 자동 세션 상태 */
@@ -172,6 +182,9 @@ export interface AppState {
   hotkeyRegistered: boolean;
   detector: DetectorStatus;
   auto: AutoStatus;
+  games: GameRecord[];
+  /** 개발 버전(또는 --dev): 배지 보정·숫자 본보기·ROI 확인 등 개발용 메뉴 표시 */
+  dev: boolean;
 }
 
 export type NoticeLevel = 'info' | 'success' | 'error';
@@ -260,6 +273,7 @@ export interface RendererApi {
   chooseObsPath(): Promise<string | null>;
   onAutoStatus(cb: (s: AutoStatus) => void): () => void;
   onSettings(cb: (s: Settings) => void): () => void;
+  onGames(cb: (g: GameRecord[]) => void): () => void;
   calibStatus(): Promise<BadgeCalibStatus>;
   calibOpenVideo(): Promise<CalibVideo | null>;
   calibSaveMarks(path: string, marks: number[]): Promise<void>;
@@ -304,6 +318,7 @@ export const Events = {
   calibProgress: 'evt:calib-progress',
   autoStatus: 'evt:auto-status',
   settings: 'evt:settings',
+  games: 'evt:games',
 } as const;
 
 /** renderer → main invoke 채널 */
