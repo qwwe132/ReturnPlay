@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage,
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Events, Invoke, isUncertainClip, type AppState, type Clip, type ClipView, type FrameImage, type GameRecord, type Settings, type StorageInfo } from '../shared/types';
+import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type Settings, type StorageInfo } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -13,6 +13,7 @@ import { roisFor } from './rois';
 import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
 import { GB, pickStorageVictims } from './storagePolicy';
+import { buildFeedbackReport } from './feedbackReport';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
@@ -47,7 +48,8 @@ function send(channel: string, payload: unknown): void {
 }
 
 function toView(c: Clip): ClipView {
-  return { ...c, fileUrl: pathToFileURL(c.filePath).href, missing: !fs.existsSync(c.filePath) };
+  const size = fileSize(c.filePath);
+  return { ...c, fileUrl: pathToFileURL(c.filePath).href, missing: !fs.existsSync(c.filePath), size };
 }
 
 function state(): AppState {
@@ -242,7 +244,7 @@ async function endMatch(id: string, endAt: number, reason: string): Promise<void
 async function cleanupUncertain(): Promise<void> {
   const { uncertainKeepCount: keep, uncertainKeepDays: days } = store.settings;
   if (!keep && !days) return;
-  const list = store.clips.filter((c) => isUncertainClip(c) && !c.kept).sort((a, b) => b.startAt - a.startAt);
+  const list = store.clips.filter((c) => isUncertainClip(c) && !isProtectedClip(c)).sort((a, b) => b.startAt - a.startAt);
   const cutoff = days ? Date.now() - days * 86_400_000 : -Infinity;
   const victims = list.filter((c, i) => (keep && i >= keep) || c.endAt < cutoff);
   if (!victims.length) return;
@@ -312,31 +314,63 @@ async function cleanupStorage(): Promise<void> {
       protectSince: now - 86_400_000,
     });
     if (!victims.length) return;
-    let freed = 0;
-    let removed = 0;
-    const failed: string[] = [];
-    for (const { clip } of victims) {
-      const shared = store.clips.some((c) => c.id !== clip.id && c.filePath === clip.filePath);
-      if (!shared) {
-        const size = fileSize(clip.filePath);
-        const r = await deleteFileWithRetry(clip.filePath);
-        if (!r.deleted && !r.alreadyGone) {
-          failed.push(`${path.basename(clip.filePath)}: ${r.error?.message ?? '알 수 없는 오류'}`);
-          continue;
-        }
-        if (r.deleted) freed += size;
-      }
-      store.removeClip(clip.id);
-      removed++;
-    }
-    for (const f of failed) console.error('[storage] 삭제 실패', f);
-    send(Events.clips, store.clips.map(toView));
+    const { removed, freedBytes: freed, failed } = await removeClipsPermanently(victims.map((v) => v.clip));
     const why = [victims.some((v) => v.reason === 'age') ? `${clipKeepDays}일 지난 클립` : '', victims.some((v) => v.reason === 'limit') ? `용량 한도 ${storageLimitGB}GB 초과` : ''].filter(Boolean).join(', ');
     if (removed) send(Events.notice, { level: 'info', message: `저장공간 정리: 클립 ${removed}개 영구 삭제, ${gbText(freed)} 확보 (${why})` });
     if (failed.length) send(Events.notice, { level: 'error', message: `저장공간 정리: ${failed.length}개는 지우지 못했습니다 (${failed[0]})` });
   } finally {
     storageBusy = false;
   }
+}
+
+/** 클립 기록과 파일을 영구 삭제 (다른 클립이 같은 파일을 쓰면 기록만). 지우지 못한 파일의 기록은 남긴다 */
+async function removeClipsPermanently(list: Clip[]): Promise<DeleteClipsResult> {
+  let freedBytes = 0;
+  let removed = 0;
+  const failed: string[] = [];
+  for (const clip of list) {
+    // 같은 파일을 쓰는 다른 클립이 남아 있으면 기록만 지운다 (목록 안의 클립끼리면 마지막 차례에 파일까지)
+    const lastUser = !store.clips.some((c) => c.id !== clip.id && c.filePath === clip.filePath);
+    if (lastUser) {
+      const size = fileSize(clip.filePath);
+      const r = await deleteFileWithRetry(clip.filePath);
+      if (!r.deleted && !r.alreadyGone) {
+        failed.push(`${path.basename(clip.filePath)}: ${r.error?.message ?? '알 수 없는 오류'}`);
+        continue;
+      }
+      if (r.deleted) freedBytes += size;
+    }
+    store.removeClip(clip.id);
+    removed++;
+  }
+  for (const f of failed) console.error('[storage] 삭제 실패', f);
+  send(Events.clips, store.clips.map(toView));
+  return { removed, freedBytes, failed };
+}
+
+/** 판정 리포트: 저장 폴더 아래 feedback/report_날짜.md, .json */
+function writeFeedbackReport() {
+  const now = Date.now();
+  const { report, md } = buildFeedbackReport(store.clips, store.games, {
+    appVersion: app.getVersion(),
+    generatedAt: now,
+    minPvpScore: store.settings.minPvpScore,
+    detectFps: store.settings.detectFps,
+    badgeMode: detector.status.badgeMode,
+    frameSize: detector.status.frameSize,
+    profile: detector.status.profile,
+  });
+  if (!report.entries.length) throw new Error('아직 남긴 판정이 없습니다. 영상 위 ✓ / ✗ / ＋ 버튼으로 먼저 표시하세요');
+  const dir = path.join(store.settings.outputDir, 'feedback');
+  fs.mkdirSync(dir, { recursive: true });
+  const d = new Date(now);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+  const mdPath = path.join(dir, `report_${stamp}.md`);
+  const jsonPath = path.join(dir, `report_${stamp}.json`);
+  fs.writeFileSync(mdPath, md, 'utf8');
+  fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2), 'utf8');
+  return { entries: report.entries.length, mdPath, jsonPath };
 }
 
 /** 판 끝: 저장 드라이브 남은 공간이 기준보다 적으면 경고만 (지우지 않음) */
@@ -468,6 +502,22 @@ function setupIpc(): void {
     send(Events.clips, store.clips.map(toView));
   });
   ipcMain.handle(Invoke.storageInfo, () => storageInfo());
+  ipcMain.handle(Invoke.setClipFeedback, (_e, id: string, feedback: ClipFeedback[]) => {
+    const ok = (f: ClipFeedback) => ['confirm', 'reject', 'missed'].includes(f?.kind) && Number.isFinite(f.at);
+    store.updateClip(id, { feedback: (Array.isArray(feedback) ? feedback : []).filter(ok) });
+    send(Events.clips, store.clips.map(toView));
+  });
+  ipcMain.handle(Invoke.deleteClipsPermanently, async (_e, ids: string[]) => {
+    const list = store.clips.filter((c) => ids.includes(c.id));
+    const r = await removeClipsPermanently(list);
+    if (r.failed.length) send(Events.notice, { level: 'error', message: `${r.failed.length}개는 지우지 못했습니다 (${r.failed[0]})` });
+    return r;
+  });
+  ipcMain.handle(Invoke.feedbackReport, () => {
+    const r = writeFeedbackReport();
+    if (!IS_TEST) shell.showItemInFolder(r.mdPath); // 테스트는 탐색기 창을 띄우지 않는다
+    return r;
+  });
   ipcMain.handle(Invoke.revealClip, (_e, id: string) => {
     const c = store.clips.find((x) => x.id === id);
     if (c) shell.showItemInFolder(c.filePath);

@@ -43,6 +43,11 @@ export interface Settings {
   lowSpaceWarnGB: number;
 }
 
+/** 자동 정리·일괄 삭제에서 빼는 클립: ★ 보관, 또는 감지 판정을 남긴 클립 (개선 분석용) */
+export function isProtectedClip(c: Clip): boolean {
+  return !!c.kept || (c.feedback?.length ?? 0) > 0;
+}
+
 /** PvP 점수가 붙은 교전도, F9 마커도 없는 클립 = 사냥/불확실 */
 export function isUncertainClip(c: Clip): boolean {
   if (c.markers.some((m) => m.kind === 'manual')) return false;
@@ -171,6 +176,33 @@ export interface Clip {
   engagements?: EngagementTag[];
   /** 보관: 자동 정리(용량 한도·보관 일수·사냥/불확실 정리)에서 제외 */
   kept?: boolean;
+  /** 사용자가 남긴 감지 판정 (개선 리포트용) */
+  feedback?: ClipFeedback[];
+}
+
+/**
+ * 감지 판정
+ * - confirm: 감지 교전이 실제 교전 맞음 / reject: 교전 아님(사냥 등) → engStart 로 어느 교전인지
+ * - missed: 감지가 놓쳤거나 사냥/불확실로 분류된 곳에 실제 교전이 있음 → at 시각
+ */
+export interface ClipFeedback {
+  kind: 'confirm' | 'reject' | 'missed';
+  /** 판정한 시각 (epoch ms): confirm/reject 는 교전 시작, missed 는 사용자가 누른 재생 위치 */
+  at: number;
+  engStart?: number;
+  createdAt: number;
+}
+
+export interface DeleteClipsResult {
+  removed: number;
+  freedBytes: number;
+  failed: string[];
+}
+
+export interface FeedbackReportResult {
+  entries: number;
+  mdPath: string;
+  jsonPath: string;
 }
 
 /** 설정 화면 저장공간 정보 */
@@ -190,6 +222,8 @@ export interface StorageInfo {
 export interface ClipView extends Clip {
   fileUrl: string;
   missing: boolean;
+  /** 파일 크기 (바이트, 없으면 0) */
+  size: number;
 }
 
 export interface ObsStatus {
@@ -333,6 +367,9 @@ export interface RendererApi {
   revealClip(id: string): Promise<void>;
   setClipKept(id: string, kept: boolean): Promise<void>;
   storageInfo(): Promise<StorageInfo>;
+  setClipFeedback(id: string, feedback: ClipFeedback[]): Promise<void>;
+  deleteClipsPermanently(ids: string[]): Promise<DeleteClipsResult>;
+  feedbackReport(): Promise<FeedbackReportResult>;
   onObsStatus(cb: (s: ObsStatus) => void): () => void;
   onPending(cb: (p: PendingCapture[]) => void): () => void;
   onClips(cb: (c: ClipView[]) => void): () => void;
@@ -373,6 +410,9 @@ export const Invoke = {
   revealClip: 'clip:reveal',
   setClipKept: 'clip:set-kept',
   storageInfo: 'storage:info',
+  setClipFeedback: 'clip:set-feedback',
+  deleteClipsPermanently: 'clip:delete-permanent',
+  feedbackReport: 'feedback:report',
   captureObsFrame: 'roi:capture-obs',
   openImageFile: 'roi:open-image',
   getRois: 'roi:get',

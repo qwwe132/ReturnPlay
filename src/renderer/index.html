@@ -57,6 +57,11 @@
           <b id="clipTitle">판을 선택하세요</b>
           <span id="clipTime" class="muted"></span>
           <div class="spacer"></div>
+          <div class="fb-group" title="감지 판정: 남긴 판정은 설정 → 감지 개선에서 리포트로 만들 수 있습니다">
+            <button id="btnFbYes" class="fb-btn yes" title="지금 보는 감지 교전이 실제 교전 맞음 (다시 누르면 취소)">✓ 교전 맞음</button>
+            <button id="btnFbNo" class="fb-btn no" title="지금 보는 감지 교전은 교전 아님 — 사냥 등 (다시 누르면 취소)">✗ 교전 아님</button>
+            <button id="btnFbMiss" class="fb-btn miss" title="감지가 놓쳤거나 사냥/불확실로 분류됐지만 지금 위치에 실제 교전이 있음 (같은 곳에서 다시 누르면 취소)">＋ 여기 교전 있음</button>
+          </div>
           <button id="btnPrevEng" class="icon-btn" title="이전 교전 (Alt+←)" data-icon="prev"></button>
           <button id="btnNextEng" class="icon-btn" title="다음 교전 (Alt+→)" data-icon="next"></button>
           <button id="btnKeep" class="icon-btn" title="보관 (자동 정리에서 제외)" data-icon="star"></button>
@@ -96,6 +101,7 @@
           <div class="tl-tools">
             <span id="tlInfo" class="muted"></span>
             <label id="tlUncertain" class="check small" hidden title="PvP 점수가 0인 클립(동물 사냥 등)은 기본으로 접어 둡니다"><input id="tlUncertainChk" type="checkbox" /> <span id="tlUncertainText">사냥/불확실 보기</span></label>
+            <button id="btnPickDelete" class="btn small" hidden title="이 판의 사냥/불확실 클립을 골라서 영구 삭제">삭제할 클립 고르기</button>
             <div class="spacer"></div>
             <span class="legend"><i class="lg-eng"></i>교전 <i class="lg-pvp"></i>PvP 신호 <i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>
           </div>
@@ -105,6 +111,18 @@
             <div id="tlPlayhead" class="tl-playhead"></div>
           </div>
           <div id="tlAxis" class="tl-axis"></div>
+          <!-- 사냥/불확실 골라서 삭제 -->
+          <div id="pickPanel" class="pick-panel" hidden>
+            <div class="pick-head">
+              <span id="pickInfo"></span>
+              <div class="spacer"></div>
+              <button id="pickAll" class="btn small">전체 선택</button>
+              <button id="pickNone" class="btn small">전체 해제</button>
+              <button id="pickDelete" class="btn small danger-fill">선택 삭제</button>
+              <button id="pickCancel" class="btn small">취소</button>
+            </div>
+            <div id="pickList" class="pick-list"></div>
+          </div>
         </section>
         </div>
       </div>
@@ -158,7 +176,13 @@
             <label title="판이 끝날 때 정리합니다. 사냥/불확실 클립부터, 오래된 것부터 지웁니다">클립 용량 한도(GB) <input id="setLimitGB" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 넘으면 오래된 클립부터 <b class="warn-text">영구 삭제</b></span></label>
             <label title="판이 끝날 때 정리합니다">클립 보관 일수 <input id="setClipDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 지나면 <b class="warn-text">영구 삭제</b></span></label>
             <label>남은 공간 경고(GB) <input id="setWarnGB" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 판 끝에 알림만</span></label>
-            <p class="muted small">★ 보관 표시한 클립과 최근 24시간 안의 클립은 자동으로 지우지 않습니다. 영구 삭제한 클립은 휴지통에도 남지 않습니다.</p>
+            <p class="muted small">★ 보관 표시한 클립, 감지 판정을 남긴 클립, 최근 24시간 안의 클립은 자동으로 지우지 않습니다. 영구 삭제한 클립은 휴지통에도 남지 않습니다.</p>
+          </section>
+          <section>
+            <h3>감지 개선</h3>
+            <div id="fbCount" class="muted small"></div>
+            <label>영상 위 ✓ 교전 맞음 · ✗ 교전 아님 · ＋ 여기 교전 있음으로 남긴 판정을 리포트로 <button id="btnFbReport" class="btn small">피드백 리포트 만들기</button></label>
+            <p class="muted small">저장 폴더 아래 feedback 폴더에 .md(표)와 .json이 생깁니다. 그 경로를 Claude에게 알려 주면 해당 구간을 다시 분석해 감지를 고칩니다.</p>
           </section>
           <section>
             <h3>교전 감지</h3>

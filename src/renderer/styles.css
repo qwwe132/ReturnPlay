@@ -252,3 +252,32 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .progress > i { display: block; height: 100%; background: var(--clip); transition: width .3s; }
 .tl-tools .check { display: flex; align-items: center; gap: 4px; font-size: 12px; margin-left: 12px; cursor: pointer; }
 .tl-tools .check[hidden] { display: none; }
+
+/* 감지 판정 버튼 */
+.fb-group { display: flex; gap: 3px; margin-right: 6px; }
+.fb-btn { height: 26px; padding: 0 8px; background: var(--panel-2); border: 1px solid transparent; border-radius: 5px; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.fb-btn:hover:not(:disabled) { color: var(--text); }
+.fb-btn:disabled { opacity: .3; cursor: default; }
+.fb-btn.yes.on { color: var(--ok); border-color: var(--ok); }
+.fb-btn.no.on { color: var(--err); border-color: var(--err); }
+.fb-btn.miss.on { color: var(--marker); border-color: var(--marker); }
+.tl-icon .fb-badge { position: absolute; right: -3px; top: -3px; font-size: 10px; font-weight: 700; line-height: 1; padding: 1px 2px; border-radius: 3px; background: var(--bg); }
+.tl-icon .fb-badge.confirm { color: var(--ok); }
+.tl-icon .fb-badge.reject { color: var(--err); }
+.tl-icon.missed { color: var(--ok); }
+.tl-icon.missed .ico { width: 18px; height: 18px; }
+
+/* 사냥/불확실 골라서 삭제 */
+.pick-panel { margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.pick-head { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 6px; }
+.pick-list { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.pick-row { display: flex; align-items: center; gap: 10px; font-size: 12px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+.pick-row:hover { background: var(--panel-2); }
+.pick-row.cur { background: var(--panel-3); }
+.pick-row .grow { flex: 1; }
+.pick-row .tag { font-size: 11px; color: var(--marker); }
+.pick-row .play { height: 22px; padding: 0 8px; background: var(--panel-2); border: 0; border-radius: 4px; color: var(--text); cursor: pointer; }
+.btn.danger-fill { background: #b8323f; border-color: #b8323f; color: #fff; }
+.btn.danger-fill:disabled { background: var(--panel-2); border-color: var(--line); color: var(--muted); }
+.tl-clip.pick-on { background: #b8323f; }
+.tl-clip.pick-off { background: #3a3c42; outline: 1px dashed #6a6d75; outline-offset: -1px; }

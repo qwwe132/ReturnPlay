@@ -5,6 +5,7 @@ import type {
   CalibProgress,
   CalibResult,
   CalibVideo,
+  ClipFeedback,
   ClipView,
   DetectorStatus,
   DigitCollection,
@@ -17,7 +18,7 @@ import type {
   RendererApi,
   RoiSet,
 } from '../shared/types';
-import { isUncertainClip } from '../shared/types';
+import { isProtectedClip, isUncertainClip } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { fillIcons, ICONS } from './icons';
 
@@ -53,6 +54,19 @@ const el = {
   btnNextEng: $<HTMLButtonElement>('btnNextEng'),
   btnReveal: $<HTMLButtonElement>('btnReveal'),
   btnKeep: $<HTMLButtonElement>('btnKeep'),
+  btnFbYes: $<HTMLButtonElement>('btnFbYes'),
+  btnFbNo: $<HTMLButtonElement>('btnFbNo'),
+  btnFbMiss: $<HTMLButtonElement>('btnFbMiss'),
+  btnPickDelete: $<HTMLButtonElement>('btnPickDelete'),
+  pickPanel: $('pickPanel'),
+  pickInfo: $('pickInfo'),
+  pickList: $('pickList'),
+  pickAll: $<HTMLButtonElement>('pickAll'),
+  pickNone: $<HTMLButtonElement>('pickNone'),
+  pickDelete: $<HTMLButtonElement>('pickDelete'),
+  pickCancel: $<HTMLButtonElement>('pickCancel'),
+  fbCount: $('fbCount'),
+  btnFbReport: $<HTMLButtonElement>('btnFbReport'),
   storageInfo: $('storageInfo'),
   setLimitGB: $<HTMLInputElement>('setLimitGB'),
   setClipDays: $<HTMLInputElement>('setClipDays'),
@@ -300,6 +314,7 @@ function loadClip(clip: ClipView, seekTo?: number, play = true): void {
 }
 
 function selectMatch(key: string, opts: { autoload?: boolean } = {}): void {
+  if (key !== selectedMatch) pickSel = null;
   selectedMatch = key;
   const m = currentMatch();
   if (m) selectedDay = dayKey(m.startAt);
@@ -491,6 +506,7 @@ function renderPlayerHead(): void {
   el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨)' : '보관 (자동 정리에서 제외)';
   for (const b of [el.btnBack5, el.btnBackFrame, el.btnPlay, el.btnFwdFrame, el.btnFwd5]) b.disabled = !clip;
   updatePlayTime();
+  updateFbButtons();
   el.btnPrevEng.disabled = el.btnNextEng.disabled = !(m && shownEngs(m).length);
   if (!m) {
     el.clipTitle.textContent = '판을 선택하세요';
@@ -513,6 +529,7 @@ function renderPlayerHead(): void {
     `${fmtClock(clip.startAt)} 클립 (${fmtSec(clip.duration)})`,
     best ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}` : 'F9 마커',
     clip.kept ? '★ 보관' : '',
+    clip.feedback?.length ? `판정 ${clip.feedback.length}` : '',
     clip.missing ? '파일 없음' : '',
   ]
     .filter(Boolean)
@@ -535,6 +552,8 @@ function renderTimeline(): void {
   el.tlUncertain.hidden = unc === 0;
   el.tlUncertainChk.checked = showUncertain;
   el.tlUncertainText.textContent = `사냥/불확실 ${unc}개 보기`;
+  el.btnPickDelete.hidden = !showUncertain || unc === 0 || !!pickSel;
+  renderPick();
   const clips = shownClips(m);
   const engs = shownEngs(m);
   const [t0, t1] = tlRange(m);
@@ -542,11 +561,14 @@ function renderTimeline(): void {
   el.tlInfo.textContent = `${fmtHm(t0)} ~ ${m.live ? '진행 중' : fmtHm(m.endAt)} · ${showUncertain ? `교전 ${engs.length}개` : `PvP 교전 ${engs.length}개`}`;
 
   for (const c of clips) {
-    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}${c.kept ? ' kept' : ''}`);
+    const picking = !!pickSel && isUncertainClip(c);
+    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}${c.kept ? ' kept' : ''}${picking ? (pickSel!.has(c.id) ? ' pick-on' : ' pick-off') : ''}`);
     b.style.left = `${x(c.startAt)}%`;
     b.style.width = `${Math.max(0.3, x(c.endAt) - x(c.startAt))}%`;
     b.title = `저장된 클립 ${fmtClock(c.startAt)} – ${fmtClock(c.endAt)}${c.kept ? ' (★ 보관)' : ''}`;
+    if (picking) b.title = `${pickSel!.has(c.id) ? '삭제 선택됨' : '삭제 안 함'} — 누르면 선택/해제 · ${b.title}`;
     b.addEventListener('click', (e) => {
+      if (pickSel && isUncertainClip(c)) return togglePick(c.id);
       const r = b.getBoundingClientRect();
       loadClip(c, ((e.clientX - r.left) / r.width) * c.duration);
     });
@@ -575,6 +597,11 @@ function renderTimeline(): void {
     b.append(icon('swords'));
     const secs = Math.round((e.tag.end - e.tag.start) / 1000);
     b.title = `교전 ${fmtClock(e.tag.start)} (${secs}초) · PvP ${e.tag.score.toFixed(1)} · ${signalText(e.tag.signals)}`;
+    const fb = engFeedback(e.clip, e.tag.start);
+    if (fb) {
+      b.append(h('span', `fb-badge ${fb.kind}`, fb.kind === 'confirm' ? '✓' : '✗'));
+      b.title += fb.kind === 'confirm' ? ' · 판정: 교전 맞음' : ' · 판정: 교전 아님';
+    }
     b.addEventListener('click', () => playEng(e));
     items.push({ at: (e.tag.start + e.tag.end) / 2, el: b });
   }
@@ -584,6 +611,17 @@ function renderTimeline(): void {
     b.title = `F9 마커 ${fmtClock(k.at)}`;
     b.addEventListener('click', () => loadClip(k.clip, Math.max(0, k.offset - 3)));
     items.push({ at: k.at, el: b });
+  }
+  // 사용자가 표시한 "여기 교전 있음" (접힌 클립 것도 보여 줌)
+  for (const c of m.clips) {
+    for (const f of c.feedback ?? []) {
+      if (f.kind !== 'missed') continue;
+      const b = h('button', 'tl-icon missed');
+      b.append(icon('plus'));
+      b.title = `내가 표시한 교전 ${fmtClock(f.at)} (감지가 놓침)`;
+      b.addEventListener('click', () => loadClip(c, Math.max(0, (f.at - c.startAt) / 1000 - 3)));
+      items.push({ at: f.at, el: b });
+    }
   }
   for (const it of items.sort((a, b) => a.at - b.at)) {
     const pct = x(it.at);
@@ -626,6 +664,149 @@ function tlRange(m: Match): [number, number] {
   return [t0, t1];
 }
 
+// ---------- 감지 판정 (개선 리포트용) ----------
+const engFeedback = (c: ClipView, engStart: number) => c.feedback?.find((f) => f.kind !== 'missed' && f.engStart === engStart);
+
+/** 지금 재생 위치의 감지 교전 (앞뒤 3초 여유) */
+function currentEngTag(): EngagementTag | null {
+  const c = selectedClip();
+  const t = nowAt();
+  if (!c || t === null) return null;
+  const hits = (c.engagements ?? []).filter((e) => t >= e.start - 3000 && t <= e.end + 3000);
+  return hits.sort((a, b) => Math.abs((a.start + a.end) / 2 - t) - Math.abs((b.start + b.end) / 2 - t))[0] ?? null;
+}
+const nearMissed = (c: ClipView, t: number) => c.feedback?.find((f) => f.kind === 'missed' && Math.abs(f.at - t) <= 5000);
+
+function updateFbButtons(): void {
+  const c = selectedClip();
+  const tag = currentEngTag();
+  const fb = c && tag ? engFeedback(c, tag.start) : undefined;
+  const t = nowAt();
+  el.btnFbYes.disabled = el.btnFbNo.disabled = !tag;
+  el.btnFbMiss.disabled = !c;
+  el.btnFbYes.classList.toggle('on', fb?.kind === 'confirm');
+  el.btnFbNo.classList.toggle('on', fb?.kind === 'reject');
+  el.btnFbMiss.classList.toggle('on', !!(c && t !== null && nearMissed(c, t)));
+}
+
+function saveFeedback(c: ClipView, list: ClipFeedback[]): void {
+  c.feedback = list; // 바로 버튼에 반영, 저장 후 main 이 목록을 다시 보낸다
+  updateFbButtons();
+  void guard(() => api.setClipFeedback(c.id, list));
+}
+
+function judgeEng(kind: 'confirm' | 'reject'): void {
+  const c = selectedClip();
+  const tag = currentEngTag();
+  if (!c || !tag) return;
+  const rest = (c.feedback ?? []).filter((f) => !(f.kind !== 'missed' && f.engStart === tag.start));
+  const had = engFeedback(c, tag.start)?.kind === kind;
+  saveFeedback(c, had ? rest : [...rest, { kind, at: tag.start, engStart: tag.start, createdAt: Date.now() }]);
+  toast({ level: 'info', message: had ? '판정을 취소했습니다' : kind === 'confirm' ? '✓ 교전 맞음으로 표시했습니다' : '✗ 교전 아님으로 표시했습니다' });
+  renderTimeline();
+  renderPlayerHead();
+}
+
+function judgeMissed(): void {
+  const c = selectedClip();
+  const t = nowAt();
+  if (!c || t === null) return;
+  const old = nearMissed(c, t);
+  const list = old ? (c.feedback ?? []).filter((f) => f !== old) : [...(c.feedback ?? []), { kind: 'missed' as const, at: Math.round(t), createdAt: Date.now() }];
+  saveFeedback(c, list);
+  toast({ level: 'info', message: old ? '표시를 취소했습니다' : `＋ ${fmtClock(t)}에 교전 있음으로 표시했습니다` });
+  renderTimeline();
+  renderPlayerHead();
+}
+
+el.btnFbYes.addEventListener('click', () => judgeEng('confirm'));
+el.btnFbNo.addEventListener('click', () => judgeEng('reject'));
+el.btnFbMiss.addEventListener('click', judgeMissed);
+el.btnFbReport.addEventListener('click', () =>
+  guard(async () => {
+    const r = await api.feedbackReport();
+    toast({ level: 'success', message: `판정 ${r.entries}개로 리포트를 만들었습니다: ${r.mdPath}` });
+  }),
+);
+
+// ---------- 사냥/불확실 골라서 삭제 ----------
+/** 삭제할 클립 고르는 중이면 선택된 클립 id (null = 고르는 중 아님) */
+let pickSel: Set<string> | null = null;
+const sizeText = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)}GB` : `${Math.max(0.1, b / 1024 ** 2).toFixed(1)}MB`);
+const pickClips = () => {
+  const m = currentMatch();
+  return m ? m.clips.filter(isUncertainClip) : [];
+};
+
+function togglePick(id: string): void {
+  if (!pickSel) return;
+  if (pickSel.has(id)) pickSel.delete(id);
+  else pickSel.add(id);
+  renderTimeline();
+}
+
+function renderPick(): void {
+  el.pickPanel.hidden = !pickSel;
+  if (!pickSel) return;
+  const list = pickClips();
+  const chosen = list.filter((c) => pickSel!.has(c.id));
+  const bytes = chosen.reduce((a, c) => a + c.size, 0);
+  el.pickInfo.textContent = `사냥/불확실 ${list.length}개 중 ${chosen.length}개 선택 · ${sizeText(bytes)} — 체크를 풀거나 타임라인 막대를 누르면 삭제에서 빠집니다`;
+  el.pickDelete.textContent = `선택한 ${chosen.length}개 삭제 (${sizeText(bytes)})`;
+  el.pickDelete.disabled = chosen.length === 0;
+  el.pickList.replaceChildren(
+    ...list.map((c) => {
+      const row = h('label', `pick-row${c.id === selectedId ? ' cur' : ''}`);
+      const chk = h('input');
+      chk.type = 'checkbox';
+      chk.checked = pickSel!.has(c.id);
+      chk.addEventListener('change', () => togglePick(c.id));
+      const play = h('button', 'play', '▶');
+      play.title = '미리 보기';
+      play.addEventListener('click', (e) => {
+        e.preventDefault();
+        loadClip(c, 0);
+      });
+      const tags = [c.kept ? '★ 보관' : '', c.feedback?.length ? '판정 있음' : ''].filter(Boolean).join(' · ');
+      row.append(chk, h('span', undefined, fmtClock(c.startAt)), h('span', 'muted', fmtSec(c.duration)), h('span', 'muted', sizeText(c.size)), h('span', 'tag', tags), h('span', 'grow'), play);
+      return row;
+    }),
+  );
+}
+
+el.btnPickDelete.addEventListener('click', () => {
+  // 전부 선택해서 시작. ★ 보관·판정 남긴 클립만 빼 둔다
+  pickSel = new Set(pickClips().filter((c) => !isProtectedClip(c)).map((c) => c.id));
+  renderTimeline();
+});
+el.pickAll.addEventListener('click', () => {
+  pickSel = new Set(pickClips().map((c) => c.id));
+  renderTimeline();
+});
+el.pickNone.addEventListener('click', () => {
+  pickSel = new Set();
+  renderTimeline();
+});
+el.pickCancel.addEventListener('click', () => {
+  pickSel = null;
+  renderTimeline();
+});
+el.pickDelete.addEventListener('click', () => {
+  if (!pickSel) return;
+  const chosen = pickClips().filter((c) => pickSel!.has(c.id));
+  if (!chosen.length) return;
+  const bytes = chosen.reduce((a, c) => a + c.size, 0);
+  const special = chosen.filter(isProtectedClip).length;
+  const msg = `선택한 클립 ${chosen.length}개(${sizeText(bytes)})를 영구 삭제할까요?\n휴지통에 남지 않아 되돌릴 수 없습니다.${special ? `\n(★ 보관·판정 있는 클립 ${special}개 포함)` : ''}`;
+  if (!confirm(msg)) return;
+  if (chosen.some((c) => c.id === selectedId)) unloadClip();
+  pickSel = null;
+  void guard(async () => {
+    const r = await api.deleteClipsPermanently(chosen.map((c) => c.id));
+    toast({ level: 'success', message: `클립 ${r.removed}개 영구 삭제, ${sizeText(r.freedBytes)} 확보` });
+  });
+});
+
 function renderAll(): void {
   matches = buildMatches();
   renderDays();
@@ -665,6 +846,11 @@ function renderSettings(): void {
   el.setClipDays.value = String(s.clipKeepDays);
   el.setWarnGB.value = String(s.lowSpaceWarnGB);
   void renderStorageInfo();
+  const fbs = state.clips.flatMap((c) => c.feedback ?? []);
+  el.fbCount.textContent = fbs.length
+    ? `남긴 판정 ${fbs.length}개 — 교전 맞음 ${fbs.filter((f) => f.kind === 'confirm').length} · 교전 아님 ${fbs.filter((f) => f.kind === 'reject').length} · 놓친 교전 ${fbs.filter((f) => f.kind === 'missed').length}`
+    : '아직 남긴 판정이 없습니다';
+  el.btnFbReport.disabled = fbs.length === 0;
   el.setDetect.checked = s.detectEnabled;
   el.setFps.value = String(s.detectFps);
   el.setMinScore.value = String(s.minPvpScore);
@@ -753,6 +939,7 @@ el.video.addEventListener('timeupdate', updatePlayhead);
 el.tlUncertainChk.addEventListener('change', () => {
   showUncertain = el.tlUncertainChk.checked;
   localStorage.setItem('showUncertain', showUncertain ? '1' : '0');
+  if (!showUncertain) pickSel = null;
   const m = currentMatch();
   const c = selectedClip();
   // 접을 때 보던 클립이 사냥/불확실이면 첫 PvP 교전으로
@@ -790,7 +977,11 @@ function updatePlayTime(): void {
   const v = el.video;
   el.playTime.textContent = selectedClip() ? `${fmtSec(v.currentTime)} / ${fmtSec(v.duration || selectedClip()!.duration)}` : '';
 }
-el.video.addEventListener('timeupdate', updatePlayTime);
+el.video.addEventListener('timeupdate', () => {
+  updatePlayTime();
+  updateFbButtons();
+});
+el.video.addEventListener('seeked', updateFbButtons);
 el.video.addEventListener('loadedmetadata', updatePlayTime);
 
 /** 배속 0.1~3배 (0.1 단위). 마지막 값을 기억해 다음 클립에도 쓴다 */

@@ -27,6 +27,13 @@ OBS 리플레이 버퍼를 이용해 **F9를 누른 시점 기준 앞 30초 + �
 - **사냥/불확실 클립** = PvP 점수가 0이고 F9 마커도 없는 클립(동물 사냥 등). 지우지 않고 기본으로 **접어 둠** —
   타임라인 위 "사냥/불확실 N개 보기"를 켜면 회색으로 같이 나옴. 설정 → 클립의 "최대 개수"/"보관 일수"(0 = 무제한)를 넣으면
   판이 끝날 때·앱 시작 때 넘치거나 오래된 것부터 휴지통으로
+- **사냥/불확실 골라서 삭제**: "사냥/불확실 N개 보기"를 켜면 옆에 **삭제할 클립 고르기** → 이 판의 사냥/불확실 클립이 전부 선택된 목록이 열림
+  (★ 보관·판정 남긴 클립은 처음에 빠져 있음). 체크를 풀거나 타임라인 막대(빨강 = 삭제, 점선 = 남김)를 눌러 고르고, ▶로 미리 보기 →
+  **선택한 N개 삭제** → 확인 창 → **영구 삭제**
+- **감지 판정 → 개선 리포트**: 영상 위 **✓ 교전 맞음 / ✗ 교전 아님** = 지금 재생 위치(앞뒤 3초)의 감지 교전에 판정, **＋ 여기 교전 있음** = 감지가 놓친 곳 표시.
+  다시 누르면 취소. 타임라인 칼 아이콘에 ✓/✗, 놓친 교전은 초록 ＋ 아이콘. 판정을 남긴 클립은 자동 정리·일괄 삭제에서 빠짐.
+  설정 → 감지 개선 → **피드백 리포트 만들기** → 저장 폴더 아래 `feedback/report_날짜.md`(표) + `.json`(분석용: 감지 점수·신호·K/A 변화·클립 파일·영상 위치·놓친 곳 ±30초 감지).
+  이 경로를 Claude 에게 주면 그 구간을 다시 돌려 감지를 고침
 - **저장공간** (설정 → 저장공간): 클립 수·합계 용량(사냥/불확실·보관 따로)·저장 드라이브 남은 공간 표시
   - **클립 용량 한도(GB)**: 합계가 넘으면 사냥/불확실 → PvP·F9 순으로 오래된 것부터 **영구 삭제** (휴지통은 같은 드라이브 공간을 그대로 써서)
   - **클립 보관 일수**: 지나면 **영구 삭제**
@@ -102,7 +109,7 @@ npm start
 ## 테스트
 ```
 npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
-npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) 단위 테스트
+npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) + 판정 리포트 (feedbackReport.ts) 단위 테스트
 npm run test:e2e        # 가짜 OBS + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
 node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
@@ -122,6 +129,7 @@ node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 re
 | `src/main/obs.ts` | obs-websocket v5 래퍼 |
 | `src/main/clipManager.ts` | 마커 → 대기 → 저장 → 트림 → 클립 등록 |
 | `src/main/ffmpeg.ts` | 길이 측정, 끝 N초 자르기 (ffmpeg-static) |
+| `src/main/feedbackReport.ts` | 감지 판정 리포트(md·json) 만들기 |
 | `src/main/storagePolicy.ts` | 저장공간 자동 정리 대상 고르기 (용량 한도·보관 일수·보관 표시) |
 | `src/main/store.ts` | 설정/클립 JSON 저장 (`%APPDATA%\game-clip-assistant\store.json`) |
 | `src/preload/preload.ts` | `window.api` 브리지 |
