@@ -3,6 +3,7 @@
 // - GetSourceScreenshot: --frame 이미지를 돌려준다 (폴더면 파일 이름 순으로 순환 → 프레임 시퀀스 재생)
 // - SaveReplayBuffer: --replay 파일을 임시 폴더에 복사하고 ReplayBufferSaved 이벤트를 보낸다
 // - --startreplaybuffer: 실제 OBS 실행 옵션처럼 버퍼를 켠 채로 시작
+// - --remux 1: OBS "자동으로 MP4로 리먹스"처럼 저장 이벤트 뒤 같은 이름 .mp4 를 두 번에 나눠 쓴다 (앱이 이것도 지우는지 확인)
 // - --trace <파일>: 진행 기록을 stdout 대신(함께) 파일에도 남긴다 (앱이 stdout 없이 실행할 때)
 import { WebSocketServer } from 'ws';
 import { decode, encode } from '@msgpack/msgpack';
@@ -66,6 +67,17 @@ const handlers = {
     setTimeout(() => {
       event(ws, 'ReplayBufferSaved', { savedReplayPath: out });
       trace('replay_saved_event', { path: out });
+      if (args.remux && path.extname(out).toLowerCase() !== '.mp4') {
+        const copy = out.slice(0, -path.extname(out).length) + '.mp4';
+        const data = fs.readFileSync(args.replay);
+        setTimeout(() => {
+          fs.writeFileSync(copy, data.subarray(0, data.length >> 1));
+          setTimeout(() => {
+            fs.appendFileSync(copy, data.subarray(data.length >> 1));
+            trace('remux_done', { path: copy });
+          }, 1500);
+        }, 1000);
+      }
     }, 300);
     return {};
   },

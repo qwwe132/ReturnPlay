@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage,
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Events, Invoke, isUncertainClip, type AppState, type Clip, type ClipView, type FrameImage, type GameRecord, type Settings } from '../shared/types';
+import { Events, Invoke, isUncertainClip, type AppState, type Clip, type ClipView, type FrameImage, type GameRecord, type Settings, type StorageInfo } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -11,6 +11,8 @@ import { Detector } from './detector';
 import { ObsController } from './obs';
 import { roisFor } from './rois';
 import { Store } from './store';
+import { deleteFileWithRetry } from './deleteWithRetry';
+import { GB, pickStorageVictims } from './storagePolicy';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
@@ -101,6 +103,27 @@ function showWindow(): void {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+}
+
+let confirmingQuit = false;
+async function confirmQuit(): Promise<void> {
+  if (confirmingQuit || !win) return;
+  confirmingQuit = true;
+  try {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      title: APP_NAME,
+      message: '종료하시겠습니까?',
+      detail: '종료하면 게임 감시와 교전 감지도 멈춥니다.',
+      buttons: ['예', '아니오'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 0) quitApp();
+  } finally {
+    confirmingQuit = false;
+  }
 }
 
 function quitApp(): void {
@@ -211,13 +234,15 @@ async function endMatch(id: string, endAt: number, reason: string): Promise<void
   // 판 끝 직후 저장된 클립(교전 뒤 여유 구간이 판 끝을 넘는 경우)도 이 판으로 친다
   notifySession(store.clips.filter((c) => c.startAt <= g.endAt! && c.endAt >= g.startAt));
   await cleanupUncertain();
+  await cleanupStorage();
+  warnLowSpace();
 }
 
 /** 설정에 따라 오래된·넘치는 사냥/불확실 클립을 휴지통으로 (F9 마커나 PvP 점수가 있는 클립은 건드리지 않음) */
 async function cleanupUncertain(): Promise<void> {
   const { uncertainKeepCount: keep, uncertainKeepDays: days } = store.settings;
   if (!keep && !days) return;
-  const list = store.clips.filter(isUncertainClip).sort((a, b) => b.startAt - a.startAt);
+  const list = store.clips.filter((c) => isUncertainClip(c) && !c.kept).sort((a, b) => b.startAt - a.startAt);
   const cutoff = days ? Date.now() - days * 86_400_000 : -Infinity;
   const victims = list.filter((c, i) => (keep && i >= keep) || c.endAt < cutoff);
   if (!victims.length) return;
@@ -228,6 +253,108 @@ async function cleanupUncertain(): Promise<void> {
   send(Events.clips, store.clips.map(toView));
   send(Events.notice, { level: 'info', message: `사냥/불확실 클립 ${victims.length}개를 휴지통으로 보냈습니다 (설정 → 클립 정리)` });
 }
+
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** 저장 폴더 드라이브의 남은 공간 (폴더가 아직 없으면 가장 가까운 상위 폴더 기준) */
+function freeBytes(dir: string): number | null {
+  let d = path.resolve(dir);
+  for (;;) {
+    try {
+      const st = fs.statfsSync(d);
+      return st.bavail * st.bsize;
+    } catch {
+      const up = path.dirname(d);
+      if (up === d) return null;
+      d = up;
+    }
+  }
+}
+
+function storageInfo(): StorageInfo {
+  const seen = new Set<string>();
+  const info: StorageInfo = { clipCount: store.clips.length, totalBytes: 0, uncertainBytes: 0, keptCount: 0, keptBytes: 0, freeBytes: freeBytes(store.settings.outputDir), drive: path.parse(path.resolve(store.settings.outputDir)).root };
+  for (const c of store.clips) {
+    if (c.kept) info.keptCount++;
+    if (seen.has(c.filePath)) continue;
+    seen.add(c.filePath);
+    const n = fileSize(c.filePath);
+    info.totalBytes += n;
+    if (isUncertainClip(c)) info.uncertainBytes += n;
+    if (c.kept) info.keptBytes += n;
+  }
+  return info;
+}
+
+const gbText = (b: number) => `${(b / GB).toFixed(1)}GB`;
+let storageBusy = false;
+
+/**
+ * 저장공간 정리: 보관 일수가 지났거나 용량 한도를 넘는 클립을 영구 삭제 (휴지통은 같은 드라이브 공간을 그대로 쓰므로).
+ * 보관 표시한 클립과 최근 24시간 안의 클립은 건드리지 않는다. 고르는 규칙은 storagePolicy.ts
+ */
+async function cleanupStorage(): Promise<void> {
+  const { storageLimitGB, clipKeepDays } = store.settings;
+  if ((!storageLimitGB && !clipKeepDays) || storageBusy) return;
+  storageBusy = true;
+  try {
+    const now = Date.now();
+    const victims = pickStorageVictims(store.clips, (c) => fileSize(c.filePath), {
+      limitBytes: storageLimitGB * GB,
+      keepDays: clipKeepDays,
+      now,
+      protectSince: now - 86_400_000,
+    });
+    if (!victims.length) return;
+    let freed = 0;
+    let removed = 0;
+    const failed: string[] = [];
+    for (const { clip } of victims) {
+      const shared = store.clips.some((c) => c.id !== clip.id && c.filePath === clip.filePath);
+      if (!shared) {
+        const size = fileSize(clip.filePath);
+        const r = await deleteFileWithRetry(clip.filePath);
+        if (!r.deleted && !r.alreadyGone) {
+          failed.push(`${path.basename(clip.filePath)}: ${r.error?.message ?? '알 수 없는 오류'}`);
+          continue;
+        }
+        if (r.deleted) freed += size;
+      }
+      store.removeClip(clip.id);
+      removed++;
+    }
+    for (const f of failed) console.error('[storage] 삭제 실패', f);
+    send(Events.clips, store.clips.map(toView));
+    const why = [victims.some((v) => v.reason === 'age') ? `${clipKeepDays}일 지난 클립` : '', victims.some((v) => v.reason === 'limit') ? `용량 한도 ${storageLimitGB}GB 초과` : ''].filter(Boolean).join(', ');
+    if (removed) send(Events.notice, { level: 'info', message: `저장공간 정리: 클립 ${removed}개 영구 삭제, ${gbText(freed)} 확보 (${why})` });
+    if (failed.length) send(Events.notice, { level: 'error', message: `저장공간 정리: ${failed.length}개는 지우지 못했습니다 (${failed[0]})` });
+  } finally {
+    storageBusy = false;
+  }
+}
+
+/** 판 끝: 저장 드라이브 남은 공간이 기준보다 적으면 경고만 (지우지 않음) */
+function warnLowSpace(): void {
+  const limit = store.settings.lowSpaceWarnGB;
+  const free = freeBytes(store.settings.outputDir);
+  if (!limit || free === null || free >= limit * GB) return;
+  const drive = path.parse(path.resolve(store.settings.outputDir)).root;
+  const message = `저장 드라이브(${drive}) 남은 공간이 ${gbText(free)}입니다 (경고 기준 ${limit}GB). 설정 → 저장공간에서 정리하세요.`;
+  send(Events.notice, { level: 'error', message });
+  if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-low-space.json'), JSON.stringify({ free, limit }));
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: '저장공간 부족', body: message, icon: iconPath('icon.png') });
+  n.on('click', showWindow);
+  n.show();
+  lowSpaceNotification = n;
+}
+let lowSpaceNotification: Notification | null = null;
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -252,11 +379,11 @@ function createWindow(): void {
     if (!START_HIDDEN || shownOnce) win?.show();
     shownOnce = true;
   });
-  // 닫기(X) = 트레이로 숨김. 실제 종료는 트레이 메뉴 "종료"
+  // 닫기(X) = 종료 확인 창. 예 → 앱 종료, 아니오 → 그대로 둠 (트레이 메뉴 "종료"는 확인 없이 종료)
   win.on('close', (e) => {
     if (quitting || !tray) return;
     e.preventDefault();
-    win?.hide();
+    void confirmQuit();
   });
   win.on('closed', () => {
     win = null;
@@ -274,6 +401,7 @@ function applySettings(patch: Partial<Settings>): void {
   if (s.detectLog !== prev.detectLog) detector.reconfigure();
   if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
   if (s.uncertainKeepCount !== prev.uncertainKeepCount || s.uncertainKeepDays !== prev.uncertainKeepDays) void cleanupUncertain();
+  if (s.storageLimitGB !== prev.storageLimitGB || s.clipKeepDays !== prev.clipKeepDays) void cleanupStorage();
   if (s.autoGame !== prev.autoGame || s.gameProcess !== prev.gameProcess || s.obsPath !== prev.obsPath) {
     void auto.apply();
   }
@@ -335,6 +463,11 @@ function setupIpc(): void {
     }
     send(Events.clips, store.clips.map(toView));
   });
+  ipcMain.handle(Invoke.setClipKept, (_e, id: string, kept: boolean) => {
+    store.updateClip(id, { kept: !!kept });
+    send(Events.clips, store.clips.map(toView));
+  });
+  ipcMain.handle(Invoke.storageInfo, () => storageInfo());
   ipcMain.handle(Invoke.revealClip, (_e, id: string) => {
     const c = store.clips.find((x) => x.id === id);
     if (c) shell.showItemInFolder(c.filePath);
@@ -412,6 +545,9 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.minPvpScore !== undefined) out.minPvpScore = Math.min(1, Math.max(0, Number(patch.minPvpScore) || 0));
   if (patch.uncertainKeepCount !== undefined) out.uncertainKeepCount = num(patch.uncertainKeepCount, 0, 100_000);
   if (patch.uncertainKeepDays !== undefined) out.uncertainKeepDays = num(patch.uncertainKeepDays, 0, 3650);
+  if (patch.storageLimitGB !== undefined) out.storageLimitGB = num(patch.storageLimitGB, 0, 100_000);
+  if (patch.clipKeepDays !== undefined) out.clipKeepDays = num(patch.clipKeepDays, 0, 3650);
+  if (patch.lowSpaceWarnGB !== undefined) out.lowSpaceWarnGB = num(patch.lowSpaceWarnGB, 0, 100_000);
   if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
   if (patch.obsPath !== undefined) out.obsPath = String(patch.obsPath).trim().replace(/^"|"$/g, '');
   return out;
@@ -479,7 +615,7 @@ app.whenReady().then(() => {
   createTray();
   registerHotkey(store.settings.hotkey);
   applyLoginItem();
-  void cleanupUncertain();
+  void cleanupUncertain().then(() => cleanupStorage());
 
   // 이전에 연결 정보가 있으면 자동 연결 시도 (게임 감시 모드면 게임이 뜰 때 연결)
   win?.webContents.once('did-finish-load', () => {

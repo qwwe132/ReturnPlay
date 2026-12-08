@@ -37,12 +37,12 @@ def fill(img, rois, name, color):
     img[y0:y1, x0:x1] = color
 
 
-def draw_digits(img, rois, name, text, scale):
+def draw_digits(img, rois, name, text, scale, thick=1):
     x0, y0, x1, y1 = rois[name]
     img[y0:y1, x0:x1] = (20, 20, 25)
-    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
     org = (x0 + (x1 - x0 - tw) // 2, y0 + (y1 - y0 + th) // 2)
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), thick, cv2.LINE_AA)
 
 
 def draw_swords(img, rois, name):
@@ -82,7 +82,8 @@ def frame(*, combat=False, dead=False, mate_dead=False, k=None, a=None, res=1080
     if mate_fight:
         fill(img, rois, "team_ring1", (220, 30, 30))  # 팀원 초상화 링이 빨개짐
     if clock is not None and "clock" in rois:
-        draw_digits(img, rois, "clock", clock, 0.55)
+        # 실제 HUD 시계와 비슷한 굵기·크기 (글자 ~400픽셀, 10초 안 최대 변화 ~100픽셀)
+        draw_digits(img, rois, "clock", clock, 0.75, thick=2)
     if k is not None:
         draw_digits(img, rois, "k_value", str(k), scale)
     if a is not None:
@@ -97,6 +98,24 @@ def run(engine, frames, t0=1000.0, step=0.5):
         out += engine.push(engine.analyze(f, t))
         t += step
     return out, t
+
+
+class ClockStillTest(unittest.TestCase):
+    def test_background_bleed_is_still_lobby(self):
+        """대기로비: 시계 00:00 은 그대로인데 반투명 배경에 비친 바닥 때문에 프레임끼리 흰 점 ~40개가 달라져도 로비 (실측 최대 37)"""
+        from hud_signals import ClockStill
+        rng = np.random.default_rng(0)
+        base = np.zeros((22, 76, 3), np.uint8)
+        cv2.putText(base, "00:00", (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+        cs = ClockStill()
+        states = []
+        for i in range(30):
+            crop = base.copy()
+            ys, xs = rng.integers(0, 22, 20), rng.integers(0, 76, 20)  # 두 프레임 차이 최대 40
+            crop[ys, xs] = 255
+            states.append(cs.update(1000 + i * 0.5, crop))
+        self.assertNotIn(False, states)
+        self.assertEqual(states[-1], True)
 
 
 class EngineTest(unittest.TestCase):
@@ -169,12 +188,13 @@ class EngineTest(unittest.TestCase):
         out, _ = run(e, frames)
         self.assertEqual((out[0].k_delta, out[0].a_delta, out[0].score), (0, 0, 0.0))
 
-    def test_team_fight_ratio_scores_half(self):
+    def test_team_fight_is_signal_only(self):
+        """팀원 교전 링은 팀원이 사냥할 때도 빨개지므로 신호로만 남기고 점수는 주지 않는다"""
         e = Engine(PROFILE)
         frames = [frame() for _ in range(40)] + [frame(combat=True, mate_fight=True) for _ in range(6)]
         frames += [frame(combat=True) for _ in range(4)] + [frame() for _ in range(40)]
         out, _ = run(e, frames)
-        self.assertEqual(out[0].score, 0.5)
+        self.assertEqual(out[0].score, 0.0)
         self.assertIn("team_fight", out[0].signals)
 
     def test_lobby_fight_is_dropped(self):

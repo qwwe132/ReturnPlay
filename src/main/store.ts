@@ -32,6 +32,9 @@ function defaultSettings(): Settings {
     obsPath: '',
     uncertainKeepCount: 0,
     uncertainKeepDays: 0,
+    storageLimitGB: 0,
+    clipKeepDays: 0,
+    lowSpaceWarnGB: 50,
   };
 }
 

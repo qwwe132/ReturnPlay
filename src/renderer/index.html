@@ -14,8 +14,9 @@
       <!-- 왼쪽 레일: 하이라이트 / (개발용 도구) / 설정 -->
       <nav class="rail">
         <div class="rail-logo"><img src="../../assets/icon.png" alt="" id="brandIcon" /></div>
-        <button class="rail-btn active" title="하이라이트" data-icon="film"></button>
         <div class="rail-spacer"></div>
+        <button id="navPlayer" class="rail-btn active" title="영상 (판·교전 타임라인)" data-icon="film"></button>
+        <button id="navDays" class="rail-btn" title="일자별 판 목록" data-icon="calendar"></button>
         <button id="btnCalib" class="rail-btn dev-only" title="배지 보정 (개발용)" data-icon="target"></button>
         <button id="btnDigits" class="rail-btn dev-only" title="숫자 본보기 (개발용)" data-icon="hash"></button>
         <button id="btnRoi" class="rail-btn dev-only" title="ROI 확인 (개발용)" data-icon="crop"></button>
@@ -28,8 +29,9 @@
           <div class="crumbs">
             <b id="brandName"></b>
             <span class="sep">›</span>
-            <span>하이라이트</span>
-            <select id="daySelect" class="day-select"></select>
+            <span id="crumbView">하이라이트</span>
+            <span id="crumbSep2" class="sep">›</span>
+            <button id="dayLabel" class="day-label" title="일자별 목록 보기"></button>
           </div>
           <div id="pending" class="pending"></div>
           <div class="status">
@@ -41,6 +43,12 @@
           <button id="btnMark" class="btn accent mark" disabled title="지금 장면 저장 (전역 단축키)">◆ 마커 <kbd id="hotkeyLabel">F9</kbd></button>
         </header>
 
+        <!-- 일자별 목록 (왼쪽 달력 아이콘) -->
+        <section id="daysView" class="days-view" hidden>
+          <div id="daysList" class="days-list"></div>
+        </section>
+
+        <div id="playerView" class="player-view">
         <!-- 판 목록 -->
         <section id="matchStrip" class="match-strip"></section>
 
@@ -49,8 +57,9 @@
           <b id="clipTitle">판을 선택하세요</b>
           <span id="clipTime" class="muted"></span>
           <div class="spacer"></div>
-          <button id="btnPrevEng" class="icon-btn" title="이전 교전" data-icon="prev"></button>
-          <button id="btnNextEng" class="icon-btn" title="다음 교전" data-icon="next"></button>
+          <button id="btnPrevEng" class="icon-btn" title="이전 교전 (Alt+←)" data-icon="prev"></button>
+          <button id="btnNextEng" class="icon-btn" title="다음 교전 (Alt+→)" data-icon="next"></button>
+          <button id="btnKeep" class="icon-btn" title="보관 (자동 정리에서 제외)" data-icon="star"></button>
           <button id="btnReveal" class="icon-btn" title="폴더에서 보기" data-icon="folder"></button>
           <button id="btnDelete" class="icon-btn" title="이 클립 삭제" data-icon="trash"></button>
         </div>
@@ -64,6 +73,23 @@
             <div class="muted">위에서 판을 고르거나, 아래 타임라인의 칼 아이콘을 누르면 그 교전부터 재생됩니다</div>
           </div>
         </section>
+
+        <!-- 영상 아래 조작: 가운데 이동, 오른쪽 배속 -->
+        <div class="player-bar">
+          <div id="playTime" class="play-time muted"></div>
+          <div class="seek-group">
+            <button id="btnBack5" class="seek-btn" title="5초 뒤로 (←)">−5초</button>
+            <button id="btnBackFrame" class="seek-btn" title="1프레임 뒤로 (,)">−1F</button>
+            <button id="btnPlay" class="seek-btn play" title="재생/일시정지 (Space)">▶</button>
+            <button id="btnFwdFrame" class="seek-btn" title="1프레임 앞으로 (.)">+1F</button>
+            <button id="btnFwd5" class="seek-btn" title="5초 앞으로 (→)">+5초</button>
+          </div>
+          <div class="speed" title="배속 0.1~3배 ([ / ] 키로 0.1씩, 숫자를 누르면 1배)">
+            <span class="muted small">배속</span>
+            <input id="speedRange" type="range" min="0.1" max="3" step="0.1" value="1" />
+            <button id="speedValue" class="speed-value">1.0×</button>
+          </div>
+        </div>
 
         <!-- 아래: 판 타임라인 -->
         <section class="timeline">
@@ -80,6 +106,7 @@
           </div>
           <div id="tlAxis" class="tl-axis"></div>
         </section>
+        </div>
       </div>
     </div>
 
@@ -124,6 +151,14 @@
             <label class="check"><input id="setKeepSource" type="checkbox" /> OBS 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
             <label title="PvP 점수가 0이고 F9 마커도 없는 클립(동물 사냥 등). 판이 끝날 때 정리합니다">사냥/불확실 클립 최대 개수 <input id="setKeepCount" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한, 넘으면 오래된 것부터 휴지통</span></label>
             <label>사냥/불확실 클립 보관 일수 <input id="setKeepDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한</span></label>
+          </section>
+          <section>
+            <h3>저장공간</h3>
+            <div id="storageInfo" class="storage-info muted small">사용량 확인 중…</div>
+            <label title="판이 끝날 때 정리합니다. 사냥/불확실 클립부터, 오래된 것부터 지웁니다">클립 용량 한도(GB) <input id="setLimitGB" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 넘으면 오래된 클립부터 <b class="warn-text">영구 삭제</b></span></label>
+            <label title="판이 끝날 때 정리합니다">클립 보관 일수 <input id="setClipDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 지나면 <b class="warn-text">영구 삭제</b></span></label>
+            <label>남은 공간 경고(GB) <input id="setWarnGB" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 판 끝에 알림만</span></label>
+            <p class="muted small">★ 보관 표시한 클립과 최근 24시간 안의 클립은 자동으로 지우지 않습니다. 영구 삭제한 클립은 휴지통에도 남지 않습니다.</p>
           </section>
           <section>
             <h3>교전 감지</h3>

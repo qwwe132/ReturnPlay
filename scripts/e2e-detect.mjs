@@ -118,7 +118,7 @@ log(`준비 완료 (캔버스 ${IS_4K ? '3840x2160' : '1920x1080'}, 작업 폴�
 
 // ---------- 가짜 OBS ----------
 const canvasArgs = IS_4K ? ['--width', '3840', '--height', '2160'] : ['--width', '1920', '--height', '1080'];
-const obs = spawn(process.execPath, [path.join(ROOT, 'scripts', 'fake-obs.mjs'), '--port', String(OBS_PORT), '--frame', framesDir, '--replay', replay, ...canvasArgs]);
+const obs = spawn(process.execPath, [path.join(ROOT, 'scripts', 'fake-obs.mjs'), '--port', String(OBS_PORT), '--frame', framesDir, '--replay', replay, '--remux', '1', ...canvasArgs]);
 children.push(obs);
 readline.createInterface({ input: obs.stdout }).on('line', (l) => {
   try {
@@ -209,6 +209,10 @@ await stage('SaveReplayBuffer → ReplayBufferSaved', 50_000, () => (has('replay
 const final = await stage('클립 등록 (트림 + 태그 + 원본 삭제)', 30_000, (s) => {
   const c = s.clips.find((x) => x.engagements?.length && x.sourceDeleted);
   return c ? path.basename(c.file) : null;
+});
+await stage('OBS 리먹스 복사본(.mp4)도 삭제', 30_000, () => {
+  const r = has('remux_done');
+  return r && !fs.existsSync(r.path) ? path.basename(r.path) : null;
 });
 
 // ---------- 결과 검증 ----------

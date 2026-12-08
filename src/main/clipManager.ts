@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Clip, EngagementTag, MarkerKind, Notice, PendingCapture } from '../shared/types';
 import type { ObsController } from './obs';
 import type { Store } from './store';
-import { deleteFileWithRetry } from './deleteWithRetry';
+import { deleteFileWithRetry, deleteRemuxCopy } from './deleteWithRetry';
 import { probeDuration, trimTail } from './ffmpeg';
 
 interface PendingMarker {
@@ -201,7 +201,7 @@ export class ClipManager extends EventEmitter {
 
       if (trimmed && !this.store.settings.keepSourceReplay) {
         // 재시도 대기가 버퍼 정지 등을 막지 않도록 백그라운드로 진행
-        void this.deleteSource(clip.id, src, filePath, saved.fromEvent);
+        void this.deleteSource(clip.id, src, filePath, saved.fromEvent, saveCalledAt);
       }
     } catch (e) {
       this.notice('error', `클립 저장 실패: ${(e as Error).message}`);
@@ -209,7 +209,7 @@ export class ClipManager extends EventEmitter {
   }
 
   /** 트림이 끝난 OBS 원본 리플레이 파일 하나만 삭제 */
-  private async deleteSource(clipId: string, src: string, trimmedPath: string, fromEvent: boolean): Promise<void> {
+  private async deleteSource(clipId: string, src: string, trimmedPath: string, fromEvent: boolean, savedAt: number): Promise<void> {
     if (!fromEvent) {
       // GetLastReplayBufferReplay로 추정한 경로는 이번 저장분이라는 보장이 없으므로 건드리지 않음
       console.warn(`[clip] 원본 경로가 ReplayBufferSaved 이벤트에서 온 것이 아니라 삭제하지 않음: ${src}`);
@@ -231,6 +231,14 @@ export class ClipManager extends EventEmitter {
     } else {
       console.error(`[clip] 원본 리플레이 삭제 실패 (${r.attempts}회 시도): ${src}\n`, r.error);
       this.notice('error', `원본 리플레이 삭제 실패: ${path.basename(src)} (${r.error?.message ?? '알 수 없는 오류'})`);
+    }
+    // OBS 자동 MP4 리먹스 복사본 (같은 이름 .mp4) — 트림 결과와 같은 파일이면 건드리지 않음
+    if (path.resolve(src).replace(/\.[^.\/]+$/, '.mp4').toLowerCase() === path.resolve(trimmedPath).toLowerCase()) return;
+    const c = await deleteRemuxCopy(src, savedAt);
+    if (c.deleted) console.info(`[clip] OBS 리먹스 복사본 삭제: ${c.path}`);
+    else if (c.found && !c.alreadyGone) {
+      console.error(`[clip] OBS 리먹스 복사본 삭제 실패: ${c.path}`, c.error);
+      this.notice('error', `OBS 리먹스 복사본 삭제 실패: ${path.basename(c.path)} (${c.error?.message ?? '파일이 계속 쓰이는 중'})`);
     }
   }
 

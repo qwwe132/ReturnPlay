@@ -46,10 +46,30 @@ const el = {
   clipTitle: $('clipTitle'),
   clipTime: $('clipTime'),
   btnPrevEng: $<HTMLButtonElement>('btnPrevEng'),
+  btnBack5: $<HTMLButtonElement>('btnBack5'),
+  btnBackFrame: $<HTMLButtonElement>('btnBackFrame'),
+  btnFwdFrame: $<HTMLButtonElement>('btnFwdFrame'),
+  btnFwd5: $<HTMLButtonElement>('btnFwd5'),
   btnNextEng: $<HTMLButtonElement>('btnNextEng'),
   btnReveal: $<HTMLButtonElement>('btnReveal'),
+  btnKeep: $<HTMLButtonElement>('btnKeep'),
+  storageInfo: $('storageInfo'),
+  setLimitGB: $<HTMLInputElement>('setLimitGB'),
+  setClipDays: $<HTMLInputElement>('setClipDays'),
+  setWarnGB: $<HTMLInputElement>('setWarnGB'),
   btnDelete: $<HTMLButtonElement>('btnDelete'),
-  daySelect: $<HTMLSelectElement>('daySelect'),
+  dayLabel: $<HTMLButtonElement>('dayLabel'),
+  crumbView: $('crumbView'),
+  crumbSep2: $('crumbSep2'),
+  navPlayer: $<HTMLButtonElement>('navPlayer'),
+  navDays: $<HTMLButtonElement>('navDays'),
+  playerView: $('playerView'),
+  daysView: $('daysView'),
+  daysList: $('daysList'),
+  btnPlay: $<HTMLButtonElement>('btnPlay'),
+  playTime: $('playTime'),
+  speedRange: $<HTMLInputElement>('speedRange'),
+  speedValue: $<HTMLButtonElement>('speedValue'),
   matchStrip: $('matchStrip'),
   tlInfo: $('tlInfo'),
   tlUncertain: $<HTMLLabelElement>('tlUncertain'),
@@ -116,6 +136,12 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: s
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+/** 버튼 아이콘 바꾸기 (고정 문자열) */
+function setIcon(b: HTMLElement, name: string): void {
+  if (b.dataset.icon === name && b.querySelector('svg')) return;
+  b.dataset.icon = name;
+  b.innerHTML = ICONS[name];
 }
 function icon(name: string, cls?: string): HTMLElement {
   const s = h('span', `ico${cls ? ` ${cls}` : ''}`);
@@ -307,6 +333,40 @@ function nowAt(): number | null {
   return c ? c.startAt + el.video.currentTime * 1000 : null;
 }
 
+// ---------- 5초 / 1프레임 이동 ----------
+/** 재생 중 실제 프레임 간격을 재서 쓴다 (모르면 OBS 기본 60fps) */
+let frameSec = 1 / 60;
+type FrameMeta = { mediaTime: number; presentedFrames: number };
+function watchFrames(): void {
+  const v = el.video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, m: FrameMeta) => void) => number };
+  if (!v.requestVideoFrameCallback) return;
+  let last: { t: number; n: number } | null = null;
+  const tick = (_: number, m: FrameMeta) => {
+    if (last && m.presentedFrames === last.n + 1) {
+      const d = m.mediaTime - last.t;
+      if (d > 1 / 241 && d < 1 / 14) frameSec = d; // 15~240fps 사이만 믿는다
+    }
+    last = { t: m.mediaTime, n: m.presentedFrames };
+    v.requestVideoFrameCallback!(tick);
+  };
+  v.requestVideoFrameCallback(tick);
+}
+
+function seekBy(sec: number): void {
+  if (!selectedClip()) return;
+  const v = el.video;
+  v.currentTime = Math.max(0, Math.min(v.currentTime + sec, (v.duration || 0) - 0.001));
+}
+
+/** 1프레임 이동: 일시정지하고 프레임 간격만큼 (프레임 가운데로 맞춰 반올림 오차를 피함) */
+function stepFrame(dir: 1 | -1): void {
+  if (!selectedClip()) return;
+  const v = el.video;
+  v.pause();
+  const idx = Math.floor(v.currentTime / frameSec) + dir;
+  v.currentTime = Math.max(0, Math.min((idx + 0.5) * frameSec, (v.duration || 0) - 0.001));
+}
+
 function stepEng(dir: 1 | -1): void {
   const m = currentMatch();
   const t = nowAt();
@@ -318,18 +378,70 @@ function stepEng(dir: 1 | -1): void {
 }
 
 // ---------- 화면 그리기 ----------
+const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
+const dayText = (d: string) => {
+  const [y, mo, da] = d.split('-').map(Number);
+  return `${mo}월 ${da}일 (${WEEKDAY[new Date(y, mo - 1, da).getDay()]})`;
+};
+
+/** 화면: 영상(판·교전 타임라인) / 일자별 목록 */
+let view: 'player' | 'days' = 'player';
+function setView(v: 'player' | 'days'): void {
+  view = v;
+  el.playerView.hidden = v !== 'player';
+  el.daysView.hidden = v !== 'days';
+  el.navPlayer.classList.toggle('active', v === 'player');
+  el.navDays.classList.toggle('active', v === 'days');
+  if (v === 'days') el.video.pause();
+  renderDays();
+  if (v === 'player') renderTimeline(); // 숨겨져 있던 동안 폭을 못 쟀다
+}
+
 function renderDays(): void {
   const days = [...new Set(matches.map((m) => dayKey(m.startAt)))].sort().reverse();
   if (!selectedDay || !days.includes(selectedDay)) selectedDay = days[0] ?? null;
-  el.daySelect.replaceChildren(
+  el.crumbView.textContent = view === 'days' ? '일자별' : '하이라이트';
+  el.dayLabel.textContent = selectedDay ? dayText(selectedDay) : '';
+  el.dayLabel.hidden = el.crumbSep2.hidden = view === 'days' || !selectedDay;
+  if (view !== 'days') return;
+  if (!days.length) {
+    el.daysList.replaceChildren(h('div', 'days-empty', '아직 기록된 판이 없습니다 — 게임을 켜면 날짜별로 정리됩니다'));
+    return;
+  }
+  el.daysList.replaceChildren(
     ...days.map((d) => {
-      const o = h('option', undefined, d.replace(/^(\d+)-(\d+)-(\d+)$/, '$1년 $2월 $3일'));
-      o.value = d;
-      o.selected = d === selectedDay;
-      return o;
+      const list = matches.filter((m) => dayKey(m.startAt) === d);
+      const pvpOf = (m: Match) => m.engs.filter((e) => e.tag.score > 0).length;
+      const pvp = list.reduce((a, m) => a + pvpOf(m), 0);
+      const clips = list.reduce((a, m) => a + m.clips.length - uncertainCount(m), 0);
+      const card = h('button', `day-card${d === selectedDay ? ' sel' : ''}`);
+      const date = h('div', 'day-card-date');
+      date.append(h('b', undefined, dayText(d)), h('span', 'muted', `${fmtHm(list[0].startAt)} ~ ${fmtHm(list[list.length - 1].endAt)}`));
+      const big = h('div', 'day-card-big', `${list.length}`);
+      big.append(h('small', undefined, '판'));
+      const bars = h('div', 'bars');
+      const most = Math.max(1, ...list.map(pvpOf));
+      for (const m of list) {
+        const b = h('i', pvpOf(m) ? 'pvp' : '');
+        b.style.height = `${Math.max(14, (pvpOf(m) / most) * 100)}%`;
+        b.title = `판 ${pad(m.index)} · ${fmtHm(m.startAt)} · PvP 교전 ${pvpOf(m)}`;
+        bars.append(b);
+      }
+      card.append(date, big, h('div', 'day-card-stat', `PvP 교전 ${pvp} · 클립 ${clips}`), bars);
+      card.addEventListener('click', () => openDay(d));
+      return card;
     }),
   );
-  el.daySelect.hidden = days.length === 0;
+}
+
+/** 일자 카드 → 그 날 가장 최근 판을 영상 화면으로 */
+function openDay(d: string): void {
+  selectedDay = d;
+  const list = matches.filter((m) => dayKey(m.startAt) === d);
+  const pick = list.find((m) => m.key === selectedMatch) ?? list[list.length - 1];
+  setView('player');
+  if (pick) selectMatch(pick.key);
+  else renderAll();
 }
 
 function renderMatchStrip(): void {
@@ -373,7 +485,12 @@ function renderPlayerHead(): void {
   const clip = selectedClip();
   el.emptyPlayer.style.display = clip ? 'none' : '';
   el.video.style.visibility = clip ? 'visible' : 'hidden';
-  el.btnReveal.disabled = el.btnDelete.disabled = !clip;
+  el.btnReveal.disabled = el.btnDelete.disabled = el.btnKeep.disabled = !clip;
+  setIcon(el.btnKeep, clip?.kept ? 'starOn' : 'star');
+  el.btnKeep.classList.toggle('on', !!clip?.kept);
+  el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨)' : '보관 (자동 정리에서 제외)';
+  for (const b of [el.btnBack5, el.btnBackFrame, el.btnPlay, el.btnFwdFrame, el.btnFwd5]) b.disabled = !clip;
+  updatePlayTime();
   el.btnPrevEng.disabled = el.btnNextEng.disabled = !(m && shownEngs(m).length);
   if (!m) {
     el.clipTitle.textContent = '판을 선택하세요';
@@ -395,6 +512,7 @@ function renderPlayerHead(): void {
   el.clipTime.textContent = [
     `${fmtClock(clip.startAt)} 클립 (${fmtSec(clip.duration)})`,
     best ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}` : 'F9 마커',
+    clip.kept ? '★ 보관' : '',
     clip.missing ? '파일 없음' : '',
   ]
     .filter(Boolean)
@@ -419,16 +537,15 @@ function renderTimeline(): void {
   el.tlUncertainText.textContent = `사냥/불확실 ${unc}개 보기`;
   const clips = shownClips(m);
   const engs = shownEngs(m);
-  const t0 = m.startAt;
-  const t1 = Math.max(m.live ? Date.now() : m.endAt, t0 + 60_000);
+  const [t0, t1] = tlRange(m);
   const x = (t: number) => Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100));
   el.tlInfo.textContent = `${fmtHm(t0)} ~ ${m.live ? '진행 중' : fmtHm(m.endAt)} · ${showUncertain ? `교전 ${engs.length}개` : `PvP 교전 ${engs.length}개`}`;
 
   for (const c of clips) {
-    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}`);
+    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}${c.kept ? ' kept' : ''}`);
     b.style.left = `${x(c.startAt)}%`;
     b.style.width = `${Math.max(0.3, x(c.endAt) - x(c.startAt))}%`;
-    b.title = `저장된 클립 ${fmtClock(c.startAt)} – ${fmtClock(c.endAt)}`;
+    b.title = `저장된 클립 ${fmtClock(c.startAt)} – ${fmtClock(c.endAt)}${c.kept ? ' (★ 보관)' : ''}`;
     b.addEventListener('click', (e) => {
       const r = b.getBoundingClientRect();
       loadClip(c, ((e.clientX - r.left) / r.width) * c.duration);
@@ -477,9 +594,10 @@ function renderTimeline(): void {
 
   const span = t1 - t0;
   const stepMin = [1, 2, 5, 10, 15, 30, 60].find((s) => span / (s * 60_000) <= 10) ?? 120;
-  for (let t = 0; t <= span; t += stepMin * 60_000) {
+  // 눈금은 판 시작 기준 (첫 클립이 판 시작보다 앞서면 t0 가 더 이르다)
+  for (let t = 0; m.startAt + t <= t1; t += stepMin * 60_000) {
     const s = h('span', undefined, `${Math.round(t / 60_000)}m`);
-    s.style.left = `${(t / span) * 100}%`;
+    s.style.left = `${((m.startAt + t - t0) / span) * 100}%`;
     el.tlAxis.appendChild(s);
   }
   updatePlayhead();
@@ -492,9 +610,20 @@ function updatePlayhead(): void {
     el.tlPlayhead.style.display = 'none';
     return;
   }
-  const t1 = Math.max(m.live ? Date.now() : m.endAt, m.startAt + 60_000);
+  const [t0, t1] = tlRange(m);
   el.tlPlayhead.style.display = 'block';
-  el.tlPlayhead.style.left = `${Math.min(100, Math.max(0, ((t - m.startAt) / (t1 - m.startAt)) * 100))}%`;
+  el.tlPlayhead.style.left = `${Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100))}%`;
+}
+
+/**
+ * 타임라인 시간 범위: 판 시작~끝에 클립 전체를 포함한다.
+ * 마지막 클립은 판 끝 뒤 여유 구간까지 이어지는데, 판 끝에서 자르면 그 클립 막대가 짧게 그려져
+ * 누른 위치 → 영상 시간 변환이 오른쪽으로 밀린다.
+ */
+function tlRange(m: Match): [number, number] {
+  const t0 = Math.min(m.startAt, ...m.clips.map((c) => c.startAt));
+  const t1 = Math.max(m.live ? Date.now() : m.endAt, ...m.clips.map((c) => c.endAt), t0 + 60_000);
+  return [t0, t1];
 }
 
 function renderAll(): void {
@@ -503,6 +632,23 @@ function renderAll(): void {
   renderMatchStrip();
   renderPlayerHead();
   renderTimeline();
+}
+
+const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)}GB`;
+async function renderStorageInfo(): Promise<void> {
+  try {
+    const i = await api.storageInfo();
+    el.storageInfo.textContent = [
+      `클립 ${i.clipCount}개 · ${gb(i.totalBytes)}`,
+      i.uncertainBytes ? `사냥/불확실 ${gb(i.uncertainBytes)}` : '',
+      i.keptCount ? `★ 보관 ${i.keptCount}개 ${gb(i.keptBytes)}` : '',
+      i.freeBytes !== null ? `${i.drive} 남은 공간 ${gb(i.freeBytes)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  } catch {
+    el.storageInfo.textContent = '사용량을 읽지 못했습니다';
+  }
 }
 
 function renderSettings(): void {
@@ -515,6 +661,10 @@ function renderSettings(): void {
   el.setKeepSource.checked = s.keepSourceReplay;
   el.setKeepCount.value = String(s.uncertainKeepCount);
   el.setKeepDays.value = String(s.uncertainKeepDays);
+  el.setLimitGB.value = String(s.storageLimitGB);
+  el.setClipDays.value = String(s.clipKeepDays);
+  el.setWarnGB.value = String(s.lowSpaceWarnGB);
+  void renderStorageInfo();
   el.setDetect.checked = s.detectEnabled;
   el.setFps.value = String(s.detectFps);
   el.setMinScore.value = String(s.minPvpScore);
@@ -581,7 +731,16 @@ el.btnBuffer.addEventListener('click', () => guard(() => (state.obs.bufferActive
 el.btnMark.addEventListener('click', () => guard(() => api.mark()));
 el.btnPrevEng.addEventListener('click', () => stepEng(-1));
 el.btnNextEng.addEventListener('click', () => stepEng(1));
+el.btnBack5.addEventListener('click', () => seekBy(-5));
+el.btnFwd5.addEventListener('click', () => seekBy(5));
+el.btnBackFrame.addEventListener('click', () => stepFrame(-1));
+el.btnFwdFrame.addEventListener('click', () => stepFrame(1));
+watchFrames();
 el.btnReveal.addEventListener('click', () => selectedId && void guard(() => api.revealClip(selectedId!)));
+el.btnKeep.addEventListener('click', () => {
+  const c = selectedClip();
+  if (c) void guard(() => api.setClipKept(c.id, !c.kept));
+});
 el.btnDelete.addEventListener('click', () => {
   const c = selectedClip();
   if (!c) return;
@@ -614,12 +773,46 @@ el.video.addEventListener('ended', () => {
   if (next) loadClip(next, 0);
 });
 
-el.daySelect.addEventListener('change', () => {
-  selectedDay = el.daySelect.value;
-  selectedMatch = null;
-  renderMatchStrip();
-  if (selectedMatch) selectMatch(selectedMatch);
+el.navPlayer.addEventListener('click', () => setView('player'));
+el.navDays.addEventListener('click', () => setView('days'));
+el.dayLabel.addEventListener('click', () => setView('days'));
+
+// ---------- 재생 버튼 · 시간 · 배속 ----------
+el.btnPlay.addEventListener('click', () => {
+  if (!selectedClip()) return;
+  if (el.video.paused) void el.video.play();
+  else el.video.pause();
 });
+const syncPlayBtn = () => (el.btnPlay.textContent = el.video.paused ? '▶' : '❚❚');
+el.video.addEventListener('play', syncPlayBtn);
+el.video.addEventListener('pause', syncPlayBtn);
+function updatePlayTime(): void {
+  const v = el.video;
+  el.playTime.textContent = selectedClip() ? `${fmtSec(v.currentTime)} / ${fmtSec(v.duration || selectedClip()!.duration)}` : '';
+}
+el.video.addEventListener('timeupdate', updatePlayTime);
+el.video.addEventListener('loadedmetadata', updatePlayTime);
+
+/** 배속 0.1~3배 (0.1 단위). 마지막 값을 기억해 다음 클립에도 쓴다 */
+let speed = 1;
+function setSpeed(v: number): void {
+  speed = Math.round(Math.min(3, Math.max(0.1, Number.isFinite(v) ? v : 1)) * 10) / 10;
+  el.video.defaultPlaybackRate = speed;
+  el.video.playbackRate = speed;
+  el.speedRange.value = String(speed);
+  el.speedValue.textContent = `${speed.toFixed(1)}×`;
+  el.speedValue.classList.toggle('changed', speed !== 1);
+  localStorage.setItem('playbackSpeed', String(speed));
+}
+el.speedRange.addEventListener('input', () => setSpeed(Number(el.speedRange.value)));
+el.speedRange.addEventListener('change', () => el.speedRange.blur()); // 단축키가 다시 영상에 가도록
+el.speedValue.addEventListener('click', () => setSpeed(1));
+// 새 클립을 불러오면 브라우저가 배속을 기본값으로 되돌리므로 다시 맞춘다. 영상 자체 메뉴로 바꾼 것도 따라간다
+el.video.addEventListener('loadedmetadata', () => (el.video.playbackRate = speed));
+el.video.addEventListener('ratechange', () => {
+  if (el.video.readyState > 0 && Math.abs(el.video.playbackRate - speed) > 0.001) setSpeed(el.video.playbackRate);
+});
+setSpeed(Number(localStorage.getItem('playbackSpeed')) || 1);
 
 // 진행 중인 판은 타임라인 끝이 계속 늘어난다
 setInterval(() => {
@@ -669,6 +862,9 @@ el.btnSaveSettings.addEventListener('click', () =>
       keepSourceReplay: el.setKeepSource.checked,
       uncertainKeepCount: Number(el.setKeepCount.value),
       uncertainKeepDays: Number(el.setKeepDays.value),
+      storageLimitGB: Number(el.setLimitGB.value),
+      clipKeepDays: Number(el.setClipDays.value),
+      lowSpaceWarnGB: Number(el.setWarnGB.value),
       detectEnabled: el.setDetect.checked,
       minPvpScore: Number(el.setMinScore.value),
       autoGame: el.setAutoGame.checked,
@@ -1308,14 +1504,21 @@ document.addEventListener('keydown', (e) => {
   e.stopPropagation();
 }, true); // 캡처 단계: 영상 컨트롤의 기본 단축키보다 먼저
 
-// 앱 창에 포커스가 있을 때: Space = 재생/일시정지, ←/→ = 이전/다음 교전, Esc = 설정 닫기
+// 앱 창에 포커스가 있을 때: Space = 재생/일시정지, ←/→ = 5초, ,/. = 1프레임, Alt+←/→ = 이전/다음 교전, Esc = 설정 닫기
+// 캡처 단계: 영상에 포커스가 있을 때 브라우저 기본 화살표 동작과 겹치지 않게
 document.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !el.settingsModal.hidden) {
     el.settingsModal.hidden = true;
     return;
   }
   if (document.querySelector('.modal:not([hidden])')) return; // 보정 창 등은 자기 단축키를 쓴다
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if ((e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLSelectElement) return;
+  if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    setSpeed(speed + (e.code === 'BracketRight' ? 0.1 : -0.1));
+    return;
+  }
+  if (view !== 'player') return;
   if (e.code === 'Space' && selectedClip()) {
     e.preventDefault();
     if (el.video.paused) void el.video.play();
@@ -1326,8 +1529,16 @@ document.addEventListener('keydown', (e) => {
   } else if (e.code === 'ArrowLeft' && e.altKey) {
     e.preventDefault();
     stepEng(-1);
+  } else if ((e.code === 'ArrowRight' || e.code === 'ArrowLeft') && !e.ctrlKey && !e.metaKey && !e.shiftKey && selectedClip()) {
+    e.preventDefault();
+    e.stopPropagation();
+    seekBy(e.code === 'ArrowRight' ? 5 : -5);
+  } else if ((e.code === 'Period' || e.code === 'Comma') && !e.ctrlKey && !e.altKey && !e.metaKey && selectedClip()) {
+    e.preventDefault();
+    e.stopPropagation();
+    stepFrame(e.code === 'Period' ? 1 : -1);
   }
-});
+}, true);
 
 api.onObsStatus(renderObs);
 api.onDetector((s) => state && renderDetector(s));

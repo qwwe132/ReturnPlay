@@ -35,6 +35,12 @@ export interface Settings {
   uncertainKeepCount: number;
   /** 사냥/불확실 클립을 N일 지나면 휴지통으로 (0 = 끔) */
   uncertainKeepDays: number;
+  /** 클립 합계가 이 용량(GB)을 넘으면 오래된 것부터 영구 삭제 (사냥/불확실 먼저, 보관 표시 제외. 0 = 끔) */
+  storageLimitGB: number;
+  /** 이 일수보다 오래된 클립은 영구 삭제 (보관 표시 제외. 0 = 끔) */
+  clipKeepDays: number;
+  /** 저장 드라이브 남은 공간이 이보다 적으면 판 끝에 경고 (GB, 0 = 끔) */
+  lowSpaceWarnGB: number;
 }
 
 /** PvP 점수가 붙은 교전도, F9 마커도 없는 클립 = 사냥/불확실 */
@@ -163,6 +169,21 @@ export interface Clip {
   sourceDeleted?: boolean;
   /** 이 클립에 담긴 감지 교전 */
   engagements?: EngagementTag[];
+  /** 보관: 자동 정리(용량 한도·보관 일수·사냥/불확실 정리)에서 제외 */
+  kept?: boolean;
+}
+
+/** 설정 화면 저장공간 정보 */
+export interface StorageInfo {
+  clipCount: number;
+  /** 클립 파일 합계 (바이트) */
+  totalBytes: number;
+  uncertainBytes: number;
+  keptCount: number;
+  keptBytes: number;
+  /** 저장 폴더 드라이브 남은 공간 (모르면 null) */
+  freeBytes: number | null;
+  drive: string;
 }
 
 /** renderer로 보낼 때 file:// URL을 붙인 형태 */
@@ -310,6 +331,8 @@ export interface RendererApi {
   chooseOutputDir(): Promise<string | null>;
   deleteClip(id: string, deleteFile: boolean): Promise<void>;
   revealClip(id: string): Promise<void>;
+  setClipKept(id: string, kept: boolean): Promise<void>;
+  storageInfo(): Promise<StorageInfo>;
   onObsStatus(cb: (s: ObsStatus) => void): () => void;
   onPending(cb: (p: PendingCapture[]) => void): () => void;
   onClips(cb: (c: ClipView[]) => void): () => void;
@@ -348,6 +371,8 @@ export const Invoke = {
   chooseOutputDir: 'settings:choose-dir',
   deleteClip: 'clip:delete',
   revealClip: 'clip:reveal',
+  setClipKept: 'clip:set-kept',
+  storageInfo: 'storage:info',
   captureObsFrame: 'roi:capture-obs',
   openImageFile: 'roi:open-image',
   getRois: 'roi:get',
