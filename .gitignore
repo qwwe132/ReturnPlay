@@ -1,0 +1,9 @@
+node_modules/
+dist/
+detector/.venv/
+__pycache__/
+*.pyc
+# 녹화본과 그 화면으로 만든 검토 자료는 저장소에 넣지 않음
+*.mp4
+*.mkv
+review/

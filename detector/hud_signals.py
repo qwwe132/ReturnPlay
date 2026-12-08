@@ -1,0 +1,90 @@
+"""숫자 본보기·OCR 없이 HUD 모양만으로 읽는 신호.
+
+- ShapeChange: K/A 칸의 흰 글자 모양이 '새 모양으로 안정'되면 값이 바뀐 것 (킬/어시 시점).
+  숫자가 무엇인지는 모르므로 바뀔 때마다 +1 로 센다. 숫자 본보기가 생기면 엔진이 그걸로 대체한다.
+- ClockStill: 상단 시계 글자가 오래 그대로면 대기로비 (본게임 시계는 매초 바뀜).
+
+실제 녹화본(video.mp4, 23분)에서 맞춰 본 값:
+  K 0→1 192.5초, A 0→1 406.5초, K 1→2 415.5초 (모두 교전 중), 사냥 중 변화 없음.
+  대기로비 시계 00:00 이 수십 초 멈춤, 본게임 시계는 1초마다 바뀜.
+"""
+from __future__ import annotations
+
+from collections import deque
+
+import numpy as np
+
+INK_MIN_VALUE = 190  # 흰 글자: 밝고
+INK_MAX_SPREAD = 60  # 채도 낮음 (max-min)
+MIN_INK = 8  # 이보다 글자 픽셀이 적으면 판독 불가 (가려짐·HUD 없음)
+SAME_SHAPE = 0.25  # Dice 거리 이하면 같은 모양
+CONFIRM_SAMPLES = 2  # 새 모양이 이만큼 연달아 보여야 '바뀜'
+# 시계: 로비에선 글자가 3~6픽셀만 달라지고(압축 잡음), 본게임은 초 자리만 바뀌어도 보통 20픽셀 넘게 바뀐다
+CLOCK_STILL_MAX_PIXELS = 15
+
+
+def ink_mask(rgb: np.ndarray) -> np.ndarray:
+    c = rgb.astype(np.int16)
+    mx, mn = c.max(axis=2), c.min(axis=2)
+    return (mx >= INK_MIN_VALUE) & ((mx - mn) <= INK_MAX_SPREAD)
+
+
+def shape_distance(a: np.ndarray, b: np.ndarray) -> float:
+    """Dice 거리: 0 = 같은 모양, 1 = 전혀 안 겹침."""
+    sa, sb = int(a.sum()), int(b.sum())
+    if sa + sb == 0:
+        return 0.0
+    return 1.0 - 2.0 * int((a & b).sum()) / (sa + sb)
+
+
+class ShapeChange:
+    """한 칸(K 또는 A)의 글자 모양 변화 추적."""
+
+    def __init__(self) -> None:
+        self.stable: np.ndarray | None = None
+        self.cand: list[tuple[float, np.ndarray]] = []
+
+    def update(self, t: float, crop: np.ndarray | None) -> float | None:
+        """새 모양으로 바뀐 것이 확정되면 바뀐 시각(새 모양이 처음 보인 샘플)을 돌려준다."""
+        if crop is None:
+            return None
+        m = ink_mask(crop)
+        if m.sum() < MIN_INK:
+            return None
+        if self.stable is not None and shape_distance(m, self.stable) <= SAME_SHAPE:
+            self.cand = []
+            return None
+        if self.cand and shape_distance(m, self.cand[-1][1]) > SAME_SHAPE:
+            self.cand = []  # 후보와도 다르면 배경 잡음 — 다시 시작
+        self.cand.append((t, m))
+        if len(self.cand) < CONFIRM_SAMPLES:
+            return None
+        first_t = self.cand[0][0]
+        first = self.stable is None
+        self.stable = self.cand[-1][1]
+        self.cand = []
+        return None if first else first_t  # 처음 본 모양은 기준일 뿐 변화가 아님
+
+
+class ClockStill:
+    """상단 시계가 still_sec 넘게 그대로인지 (대기로비)."""
+
+    def __init__(self, still_sec: float = 10.0) -> None:
+        self.still_sec = still_sec
+        self.hist: deque[tuple[float, np.ndarray]] = deque()
+
+    def update(self, t: float, crop: np.ndarray | None) -> bool | None:
+        """True = 로비(시계 멈춤), False = 본게임(시계 움직임), None = 아직 모름/시계 안 보임."""
+        if crop is None:
+            return None
+        m = ink_mask(crop)
+        if m.sum() < MIN_INK:
+            return None  # 페이드 등으로 잠깐 안 보임 — 기록은 유지
+        self.hist.append((t, m))
+        while self.hist and self.hist[0][0] < t - self.still_sec:
+            self.hist.popleft()
+        if len(self.hist) < 2:
+            return None
+        if any(int((m ^ h).sum()) > CLOCK_STILL_MAX_PIXELS for _, h in self.hist):
+            return False
+        return True if t - self.hist[0][0] >= self.still_sec - 1.0 else None

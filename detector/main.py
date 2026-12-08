@@ -1,0 +1,228 @@
+"""교전 감지 사이드카 프로세스.
+
+Electron 이 stdin 으로 JSON 한 줄씩 보낸다:
+  {"type":"config","rois":{...},"reference":{...}|null,"dataDir":"...","collect":true}
+  {"type":"frame","t":<epoch ms>,"image":"<base64 png/jpg>"}
+  {"type":"flush"}                                  # 감지 중지: 열린 교전 구간 마감
+  {"type":"collect_list"}
+  {"type":"build_templates","labels":{"<clusterId>": 0~9 | -1 | null}}
+  {"type":"collect_reset"}
+stdout 으로 JSON 한 줄씩 응답한다 (ready / frame_done / engagement / collect_list / templates_built / log / error).
+"""
+from __future__ import annotations
+
+import base64
+import json
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from collector import Collector  # noqa: E402
+from engine import Engine, Profile, Sample  # noqa: E402
+from lumia_detect.badge import classify_badge  # noqa: E402
+from swords import SwordModel  # noqa: E402
+
+COLLECT_SAVE_INTERVAL_SEC = 30.0
+LOG_MAX_FRAMES = 7200  # 2fps 기준 1시간
+LOG_THUMB_SIZE = (640, 360)
+
+
+class FrameLog:
+    """감지 기록: 프레임마다 배지 판정 근거를 남긴다 (배지 색 규칙을 사용자 화면에 맞추는 용도).
+
+    <dataDir>/log/<시작시각>/
+      frames.csv          프레임별 배지 색 수·판정·초상화·팀원·K/A
+      badge/<n>.png       배지 조각 (감지기가 실제로 보는 크기 그대로)
+      thumb/<n>.jpg       화면 전체 축소본 (그 순간이 교전이었는지 확인용)
+    """
+
+    FIELDS = [
+        "n", "t_ms", "combat", "orange", "yellow", "blue", "green", "total",
+        "face_v", "face_s", "team_combat", "dead_teammates", "k", "a", "tk",
+    ]
+
+    def __init__(self, root: Path):
+        self.dir = root / time.strftime("%Y%m%d_%H%M%S")
+        (self.dir / "badge").mkdir(parents=True, exist_ok=True)
+        (self.dir / "thumb").mkdir(parents=True, exist_ok=True)
+        self.csv = open(self.dir / "frames.csv", "w", encoding="utf-8", newline="")
+        self.csv.write(",".join(self.FIELDS) + "\n")
+        self.n = 0
+        self.full = False
+
+    def write(self, t_ms: int, img: np.ndarray, badge: np.ndarray, s: Sample) -> None:
+        if self.full:
+            return
+        if self.n >= LOG_MAX_FRAMES:
+            self.full = True
+            log("info", f"감지 기록이 {LOG_MAX_FRAMES}프레임에 도달해 기록을 멈춥니다: {self.dir}")
+            self.close()
+            return
+        c = classify_badge(badge)
+        fmt = lambda v: "" if v is None else (f"{v:.1f}" if isinstance(v, float) else str(v))  # noqa: E731
+        row = [
+            self.n, t_ms, s.combat, c.orange, c.yellow, c.blue, c.green, c.orange + c.yellow + c.blue + c.green,
+            s.face_value, s.face_sat, s.team_combat,
+            "" if s.dead_teammates is None else "|".join(map(str, s.dead_teammates)), s.k, s.a, s.tk,
+        ]
+        self.csv.write(",".join(fmt(v) for v in row) + "\n")
+        self.csv.flush()
+        name = f"{self.n:05d}"
+        cv2.imwrite(str(self.dir / "badge" / f"{name}.png"), cv2.cvtColor(badge, cv2.COLOR_RGB2BGR))
+        thumb = cv2.resize(img, LOG_THUMB_SIZE, interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(self.dir / "thumb" / f"{name}.jpg"), cv2.cvtColor(thumb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 75])
+        self.n += 1
+
+    def close(self) -> None:
+        if not self.csv.closed:
+            self.csv.close()
+
+
+def emit(msg: dict) -> None:
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def log(level: str, message: str) -> None:
+    emit({"type": "log", "level": level, "message": message})
+
+
+def decode_image(b64: str) -> np.ndarray:
+    if b64.startswith("data:"):
+        b64 = b64.split(",", 1)[1]
+    buf = np.frombuffer(base64.b64decode(b64), dtype=np.uint8)
+    bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+    if bgr is None:
+        raise ValueError("이미지 디코딩 실패")
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)  # 원본 판정 함수는 RGB 기준
+
+
+class Sidecar:
+    def __init__(self) -> None:
+        self.engine: Engine | None = None
+        self.collector: Collector | None = None
+        self.collect = False
+        self.size: tuple[int, int] | None = None
+        self.last_collect_save = time.monotonic()
+        self.frame_log: FrameLog | None = None
+
+    def configure(self, msg: dict) -> None:
+        profile = Profile(msg["rois"], msg.get("reference"))
+        w, h = profile.crop_size("k_value")
+        data_dir = Path(msg["dataDir"])
+        self.collector = Collector(data_dir, (h, w))
+        swords = SwordModel.load(data_dir)
+        self.engine = Engine(profile, self.collector.load_templates(), msg.get("weights"), swords)
+        self.collect = bool(msg.get("collect", True))
+        self.size = (int(msg["width"]), int(msg["height"]))
+        # 감지 기록: 켜져 있으면 config 마다 새 폴더 (이미 같은 세션이 열려 있으면 이어서 씀)
+        if msg.get("log"):
+            if self.frame_log is None or self.frame_log.full:
+                self.frame_log = FrameLog(data_dir / "log")
+        elif self.frame_log:
+            self.frame_log.close()
+            self.frame_log = None
+        emit({
+            "type": "configured",
+            "countersAvailable": self.engine.counters_available,
+            "templatesPath": str(self.collector.templates_path),
+            "logDir": str(self.frame_log.dir) if self.frame_log else None,
+            "badgeMode": "calibrated" if swords else "default",
+            "badgeMeta": swords.meta if swords else None,
+        })
+
+    def frame(self, msg: dict) -> None:
+        assert self.engine and self.collector
+        t = float(msg["t"]) / 1000.0
+        img = decode_image(msg["image"])
+        if self.size and (img.shape[1], img.shape[0]) != self.size:
+            raise ValueError(f"프레임 크기 {img.shape[1]}x{img.shape[0]} 가 설정 {self.size[0]}x{self.size[1]} 와 다름")
+        sample = self.engine.analyze(img, t)
+        if self.frame_log:
+            self.frame_log.write(int(msg["t"]), img, self.engine.profile.crop(img, "badge"), sample)
+        if self.collect and sample.combat is not None:
+            p = self.engine.profile
+            self.collector.add(p.crop(img, "k_value"))
+            self.collector.add(p.crop(img, "a_value"))
+        for e in self.engine.push(sample):
+            emit({"type": "engagement", **e.to_json()})
+        self.report_lobby()
+        emit({
+            "type": "frame_done",
+            "t": msg["t"],
+            "state": {
+                "combat": sample.combat,
+                "k": sample.k,
+                "a": sample.a,
+                "tk": sample.tk,
+                "deadTeammates": list(sample.dead_teammates) if sample.dead_teammates is not None else None,
+                "teamCombat": sample.team_combat,
+            },
+        })
+        if time.monotonic() - self.last_collect_save > COLLECT_SAVE_INTERVAL_SEC:
+            self.collector.save()
+            self.last_collect_save = time.monotonic()
+
+    def report_lobby(self) -> None:
+        while self.engine and self.engine.lobby_skipped:
+            g = self.engine.lobby_skipped.pop(0)
+            log("info", f"대기로비 교전 제외 ({g.end - g.start:.1f}초, 상단 시계 멈춤)")
+
+    def handle(self, msg: dict) -> None:
+        kind = msg.get("type")
+        if kind == "config":
+            self.configure(msg)
+        elif kind == "frame":
+            self.frame(msg)
+        elif kind == "flush":
+            for e in (self.engine.flush() if self.engine else []):
+                emit({"type": "engagement", **e.to_json()})
+            self.report_lobby()
+            if self.collector:
+                self.collector.save()
+            emit({"type": "flushed"})
+        elif kind == "collect_list":
+            emit({"type": "collect_list", **(self.collector.listing() if self.collector else {"clusters": [], "templates": {"digits": [], "complete": False}})})
+        elif kind == "build_templates":
+            if not self.collector or not self.engine:
+                raise ValueError("감지기가 아직 설정되지 않았습니다")
+            labels = {int(k): (None if v is None else int(v)) for k, v in msg["labels"].items()}
+            result = self.collector.build(labels)
+            self.engine.set_templates(self.collector.load_templates())
+            emit({"type": "templates_built", **result, "countersAvailable": self.engine.counters_available})
+        elif kind == "collect_reset":
+            if self.collector:
+                self.collector.reset()
+            emit({"type": "collect_list", **(self.collector.listing() if self.collector else {})})
+        else:
+            raise ValueError(f"알 수 없는 메시지: {kind}")
+
+
+def main() -> None:
+    sidecar = Sidecar()
+    emit({"type": "ready", "python": sys.version.split()[0]})
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        msg: dict = {}
+        try:
+            msg = json.loads(line)
+            sidecar.handle(msg)
+        except Exception as e:  # 한 메시지 실패가 프로세스를 죽이지 않게
+            traceback.print_exc(file=sys.stderr)
+            emit({"type": "error", "for": msg.get("type"), "t": msg.get("t"), "message": f"{type(e).__name__}: {e}"})
+    if sidecar.collector:
+        sidecar.collector.save()
+    if sidecar.frame_log:
+        sidecar.frame_log.close()
+
+
+if __name__ == "__main__":
+    main()
