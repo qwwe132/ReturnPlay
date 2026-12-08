@@ -21,11 +21,16 @@ interface Deps {
 /** OBS 가 뜨고 obs-websocket 이 열릴 때까지 기다리는 최대 시간 */
 const CONNECT_TIMEOUT_MS = 90_000;
 const CONNECT_RETRY_MS = 2_000;
+/**
+ * OBS 실행 옵션: 리플레이 버퍼를 켠 채로 시작 + 비정상 종료 뒤 뜨는 "안전 모드로 시작할까요?" 확인 창 건너뛰기
+ * (확인 창이 뜨면 누가 누를 때까지 OBS 가 멈춰 자동 연결이 실패한다)
+ */
+export const OBS_ARGS = ['--startreplaybuffer', '--disable-shutdown-check'];
 
 /**
  * 게임 감시 자동 세션.
  *
- * 게임 프로세스가 뜨면: OBS 가 안 켜져 있으면 `--startreplaybuffer` 로 실행(창은 보이게) →
+ * 게임 프로세스가 뜨면: OBS 가 안 켜져 있으면 OBS_ARGS 로 실행(창은 보이게) →
  * obs-websocket 연결될 때까지 재시도 → 리플레이 버퍼 확인 → 감지 시작.
  * 게임이 꺼지면: 열린 교전 닫기 → 대기 중 클립 저장 → 감지 중지 → 'session-end' (이번 판 클립 목록).
  *
@@ -148,7 +153,7 @@ export class AutoSession extends EventEmitter {
     this.setStatus({ ...this.status, phase: 'launching', message: 'OBS 실행 중 (리플레이 버퍼 시작)' });
     try {
       // OBS 는 작업 폴더가 실행 파일 폴더가 아니면 로캘·플러그인을 못 찾는다
-      const child = spawn(exe, ['--startreplaybuffer'], { cwd: path.dirname(exe), detached: true, stdio: 'ignore' });
+      const child = spawn(exe, OBS_ARGS, { cwd: path.dirname(exe), detached: true, stdio: 'ignore' });
       child.on('error', (e) => this.emit('notice', { level: 'error', message: `OBS 실행 실패: ${e.message}` }));
       child.unref();
     } catch (e) {

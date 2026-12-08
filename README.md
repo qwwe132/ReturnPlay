@@ -10,7 +10,7 @@ OBS 리플레이 버퍼를 이용해 **F9를 누른 시점 기준 앞 30초 + �
 `release\GameClipAssist-Setup-<버전>.exe` 실행 → 설치 폴더 선택 → 완료. Python 감지기가 같이 들어 있어 따로 설치할 것이 없음.
 - **윈도우 시작 시 트레이로 실행** (기본 켜짐, 설정·트레이 메뉴에서 끄기). 창의 X는 트레이로 숨기기, 종료는 트레이 메뉴 "종료"
 - **게임 감시** (기본 켜짐): `EternalReturn.exe`가 뜨면
-  1. OBS가 안 켜져 있으면 `obs64.exe --startreplaybuffer`로 실행 (창은 그대로 보임)
+  1. OBS가 안 켜져 있으면 `obs64.exe --startreplaybuffer --disable-shutdown-check`로 실행 (창은 그대로 보임, 비정상 종료 뒤 뜨는 안전 모드 확인 창은 건너뜀)
   2. obs-websocket 연결될 때까지 최대 90초 재시도 → 리플레이 버퍼 확인 → 교전 감지 시작
   3. 게임이 꺼지면(8초 이상 안 보이면) 열린 교전 닫기 → 대기 중 클립 즉시 저장 → 감지 중지 → **이번 판 클립 알림** (누르면 앱 열림). OBS는 켜 둔 채로 둠
 - **OBS 실행 파일**: 레지스트리(`HKLM\SOFTWARE\OBS Studio`) → `Program Files\obs-studio` → Steam 라이브러리 순으로 자동으로 찾음. 못 찾으면 설정 → OBS 실행 파일 "지정"

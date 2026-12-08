@@ -242,7 +242,7 @@ if (launches().length) finish(false, '게임이 없는데 OBS 를 실행함');
 
 log('가짜 게임 실행');
 let game = startGame();
-await stage('OBS 실행 (--startreplaybuffer, 실행 파일 폴더에서)', 30_000, () => {
+await stage('OBS 실행 (--startreplaybuffer --disable-shutdown-check, 실행 파일 폴더에서)', 30_000, () => {
   const l = launches()[0];
   return l ? `옵션 "${l.args}", 작업 폴더 ${path.relative(work, l.cwd) || '.'}` : null;
 });
@@ -283,7 +283,7 @@ await stage('두 번째 판 종료', 40_000, (s) => (s.auto.phase === 'waiting' 
 const problems = [];
 const ls = launches();
 if (ls.length !== 1) problems.push(`OBS 실행 ${ls.length}번 (기대 1번)`);
-if (!ls[0]?.args.split(' ').includes('--startreplaybuffer')) problems.push(`OBS 실행 옵션 "${ls[0]?.args}"`);
+for (const opt of ['--startreplaybuffer', '--disable-shutdown-check']) if (!ls[0]?.args.split(' ').includes(opt)) problems.push(`OBS 실행 옵션 "${ls[0]?.args}"에 ${opt} 없음`);
 if (ls[0] && path.resolve(ls[0].cwd).toLowerCase() !== path.resolve(obsDir).toLowerCase()) problems.push(`OBS 작업 폴더 ${ls[0].cwd}`);
 if (!obsEvents().find((e) => e.ev === 'listening' && e.bufferActive)) problems.push('가짜 OBS 가 리플레이 버퍼 켠 채로 시작하지 않음');
 const fight = ended.clips.find((c) => c.engagements > 0);
