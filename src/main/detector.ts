@@ -100,17 +100,14 @@ export class Detector extends EventEmitter {
   }
 
   // ---------- 프로세스 ----------
-  private pythonCommand(): { cmd: string; script: string } {
-    return { cmd: pythonExecutable(this.opts.appRoot, this.opts.settings().pythonPath), script: path.join(this.opts.appRoot, 'detector', 'main.py') };
-  }
 
   private spawn(): void {
-    const { cmd, script } = this.pythonCommand();
+    const { cmd, args } = detectorCommand(this.opts.appRoot, this.opts.settings().pythonPath, 'main.py');
     let proc: ChildProcessWithoutNullStreams;
     try {
-      proc = spawn(cmd, ['-u', script], {
+      proc = spawn(cmd, args, {
         windowsHide: true,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' },
       });
     } catch (e) {
       this.fail(`감지 프로세스 시작 실패: ${(e as Error).message}`);
@@ -328,6 +325,28 @@ export function pythonExecutable(appRoot: string, configured: string): string {
   if (configured.trim()) return configured.trim();
   const venv = path.join(appRoot, 'detector', '.venv', 'Scripts', 'python.exe');
   return fs.existsSync(venv) ? venv : 'python';
+}
+
+/** 설치본에 같이 묶인 감지기 실행 파일 (PyInstaller, detector/detector.spec) */
+export function bundledDetector(): string | null {
+  const candidates = [
+    process.env.CLIP_ASSIST_DETECTOR_EXE,
+    process.resourcesPath ? path.join(process.resourcesPath, 'detector', 'detector.exe') : undefined,
+  ];
+  return candidates.find((p): p is string => !!p && fs.existsSync(p)) ?? null;
+}
+
+const BUNDLED_COMMANDS: Record<string, string> = { 'main.py': 'main', 'scan_video.py': 'scan', 'badge_calib.py': 'calib' };
+
+/**
+ * 감지기 스크립트 실행 명령.
+ * 설정에 Python 경로를 직접 넣었으면 그 Python 으로 스크립트를 돌리고,
+ * 아니면 설치본에 묶인 detector.exe, 그것도 없으면(개발 중) .venv 의 Python 을 쓴다.
+ */
+export function detectorCommand(appRoot: string, configuredPython: string, script: string, args: string[] = []): { cmd: string; args: string[] } {
+  const exe = configuredPython.trim() ? null : bundledDetector();
+  if (exe) return { cmd: exe, args: [BUNDLED_COMMANDS[script], ...args] };
+  return { cmd: pythonExecutable(appRoot, configuredPython), args: ['-u', path.join(appRoot, 'detector', script), ...args] };
 }
 
 function toTag(m: any): EngagementTag {

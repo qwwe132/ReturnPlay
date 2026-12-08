@@ -9,6 +9,9 @@ function on<T>(channel: string, cb: (payload: T) => void): () => void {
 
 const api: RendererApi = {
   getState: () => ipcRenderer.invoke(Invoke.getState),
+  chooseObsPath: () => ipcRenderer.invoke(Invoke.chooseObsPath),
+  onAutoStatus: (cb) => on(Events.autoStatus, cb),
+  onSettings: (cb) => on(Events.settings, cb),
   connectObs: (url, password) => ipcRenderer.invoke(Invoke.connectObs, url, password),
   disconnectObs: () => ipcRenderer.invoke(Invoke.disconnectObs),
   startBuffer: () => ipcRenderer.invoke(Invoke.startBuffer),

@@ -6,7 +6,25 @@ OBS 리플레이 버퍼를 이용해 **F9를 누른 시점 기준 앞 30초 + �
 1. **도구 → WebSocket 서버 설정**: 서버 활성화, 포트(기본 4455), 비밀번호 확인
 2. **설정 → 출력 → 리플레이 버퍼**: 활성화, **최대 리플레이 시간 ≥ 120초** (앱의 "최대 클립 길이" 이상)
 
-## 실행
+## 설치 (설치 파일)
+`release\GameClipAssist-Setup-<버전>.exe` 실행 → 설치 폴더 선택 → 완료. Python 감지기가 같이 들어 있어 따로 설치할 것이 없음.
+- **윈도우 시작 시 트레이로 실행** (기본 켜짐, 설정·트레이 메뉴에서 끄기). 창의 X는 트레이로 숨기기, 종료는 트레이 메뉴 "종료"
+- **게임 감시** (기본 켜짐): `EternalReturn.exe`가 뜨면
+  1. OBS가 안 켜져 있으면 `obs64.exe --startreplaybuffer`로 실행 (창은 그대로 보임)
+  2. obs-websocket 연결될 때까지 최대 90초 재시도 → 리플레이 버퍼 확인 → 교전 감지 시작
+  3. 게임이 꺼지면(8초 이상 안 보이면) 열린 교전 닫기 → 대기 중 클립 즉시 저장 → 감지 중지 → **이번 판 클립 알림** (누르면 앱 열림). OBS는 켜 둔 채로 둠
+- **OBS 실행 파일**: 레지스트리(`HKLM\SOFTWARE\OBS Studio`) → `Program Files\obs-studio` → Steam 라이브러리 순으로 자동으로 찾음. 못 찾으면 설정 → OBS 실행 파일 "지정"
+- OBS WebSocket 비밀번호는 앱 상단에서 한 번 연결하면 저장됨 (다음부터 게임이 뜰 때 자동 연결)
+- 설정 폴더는 개발 때와 같은 `%APPDATA%\game-clip-assistant`
+
+## 설치 파일 만들기
+```
+npm install
+detector\.venv\Scripts\python -m pip install -r detector\requirements.txt -r detector\requirements-build.txt
+npm run dist            # 감지기 detector.exe(PyInstaller) + electron-builder NSIS → release\
+```
+
+## 개발 실행
 ```
 npm install
 npm start
@@ -49,13 +67,20 @@ npm start
 ## 테스트
 ```
 npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
-npm run test:e2e        # 가짜 OBS + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면, 단계별 제한 시간
+npm run test:e2e        # 가짜 OBS + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
+node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
+- `e2e-auto.mjs`: node.exe 복사본(`FakeGame.exe`)을 게임으로, csc 로 컴파일한 `fake-obs64.exe`(`scripts/fake-obs-launcher.cs`)를 OBS 로 써서
+  OBS 실행 옵션·작업 폴더·1회 실행·게임 종료 시 즉시 저장·알림 내용·시작 프로그램 미등록을 확인
 
 ## 구조
 | 파일 | 역할 |
 |---|---|
-| `src/main/main.ts` | 창, 전역 단축키, IPC |
+| `src/main/main.ts` | 창, 트레이, 시작 프로그램, 알림, 전역 단축키, IPC |
+| `src/main/autoSession.ts` | 게임 감시 → OBS 실행·연결 → 감지 시작 / 종료 → 클립 정리·알림 |
+| `src/main/processWatch.ts` | 게임 프로세스 감시 (tasklist 폴링) |
+| `src/main/obsLocator.ts` | OBS 실행 파일 자동 찾기 |
+| `detector/entry.py`, `detector/detector.spec` | 설치본용 감지기 단일 실행 파일 (`detector.exe main/scan/calib`) |
 | `src/main/obs.ts` | obs-websocket v5 래퍼 |
 | `src/main/clipManager.ts` | 마커 → 대기 → 저장 → 트림 → 클립 등록 |
 | `src/main/ffmpeg.ts` | 길이 측정, 끝 N초 자르기 (ffmpeg-static) |

@@ -7,3 +7,5 @@ __pycache__/
 *.mp4
 *.mkv
 review/
+build/
+release/

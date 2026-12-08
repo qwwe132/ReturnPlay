@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Events, Invoke, type AppState, type Clip, type ClipView, type FrameImage, type Settings } from '../shared/types';
+import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
 import { ClipManager } from './clipManager';
 import { Detector } from './detector';
@@ -11,7 +12,18 @@ import { roisFor } from './rois';
 import { Store } from './store';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
-if (process.env.CLIP_ASSIST_USER_DATA) app.setPath('userData', process.env.CLIP_ASSIST_USER_DATA);
+// 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
+app.setPath('userData', process.env.CLIP_ASSIST_USER_DATA || path.join(app.getPath('appData'), 'game-clip-assistant'));
+
+const APP_ID = 'com.clipassist.gameclip'; // package.json build.appId 와 같아야 알림이 앱 이름으로 뜸
+/** 윈도우 시작 시 자동 실행 → 창 없이 트레이로 */
+const START_HIDDEN = process.argv.includes('--hidden');
+/** 테스트는 실제 사용자 시작 프로그램을 건드리지 않는다 */
+const IS_TEST = !!process.env.CLIP_ASSIST_USER_DATA;
+
+/** 이미 켜져 있으면 그쪽 창을 띄우고(second-instance) 이 프로세스는 바로 끝낸다 */
+const GOT_LOCK = app.requestSingleInstanceLock();
+if (!GOT_LOCK) app.exit(0);
 
 let win: BrowserWindow | null = null;
 let store: Store;
@@ -19,6 +31,9 @@ let obs: ObsController;
 let clips: ClipManager;
 let detector: Detector;
 let calib: BadgeCalibration;
+let auto: AutoSession;
+let tray: Tray | null = null;
+let quitting = false;
 let hotkeyRegistered = false;
 let registeredHotkey: string | null = null;
 
@@ -38,6 +53,7 @@ function state(): AppState {
     pending: clips.pendingList,
     hotkeyRegistered,
     detector: detector.status,
+    auto: auto.status,
   };
 }
 
@@ -69,6 +85,110 @@ async function connectObs(url: string, password: string) {
   return obs.status;
 }
 
+function iconPath(name: string): string {
+  return path.join(app.getAppPath(), 'assets', name);
+}
+
+/** 트레이에서 열거나 알림을 누르면 창을 띄운다 */
+function showWindow(): void {
+  if (!win) createWindow();
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function quitApp(): void {
+  quitting = true;
+  app.quit();
+}
+
+function createTray(): void {
+  tray = new Tray(nativeImage.createFromPath(iconPath('tray.png')));
+  tray.setToolTip('게임 클립 보조');
+  tray.on('click', showWindow);
+  updateTray();
+}
+
+const PHASE_LABEL: Record<string, string> = {
+  off: '게임 감시 꺼짐',
+  waiting: '게임 기다리는 중',
+  launching: 'OBS 실행 중',
+  connecting: 'OBS 연결 중',
+  detecting: '게임 중 — 감지 중',
+  finishing: '클립 정리 중',
+  error: '오류',
+};
+
+function updateTray(): void {
+  if (!tray) return;
+  const label = PHASE_LABEL[auto.status.phase] ?? auto.status.phase;
+  tray.setToolTip(`게임 클립 보조 — ${label}`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '열기', click: showWindow },
+      { label: label, enabled: false },
+      { type: 'separator' },
+      {
+        label: '게임 감시 (OBS·감지 자동 시작)',
+        type: 'checkbox',
+        checked: store.settings.autoGame,
+        click: (item) => applySettings({ autoGame: item.checked }),
+      },
+      {
+        label: '윈도우 시작 시 실행',
+        type: 'checkbox',
+        checked: store.settings.launchAtLogin,
+        enabled: app.isPackaged,
+        click: (item) => applySettings({ launchAtLogin: item.checked }),
+      },
+      { type: 'separator' },
+      { label: '종료', click: quitApp },
+    ]),
+  );
+}
+
+/** 설치본에서만 시작 프로그램 등록 (개발 중 electron.exe 가 등록되는 것을 막음) */
+function applyLoginItem(): void {
+  if (!app.isPackaged || IS_TEST) return;
+  app.setLoginItemSettings({ openAtLogin: store.settings.launchAtLogin, args: ['--hidden'] });
+}
+
+const SIGNAL_TEXT: Record<string, string> = {
+  kill_delta: '킬',
+  assist_delta: '어시',
+  death: '사망',
+  teammate_death: '팀원 사망',
+  team_fight: '팀원 교전',
+};
+
+function clipLine(c: Clip): string {
+  const at = new Date(c.startAt);
+  const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const engs = c.engagements ?? [];
+  if (!engs.length) return `${time} F9 마커 (${Math.round(c.duration)}초)`;
+  const best = engs.reduce((a, b) => (b.score > a.score ? b : a));
+  const sig = [...new Set(engs.flatMap((e) => e.signals).map((s) => SIGNAL_TEXT[s]).filter(Boolean))].join('·');
+  return `${time} 교전 PvP ${best.score.toFixed(1)}${sig ? ` (${sig})` : ''}`;
+}
+
+/** 게임 종료 → 이번 판 클립 알림 (누르면 앱 열림) */
+function notifySession(list: Clip[]): void {
+  send(Events.notice, { level: 'info', message: `게임 종료 — 이번 판 클립 ${list.length}개` });
+  const lines = list.slice(0, 4).map(clipLine);
+  if (list.length > 4) lines.push(`외 ${list.length - 4}개`);
+  const title = list.length ? `이번 판 클립 ${list.length}개` : '이번 판 저장된 클립 없음';
+  const body = lines.join('\n') || '교전 감지나 F9 마커로 저장된 클립이 없습니다.';
+  // E2E(scripts/e2e-auto.mjs)는 윈도우 알림 센터를 볼 수 없어 내용을 파일로 확인한다
+  if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-notification.json'), JSON.stringify({ title, body, supported: Notification.isSupported() }));
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: iconPath('icon.png') });
+  n.on('click', showWindow);
+  n.show();
+  lastNotification = n; // 가비지 컬렉션되면 클릭 이벤트가 사라짐
+}
+let lastNotification: Notification | null = null;
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1280,
@@ -77,6 +197,8 @@ function createWindow(): void {
     minHeight: 600,
     backgroundColor: '#14161a',
     title: '게임 클립 보조',
+    icon: iconPath('icon.png'),
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
@@ -86,9 +208,46 @@ function createWindow(): void {
   });
   win.setMenuBarVisibility(false);
   void win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  win.once('ready-to-show', () => {
+    if (!START_HIDDEN || shownOnce) win?.show();
+    shownOnce = true;
+  });
+  // 닫기(X) = 트레이로 숨김. 실제 종료는 트레이 메뉴 "종료"
+  win.on('close', (e) => {
+    if (quitting || !tray) return;
+    e.preventDefault();
+    win?.hide();
+  });
   win.on('closed', () => {
     win = null;
   });
+}
+
+let shownOnce = false;
+
+/** 설정 변경 반영 (렌더러 저장 버튼, 트레이 메뉴 공용) */
+function applySettings(patch: Partial<Settings>): void {
+  const prev = { ...store.settings };
+  store.updateSettings(sanitize(patch));
+  const s = store.settings;
+  if (s.hotkey !== prev.hotkey) registerHotkey(s.hotkey);
+  if (s.detectLog !== prev.detectLog) detector.reconfigure();
+  if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
+  if (s.autoGame !== prev.autoGame || s.gameProcess !== prev.gameProcess || s.obsPath !== prev.obsPath) {
+    void auto.apply();
+  }
+  if (s.detectEnabled !== prev.detectEnabled || s.pythonPath !== prev.pythonPath || s.autoGame !== prev.autoGame) {
+    void detector.stop().then(() => {
+      if (shouldDetect()) detector.start();
+    });
+  }
+  updateTray();
+  send(Events.settings, s);
+}
+
+/** 게임 감시 모드에서는 게임이 떠 있을 때만 감지 */
+function shouldDetect(): boolean {
+  return store.settings.detectEnabled && (!auto.controlsDetector || auto.gameRunning);
 }
 
 function setupIpc(): void {
@@ -104,16 +263,20 @@ function setupIpc(): void {
   });
   ipcMain.handle(Invoke.mark, () => clips.mark());
   ipcMain.handle(Invoke.updateSettings, (_e, patch: Partial<Settings>) => {
-    const prev = { ...store.settings };
-    store.updateSettings(sanitize(patch));
-    if (store.settings.hotkey !== prev.hotkey) registerHotkey(store.settings.hotkey);
-    if (store.settings.detectLog !== prev.detectLog) detector.reconfigure();
-    if (store.settings.detectEnabled !== prev.detectEnabled || store.settings.pythonPath !== prev.pythonPath) {
-      void detector.stop().then(() => {
-        if (store.settings.detectEnabled) detector.start();
-      });
-    }
+    applySettings(patch);
     return state();
+  });
+  ipcMain.handle(Invoke.chooseObsPath, async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'OBS 실행 파일 (obs64.exe)',
+      defaultPath: auto.status.obsPath ?? undefined,
+      properties: ['openFile'],
+      filters: [{ name: '실행 파일', extensions: ['exe'] }],
+    });
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    applySettings({ obsPath: file });
+    return file;
   });
   ipcMain.handle(Invoke.chooseOutputDir, async () => {
     const r = await dialog.showOpenDialog(win!, {
@@ -206,10 +369,15 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.maxClipSeconds !== undefined) out.maxClipSeconds = num(patch.maxClipSeconds, 10, 3600);
   if (patch.detectFps !== undefined) out.detectFps = Math.min(5, Math.max(0.5, Number(patch.detectFps) || 2));
   if (patch.minPvpScore !== undefined) out.minPvpScore = Math.min(1, Math.max(0, Number(patch.minPvpScore) || 0));
+  if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
+  if (patch.obsPath !== undefined) out.obsPath = String(patch.obsPath).trim().replace(/^"|"$/g, '');
   return out;
 }
 
+app.on('second-instance', () => showWindow());
+
 app.whenReady().then(() => {
+  app.setAppUserModelId(APP_ID);
   store = new Store();
   obs = new ObsController();
   clips = new ClipManager(store, obs);
@@ -227,7 +395,14 @@ app.whenReady().then(() => {
   calib.on('progress', (p) => send(Events.calibProgress, p));
   detector.on('status', (s) => send(Events.detector, s));
   detector.on('engagement', (tag) => clips.addEngagement(tag));
-  if (store.settings.detectEnabled) detector.start();
+  auto = new AutoSession({ store, obs, detector, clips, connect: connectObs });
+  auto.on('status', (s) => {
+    send(Events.autoStatus, s);
+    updateTray();
+  });
+  auto.on('notice', (n) => send(Events.notice, n));
+  auto.on('session-end', (list: Clip[]) => notifySession(list));
+  if (shouldDetect()) detector.start();
 
   obs.on('status', (s) => send(Events.obsStatus, s));
   clips.on('pending', (p) => send(Events.pending, p));
@@ -239,19 +414,31 @@ app.whenReady().then(() => {
 
   setupIpc();
   createWindow();
+  createTray();
   registerHotkey(store.settings.hotkey);
+  applyLoginItem();
 
-  // 이전에 연결 정보가 있으면 자동 연결 시도
+  // 이전에 연결 정보가 있으면 자동 연결 시도 (게임 감시 모드면 게임이 뜰 때 연결)
   win?.webContents.once('did-finish-load', () => {
-    void connectObs(store.settings.obsUrl, store.settings.obsPassword);
+    if (!store.settings.autoGame) void connectObs(store.settings.obsUrl, store.settings.obsPassword);
+    void auto.apply();
   });
+});
+
+app.on('before-quit', () => {
+  quitting = true;
 });
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  auto?.dispose();
+  tray?.destroy();
   clips?.dispose();
   void detector?.stop();
   calib?.cancel();
 });
 
-app.on('window-all-closed', () => app.quit());
+// 창을 닫아도 트레이에 남는다 (트레이 메뉴 "종료"로 끝냄)
+app.on('window-all-closed', () => {
+  if (!tray) app.quit();
+});

@@ -6,7 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import type { BadgeCalibStatus, CalibProgress, CalibResult, CalibVideo } from '../shared/types';
-import { pythonExecutable } from './detector';
+import { detectorCommand } from './detector';
 import { ffmpegPath, probeDuration } from './ffmpeg';
 import { roisFor } from './rois';
 
@@ -79,7 +79,7 @@ export class BadgeCalibration extends EventEmitter {
     this.saveMarks(file, marks);
     const scanDir = await this.ensureScan(file);
     this.emit('progress', { phase: 'analyze' } satisfies CalibProgress);
-    const args = [this.script('badge_calib.py'), '--scan', scanDir, '--marks', JSON.stringify(cleanMarks(marks))];
+    const args = ['badge_calib.py', '--scan', scanDir, '--marks', JSON.stringify(cleanMarks(marks))];
     if (save) args.push('--save', '--data-dir', this.opts.dataDir);
     const out = await this.runPython(args, { totalMs: ANALYZE_TIMEOUT_MS });
     if (out.type !== 'result') throw new Error(out.message ?? '보정 분석 실패');
@@ -114,17 +114,13 @@ export class BadgeCalibration extends EventEmitter {
     return path.join(this.opts.dataDir, 'scans', key);
   }
 
-  private script(name: string): string {
-    return path.join(this.opts.appRoot, 'detector', name);
-  }
-
   private async ensureScan(file: string): Promise<string> {
     const dir = this.scanDir(file);
     if (fs.existsSync(path.join(dir, 'scan.json'))) return dir;
     const duration = await probeDuration(file);
     const badge = roisFor(1920, 1080).rois.badge;
     this.emit('progress', { phase: 'scan', t: 0, duration, frames: 0 } satisfies CalibProgress);
-    const args = [this.script('scan_video.py'), '--video', file, '--ffmpeg', ffmpegPath(), '--out', dir, '--roi', badge.join(','), '--fps', '2'];
+    const args = ['scan_video.py', '--video', file, '--ffmpeg', ffmpegPath(), '--out', dir, '--roi', badge.join(','), '--fps', '2'];
     if (duration) args.push('--duration', String(duration));
     const out = await this.runPython(args, {
       stallMs: SCAN_STALL_MS,
@@ -145,12 +141,13 @@ export class BadgeCalibration extends EventEmitter {
     o: { stallMs?: number; totalMs?: number; onMessage?: (m: any) => void },
   ): Promise<any> {
     return new Promise((resolve, reject) => {
-      const cmd = pythonExecutable(this.opts.appRoot, this.opts.pythonPath());
+      const [script, ...rest] = args;
+      const { cmd, args: argv } = detectorCommand(this.opts.appRoot, this.opts.pythonPath(), script, rest);
       let proc: ChildProcessWithoutNullStreams;
       try {
-        proc = spawn(cmd, ['-u', ...args], {
+        proc = spawn(cmd, argv, {
           windowsHide: true,
-          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' },
         });
       } catch (e) {
         reject(new Error(`Python 실행 실패: ${(e as Error).message}`));

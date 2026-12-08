@@ -24,6 +24,10 @@ function defaultSettings(): Settings {
     minPvpScore: 0,
     pythonPath: '',
     detectLog: false,
+    launchAtLogin: true,
+    autoGame: true,
+    gameProcess: 'EternalReturn.exe',
+    obsPath: '',
   };
 }
 

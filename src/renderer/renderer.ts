@@ -1,4 +1,5 @@
 import type {
+  AutoStatus,
   AppState,
   BadgeCalibStatus,
   CalibProgress,
@@ -59,6 +60,13 @@ const el = {
   setPython: $<HTMLInputElement>('setPython'),
   setLog: $<HTMLInputElement>('setLog'),
   detStatus: $('detStatus'),
+  autoStatus: $('autoStatus'),
+  setAutoGame: $<HTMLInputElement>('setAutoGame'),
+  setGame: $<HTMLInputElement>('setGame'),
+  setObsPath: $('setObsPath'),
+  btnObsPath: $<HTMLButtonElement>('btnObsPath'),
+  btnObsAuto: $<HTMLButtonElement>('btnObsAuto'),
+  setLogin: $<HTMLInputElement>('setLogin'),
   setDir: $('setDir'),
   btnDir: $<HTMLButtonElement>('btnDir'),
   btnSaveSettings: $<HTMLButtonElement>('btnSaveSettings'),
@@ -354,11 +362,48 @@ function renderSettings(): void {
   el.setMinScore.value = String(s.minPvpScore);
   el.setPython.value = s.pythonPath;
   el.setLog.checked = s.detectLog;
+  el.setAutoGame.checked = s.autoGame;
+  el.setGame.value = s.gameProcess;
+  el.setLogin.checked = s.launchAtLogin;
+  renderObsPath();
   el.setDir.textContent = s.outputDir;
   el.setDir.title = s.outputDir;
   el.hotkeyLabel.textContent = s.hotkey;
   el.hotkeyLabel.style.textDecoration = state.hotkeyRegistered ? '' : 'line-through';
   el.btnMark.title = state.hotkeyRegistered ? '' : '전역 단축키 등록 실패';
+}
+
+function renderObsPath(): void {
+  const found = state.auto.obsPath;
+  const configured = state.settings.obsPath;
+  el.setObsPath.textContent = configured
+    ? `${configured}${found ? '' : ' (파일 없음)'}`
+    : found
+      ? `자동: ${found}`
+      : '못 찾음 — "지정"으로 선택해 주세요';
+  el.setObsPath.title = el.setObsPath.textContent;
+  el.setObsPath.style.color = found ? '' : 'var(--err)';
+  el.btnObsAuto.disabled = !configured;
+}
+
+const AUTO_LABEL: Record<AutoStatus['phase'], [string, string]> = {
+  off: ['게임 감시 꺼짐', 'pill'],
+  waiting: ['게임 기다리는 중', 'pill'],
+  launching: ['OBS 실행 중…', 'pill warn'],
+  connecting: ['OBS 연결 중…', 'pill warn'],
+  detecting: ['게임 중', 'pill ok'],
+  finishing: ['클립 정리 중…', 'pill warn'],
+  error: ['자동 실행 오류', 'pill err'],
+};
+
+function renderAuto(s: AutoStatus): void {
+  state.auto = s;
+  const [text, cls] = AUTO_LABEL[s.phase];
+  el.autoStatus.textContent = s.game && s.phase === 'detecting' ? `${text} (${s.game})` : text;
+  el.autoStatus.className = cls;
+  el.autoStatus.title = [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n');
+  renderObsPath();
+  renderDetector(state.detector);
 }
 
 function renderAll(): void {
@@ -410,6 +455,18 @@ el.btnDir.addEventListener('click', () =>
     }
   }),
 );
+el.btnObsPath.addEventListener('click', () =>
+  guard(async () => {
+    if (await api.chooseObsPath()) state = await api.getState();
+    renderSettings();
+  }),
+);
+el.btnObsAuto.addEventListener('click', () =>
+  guard(async () => {
+    state = await api.updateSettings({ obsPath: '' });
+    renderSettings();
+  }),
+);
 el.btnSaveSettings.addEventListener('click', () =>
   guard(async () => {
     state = await api.updateSettings({
@@ -424,6 +481,9 @@ el.btnSaveSettings.addEventListener('click', () =>
       minPvpScore: Number(el.setMinScore.value),
       pythonPath: el.setPython.value.trim(),
       detectLog: el.setLog.checked,
+      autoGame: el.setAutoGame.checked,
+      gameProcess: el.setGame.value.trim(),
+      launchAtLogin: el.setLogin.checked,
     });
     renderSettings();
     if (state.hotkeyRegistered) toast({ level: 'success', message: '설정을 저장했습니다' });
@@ -465,6 +525,9 @@ function renderDetector(s: DetectorStatus): void {
   if (!state.settings.detectEnabled) {
     p.className = 'pill';
     p.textContent = '감지 꺼짐';
+  } else if (!s.running && state.settings.autoGame && state.auto?.phase !== 'detecting') {
+    p.className = 'pill';
+    p.textContent = '감지 대기 (게임 꺼짐)';
   } else if (!s.running) {
     p.className = s.error ? 'pill err' : 'pill warn';
     p.textContent = s.error ? '감지 오류' : '감지 시작 중…';
@@ -1075,6 +1138,12 @@ document.addEventListener('keydown', (e) => {
 
 api.onObsStatus(renderObs);
 api.onDetector((s) => state && renderDetector(s));
+api.onAutoStatus((s) => state && renderAuto(s));
+api.onSettings((s) => {
+  if (!state) return;
+  state.settings = s;
+  renderSettings();
+});
 api.onPending(renderPending);
 api.onNotice(toast);
 api.onClips((clips) => {
@@ -1100,5 +1169,6 @@ void (async () => {
   renderPending(state.pending);
   renderSettings();
   renderDetector(state.detector);
+  renderAuto(state.auto);
   renderAll();
 })();

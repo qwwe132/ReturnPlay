@@ -10,6 +10,7 @@ import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { appCommand, PACKAGED } from './e2e-app.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -95,6 +96,7 @@ fs.writeFileSync(
   JSON.stringify({
     settings: {
       obsUrl: `ws://127.0.0.1:${OBS_PORT}`,
+      autoGame: false, // 게임 감시 없이 바로 연결 (게임 감시는 e2e-auto.mjs)
       obsPassword: '',
       preSeconds: 30,
       postSeconds: 30,
@@ -128,8 +130,8 @@ readline.createInterface({ input: obs.stdout }).on('line', (l) => {
 obs.stderr.on('data', (d) => process.stderr.write(`[fake-obs] ${d}`));
 
 // ---------- 앱 ----------
-const electron = require('electron');
-const app = spawn(electron, ['.', `--remote-debugging-port=${CDP_PORT}`], {
+const launch = appCommand(ROOT, CDP_PORT);
+const app = spawn(launch.cmd, launch.args, {
   cwd: ROOT,
   env: { ...process.env, CLIP_ASSIST_USER_DATA: userData },
 });
@@ -245,4 +247,4 @@ else {
   logInfo = `, 기록 ${data.length}프레임(교전 ${combatRows})`;
 }
 if (problems.length) finish(false, problems.join('; '));
-finish(true, `통과 (${CANVAS}) — PvP ${e.score} [${e.signals}], 교전 ${fightSec}s, 클립 ${clip.duration.toFixed(1)}s, 마커 ${m.offset.toFixed(1)}s${logInfo}`);
+finish(true, `통과${PACKAGED ? ' [설치본]' : ''} (${CANVAS}) — PvP ${e.score} [${e.signals}], 교전 ${fightSec}s, 클립 ${clip.duration.toFixed(1)}s, 마커 ${m.offset.toFixed(1)}s${logInfo}`);

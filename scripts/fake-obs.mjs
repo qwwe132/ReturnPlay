@@ -2,6 +2,8 @@
 //   node scripts/fake-obs.mjs --port 4466 --frame <png|jpg 또는 이미지 폴더> [--replay <영상 파일>]
 // - GetSourceScreenshot: --frame 이미지를 돌려준다 (폴더면 파일 이름 순으로 순환 → 프레임 시퀀스 재생)
 // - SaveReplayBuffer: --replay 파일을 임시 폴더에 복사하고 ReplayBufferSaved 이벤트를 보낸다
+// - --startreplaybuffer: 실제 OBS 실행 옵션처럼 버퍼를 켠 채로 시작
+// - --trace <파일>: 진행 기록을 stdout 대신(함께) 파일에도 남긴다 (앱이 stdout 없이 실행할 때)
 import { WebSocketServer } from 'ws';
 import { decode, encode } from '@msgpack/msgpack';
 import fs from 'node:fs';
@@ -19,11 +21,13 @@ const frames = !frameArg
     ? fs.readdirSync(frameArg).filter((f) => /\.(png|jpe?g)$/i.test(f)).sort().map((f) => path.join(frameArg, f))
     : [frameArg];
 let frameIdx = 0;
-let bufferActive = false;
+let bufferActive = 'startreplaybuffer' in args;
 
 /** e2e 스크립트가 진행 단계를 알 수 있게 stdout 에 JSON 한 줄씩 남긴다 */
 function trace(ev, extra = {}) {
-  console.log(JSON.stringify({ ev, t: Date.now(), ...extra }));
+  const line = JSON.stringify({ ev, t: Date.now(), ...extra });
+  console.log(line);
+  if (args.trace) fs.appendFileSync(args.trace, `${line}\n`);
 }
 
 function pngSize(file) {
@@ -112,4 +116,4 @@ wss.on('connection', (ws) => {
     send(ws, { op: 7, d });
   });
 });
-trace('listening', { port, frames: frames.length });
+trace('listening', { port, frames: frames.length, pid: process.pid, bufferActive });

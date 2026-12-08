@@ -37,6 +37,8 @@ interface Pending {
  */
 export class ClipManager extends EventEmitter {
   private pending: Pending[] = [];
+  /** 저장·트림이 진행 중인 캡처 (게임 종료 알림 전에 끝나길 기다림) */
+  private inflight = new Set<Promise<void>>();
 
   constructor(
     private readonly store: Store,
@@ -118,7 +120,7 @@ export class ClipManager extends EventEmitter {
   /** 대기 중인 캡처를 모두 즉시 저장 (버퍼 정지 직전 등) */
   async flushAll(): Promise<void> {
     const all = [...this.pending];
-    await Promise.all(all.map((p) => this.finalize(p)));
+    await Promise.all([...all.map((p) => this.finalize(p)), ...this.inflight]);
   }
 
   dispose(): void {
@@ -131,13 +133,18 @@ export class ClipManager extends EventEmitter {
     p.timer = setTimeout(() => void this.finalize(p), Math.max(0, p.saveAt - Date.now()));
   }
 
-  private async finalize(p: Pending): Promise<void> {
+  private finalize(p: Pending): Promise<void> {
     clearTimeout(p.timer);
     const idx = this.pending.indexOf(p);
-    if (idx < 0) return; // 이미 처리됨
+    if (idx < 0) return Promise.resolve(); // 이미 처리됨
     this.pending.splice(idx, 1);
     this.emitPending();
+    const job = this.save(p).finally(() => this.inflight.delete(job));
+    this.inflight.add(job);
+    return job;
+  }
 
+  private async save(p: Pending): Promise<void> {
     const { outputDir } = this.store.settings;
     const saveCalledAt = Date.now();
     const wantLen = (saveCalledAt - p.windowStart) / 1000;

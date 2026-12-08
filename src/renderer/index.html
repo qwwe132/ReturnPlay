@@ -26,6 +26,7 @@
       </div>
 
       <div class="group">
+        <span id="autoStatus" class="pill">게임 감시 꺼짐</span>
         <span id="detStatus" class="pill">감지 꺼짐</span>
       </div>
 
@@ -152,6 +153,10 @@
 
         <details class="settings">
           <summary>설정</summary>
+          <label class="check"><input id="setAutoGame" type="checkbox" /> 게임 감시: 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 클립 알림</label>
+          <label>게임 프로세스 <input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></label>
+          <label>OBS 실행 파일 <span id="setObsPath" class="path"></span> <button id="btnObsPath" class="btn small">지정</button> <button id="btnObsAuto" class="btn small">자동</button></label>
+          <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
           <label>마커 이전(초) <input id="setPre" class="inp tiny" type="number" min="1" /></label>
           <label>마커 이후(초) <input id="setPost" class="inp tiny" type="number" min="1" /></label>
           <label>최대 클립 길이(초) <input id="setMax" class="inp tiny" type="number" min="10" /></label>

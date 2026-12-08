@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { appCommand, PACKAGED } from './e2e-app.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,12 +62,13 @@ T.make_video(Path(sys.argv[1]))`, video],
 if (gen.status !== 0) finish(false, `합성 녹화본 생성 실패: ${gen.stderr || gen.error}`);
 fs.writeFileSync(
   path.join(userData, 'store.json'),
-  JSON.stringify({ settings: { obsUrl: 'ws://127.0.0.1:4499', obsPassword: '', detectEnabled: true, autoStartBuffer: false }, clips: [] }),
+  JSON.stringify({ settings: { obsUrl: 'ws://127.0.0.1:4499', obsPassword: '', detectEnabled: true, autoStartBuffer: false, autoGame: false }, clips: [] }),
 );
 log(`합성 녹화본 준비 (${(fs.statSync(video).size / 1e6).toFixed(1)}MB)`);
 
 // ---------- 앱 ----------
-const app = spawn(require('electron'), ['.', `--remote-debugging-port=${CDP_PORT}`], {
+const launch = appCommand(ROOT, CDP_PORT);
+const app = spawn(launch.cmd, launch.args, {
   cwd: ROOT,
   env: { ...process.env, CLIP_ASSIST_USER_DATA: userData, CLIP_ASSIST_TEST_VIDEO: video },
 });
@@ -199,4 +201,4 @@ await cdp(`window.confirm = () => true; document.getElementById('calibReset').cl
 await stage('기본으로 되돌리기', 10_000, (s) => (s.current.includes('기본') ? s.current : null));
 if (fs.existsSync(calibFile)) finish(false, '되돌린 뒤에도 보정 파일이 남아 있음');
 
-finish(true, `통과 — 문턱 ${saved.threshold.toFixed(2)}, 표시 ${saved.meta.matched}/${saved.meta.marks} 일치, 감지기 badgeMode=calibrated, 되돌리기 확인`);
+finish(true, `통과${PACKAGED ? ' [설치본]' : ''} — 문턱 ${saved.threshold.toFixed(2)}, 표시 ${saved.meta.matched}/${saved.meta.marks} 일치, 감지기 badgeMode=calibrated, 되돌리기 확인`);

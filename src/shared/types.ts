@@ -23,6 +23,26 @@ export interface Settings {
   pythonPath: string;
   /** 감지 기록: 프레임마다 배지 조각·색 수·축소 화면을 저장 (디버그용) */
   detectLog: boolean;
+  /** 윈도우 시작 시 트레이로 자동 실행 (설치본에서만 적용) */
+  launchAtLogin: boolean;
+  /** 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 클립 알림 */
+  autoGame: boolean;
+  /** 감시할 게임 프로세스 이름 (쉼표로 여러 개) */
+  gameProcess: string;
+  /** OBS 실행 파일 (비우면 자동으로 찾음) */
+  obsPath: string;
+}
+
+export type AutoPhase = 'off' | 'waiting' | 'launching' | 'connecting' | 'detecting' | 'finishing' | 'error';
+
+/** 게임 감시 자동 세션 상태 */
+export interface AutoStatus {
+  phase: AutoPhase;
+  /** 실행 중인 게임 프로세스 */
+  game: string | null;
+  /** 자동으로 찾은(또는 지정한) OBS 실행 파일. 못 찾으면 null */
+  obsPath: string | null;
+  message?: string;
 }
 
 export type MarkerKind = 'manual' | 'engagement';
@@ -151,6 +171,7 @@ export interface AppState {
   pending: PendingCapture[];
   hotkeyRegistered: boolean;
   detector: DetectorStatus;
+  auto: AutoStatus;
 }
 
 export type NoticeLevel = 'info' | 'success' | 'error';
@@ -236,6 +257,9 @@ export interface BadgeCalibStatus {
 }
 
 export interface RendererApi {
+  chooseObsPath(): Promise<string | null>;
+  onAutoStatus(cb: (s: AutoStatus) => void): () => void;
+  onSettings(cb: (s: Settings) => void): () => void;
   calibStatus(): Promise<BadgeCalibStatus>;
   calibOpenVideo(): Promise<CalibVideo | null>;
   calibSaveMarks(path: string, marks: number[]): Promise<void>;
@@ -278,11 +302,14 @@ export const Events = {
   notice: 'evt:notice',
   clipAdded: 'evt:clip-added',
   calibProgress: 'evt:calib-progress',
+  autoStatus: 'evt:auto-status',
+  settings: 'evt:settings',
 } as const;
 
 /** renderer → main invoke 채널 */
 export const Invoke = {
   getState: 'state:get',
+  chooseObsPath: 'settings:choose-obs',
   connectObs: 'obs:connect',
   disconnectObs: 'obs:disconnect',
   startBuffer: 'buffer:start',

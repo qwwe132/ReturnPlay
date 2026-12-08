@@ -1,0 +1,298 @@
+// 게임 감시 자동 세션 E2E: 가짜 게임 프로세스 + 가짜 OBS 실행 파일 + 실제 앱 + 감지기.
+//   node scripts/e2e-auto.mjs            (먼저 npm run build)
+// 1) 앱은 게임 감시 모드로 켜지고 OBS 는 꺼져 있다
+// 2) 가짜 게임(FakeGame.exe)이 뜨면 앱이 OBS(fake-obs64.exe)를 --startreplaybuffer 로 실행 → 연결 → 감지 시작
+// 3) 교전이 감지되어 클립 대기 중일 때 게임을 끄면 → 감지 중지 + 대기 클립 즉시 저장 + 이번 판 클립 알림
+// 4) 게임을 다시 켜면 이미 켜진 OBS 에 연결만 하고 다시 실행하지 않는다
+// 사용자 설정·시작 프로그램은 건드리지 않는다 (임시 CLIP_ASSIST_USER_DATA). 프로세스는 PID 로만 종료.
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { appCommand, PACKAGED } from './e2e-app.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OBS_PORT = 4468;
+const CDP_PORT = 9341;
+const GLOBAL_TIMEOUT_MS = 300_000;
+const POLL_MS = 1000;
+const CDP_CALL_TIMEOUT_MS = 5000;
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-auto-'));
+const userData = path.join(work, 'userData');
+const framesDir = path.join(work, 'frames');
+const clipsDir = path.join(work, 'clips');
+const obsDir = path.join(work, 'obs', 'bin', '64bit');
+const obsExe = path.join(obsDir, 'fake-obs64.exe');
+const traceFile = path.join(work, 'obs-trace.jsonl');
+for (const d of [userData, clipsDir, obsDir]) fs.mkdirSync(d, { recursive: true });
+
+const children = [];
+const extraPids = new Set();
+let lastState = null;
+const t0 = Date.now();
+
+function log(msg) {
+  console.log(`[${((Date.now() - t0) / 1000).toFixed(1).padStart(5)}s] ${msg}`);
+}
+
+function killPid(pid) {
+  spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+}
+
+function launches() {
+  if (!fs.existsSync(path.join(obsDir, 'launch.txt'))) return [];
+  return fs
+    .readFileSync(path.join(obsDir, 'launch.txt'), 'utf8')
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((l) => {
+      const [pid, cwd, args] = l.split('|');
+      return { pid: Number(pid), cwd, args };
+    });
+}
+
+function obsEvents() {
+  if (!fs.existsSync(traceFile)) return [];
+  return fs
+    .readFileSync(traceFile, 'utf8')
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+}
+const has = (ev) => obsEvents().find((e) => e.ev === ev);
+
+function killAll() {
+  // 앱이 detached 로 띄운 가짜 OBS 는 launch.txt 에 남긴 PID 로 종료
+  for (const l of launches()) extraPids.add(l.pid);
+  for (const pid of extraPids) killPid(pid);
+  for (const c of children) if (c.exitCode === null) killPid(c.pid);
+}
+
+function finish(ok, msg) {
+  killAll();
+  if (!ok) {
+    console.error(`\n✗ 실패: ${msg}`);
+    console.error('  가짜 OBS 실행 기록:', JSON.stringify(launches()));
+    console.error('  가짜 OBS 이벤트:', JSON.stringify(obsEvents().slice(-6)));
+    console.error('  마지막 앱 상태:', JSON.stringify(lastState, null, 1)?.slice(0, 2000));
+    console.error(`  작업 폴더: ${work}`);
+  } else {
+    console.log(`\n✓ ${msg}`);
+    try {
+      fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    } catch {
+      /* 프로세스가 늦게 놓는 파일 — 임시 폴더라 무시 */
+    }
+  }
+  process.exit(ok ? 0 : 1);
+}
+
+setTimeout(() => finish(false, `전체 제한 시간 ${GLOBAL_TIMEOUT_MS / 1000}초 초과`), GLOBAL_TIMEOUT_MS).unref();
+process.on('SIGINT', () => finish(false, '중단됨'));
+
+// ---------- 준비: 합성 프레임, 리플레이 영상, 가짜 OBS·게임 실행 파일 ----------
+const py = path.join(ROOT, 'detector', '.venv', 'Scripts', 'python.exe');
+const gen = spawnSync(
+  fs.existsSync(py) ? py : 'python',
+  [
+    '-c',
+    `import sys, cv2
+sys.path.insert(0, r'${path.join(ROOT, 'detector', 'tests')}'); sys.path.insert(0, r'${path.join(ROOT, 'detector')}')
+import test_engine as T
+import os; os.makedirs(sys.argv[1], exist_ok=True)
+# 10초 평상시 → 5초 교전 → 1초 교전+사망 → 10초 사망 → 평상시 (2fps). 가짜 OBS 는 이 순서를 반복한다
+F = lambda **k: T.frame(**k)
+seq = [F()]*20 + [F(combat=True)]*10 + [F(combat=True, dead=True)]*2 + [F(dead=True)]*20 + [F()]*400
+for i, f in enumerate(seq): cv2.imwrite(f"{sys.argv[1]}/{i:04d}.png", cv2.cvtColor(f, cv2.COLOR_RGB2BGR))`,
+    framesDir,
+  ],
+  { encoding: 'utf8', timeout: 90_000 },
+);
+if (gen.status !== 0) finish(false, `합성 프레임 생성 실패: ${gen.stderr || gen.error}`);
+const replay = path.join(work, 'replay.mkv');
+execFileSync(require('ffmpeg-static'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30', '-t', '120', '-c:v', 'libx264', '-g', '60', replay], { timeout: 60_000 });
+
+const csc = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+if (!fs.existsSync(csc)) finish(false, `가짜 OBS 컴파일러 없음: ${csc}`);
+execFileSync(csc, ['/nologo', `/out:${obsExe}`, path.join(ROOT, 'scripts', 'fake-obs-launcher.cs')], { timeout: 60_000 });
+const q = (s) => `"${s}"`;
+fs.writeFileSync(
+  path.join(obsDir, 'cmd.txt'),
+  [process.execPath, [path.join(ROOT, 'scripts', 'fake-obs.mjs'), '--port', OBS_PORT, '--frame', framesDir, '--replay', replay, '--trace', traceFile].map((a) => q(String(a))).join(' ')].join('\r\n'),
+  'utf8',
+);
+// 가짜 게임: node.exe 복사본을 다른 이름으로 실행 (프로세스 이름만 맞으면 됨)
+const gameExe = path.join(work, 'FakeGame.exe');
+fs.copyFileSync(process.execPath, gameExe);
+
+fs.writeFileSync(
+  path.join(userData, 'store.json'),
+  JSON.stringify({
+    settings: {
+      obsUrl: `ws://127.0.0.1:${OBS_PORT}`,
+      obsPassword: '',
+      preSeconds: 10,
+      postSeconds: 120, // 게임 종료 시점에 아직 저장 대기 중이도록 길게 → 종료 시 즉시 저장되는지 확인
+      maxClipSeconds: 120,
+      hotkey: 'F9',
+      outputDir: clipsDir,
+      autoStartBuffer: true,
+      keepSourceReplay: false,
+      detectEnabled: true,
+      detectFps: 2,
+      minPvpScore: 0,
+      pythonPath: '',
+      detectLog: false,
+      launchAtLogin: true, // 테스트에선 시작 프로그램에 등록하지 않아야 함
+      autoGame: true,
+      gameProcess: 'FakeGame.exe',
+      obsPath: obsExe,
+    },
+    clips: [],
+  }),
+);
+log(`준비 완료 (작업 폴더 ${work})`);
+
+// ---------- 앱 ----------
+const launch = appCommand(ROOT, CDP_PORT);
+const app = spawn(launch.cmd, launch.args, {
+  cwd: ROOT,
+  env: { ...process.env, CLIP_ASSIST_USER_DATA: userData },
+});
+children.push(app);
+app.on('exit', (code) => finish(false, `앱이 종료됨 (code ${code})`));
+
+async function cdpEval(expression) {
+  const list = await withTimeout(fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json()), 'CDP 목록');
+  const page = list.find((t) => t.type === 'page');
+  if (!page) throw new Error('페이지 없음');
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  try {
+    await withTimeout(new Promise((r, j) => (ws.once('open', r), ws.once('error', j))), 'CDP 연결');
+    const res = await withTimeout(
+      new Promise((r) => {
+        ws.on('message', (m) => {
+          const d = JSON.parse(m);
+          if (d.id === 1) r(d);
+        });
+        ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+      }),
+      'Runtime.evaluate',
+    );
+    return res.result?.result?.value;
+  } finally {
+    ws.close();
+  }
+}
+
+function withTimeout(p, what) {
+  return Promise.race([p, new Promise((_, j) => setTimeout(() => j(new Error(`${what} 응답 없음 (${CDP_CALL_TIMEOUT_MS}ms)`)), CDP_CALL_TIMEOUT_MS))]);
+}
+
+const STATE_EXPR = `window.api.getState().then(s => ({
+  obs: s.obs, auto: s.auto, detector: { running: s.detector.running, feeding: s.detector.feeding }, pending: s.pending,
+  autoPill: document.getElementById('autoStatus')?.textContent,
+  toasts: [...document.querySelectorAll('#toasts > *')].map(e => e.textContent),
+  clips: s.clips.map(c => ({ file: c.filePath, duration: c.duration, engagements: c.engagements?.length ?? 0, endAt: c.endAt }))
+}))`;
+
+async function poll() {
+  try {
+    lastState = await cdpEval(STATE_EXPR);
+  } catch (e) {
+    lastState = { pollError: String(e.message ?? e) };
+  }
+  return lastState;
+}
+
+async function stage(name, timeoutMs, check) {
+  const start = Date.now();
+  for (;;) {
+    const s = await poll();
+    const r = s && !s.pollError ? check(s) : null;
+    if (r) {
+      log(`✓ ${name}${typeof r === 'string' ? ` — ${r}` : ''}`);
+      return s;
+    }
+    if (Date.now() - start > timeoutMs) finish(false, `'${name}' 단계가 ${timeoutMs / 1000}초 안에 끝나지 않음`);
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}
+
+function startGame() {
+  const g = spawn(gameExe, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  children.push(g);
+  return g;
+}
+
+await stage('앱 시작 — 게임 기다리는 중, OBS 꺼짐', 40_000, (s) =>
+  s.auto.phase === 'waiting' && s.auto.obsPath === obsExe && !s.obs.connected && !s.detector.running && launches().length === 0
+    ? `OBS 경로 ${path.basename(s.auto.obsPath)}`
+    : null,
+);
+await new Promise((r) => setTimeout(r, 4000));
+if (launches().length) finish(false, '게임이 없는데 OBS 를 실행함');
+
+log('가짜 게임 실행');
+let game = startGame();
+await stage('OBS 실행 (--startreplaybuffer, 실행 파일 폴더에서)', 30_000, () => {
+  const l = launches()[0];
+  return l ? `옵션 "${l.args}", 작업 폴더 ${path.relative(work, l.cwd) || '.'}` : null;
+});
+await stage('OBS 연결 + 리플레이 버퍼 + 감지 시작', 60_000, (s) =>
+  s.obs.connected && s.obs.bufferActive && s.auto.phase === 'detecting' && s.detector.running ? s.autoPill : null,
+);
+if (PACKAGED) {
+  // 설치본은 .venv 가 아니라 묶인 detector.exe 로 감지해야 한다
+  const t = spawnSync('tasklist', ['/FI', 'IMAGENAME eq detector.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' });
+  if (!/detector\.exe/i.test(t.stdout ?? '')) finish(false, '설치본인데 detector.exe 가 실행되지 않음');
+  log('✓ 묶인 detector.exe 로 감지 중');
+}
+await stage('교전 감지 → 클립 저장 대기', 90_000, (s) => {
+  const p = s.pending.find((x) => x.engagements > 0);
+  return p ? `저장까지 ${Math.round((p.saveAt - Date.now()) / 1000)}초 남음` : null;
+});
+
+log('가짜 게임 종료');
+killPid(game.pid);
+const ended = await stage('게임 종료 → 감지 중지 + 대기 클립 즉시 저장', 40_000, (s) =>
+  s.auto.phase === 'waiting' && !s.detector.running && s.pending.length === 0 && s.clips.some((c) => c.engagements > 0)
+    ? `${s.auto.message}, 감지 ${s.detector.running ? '켜짐' : '꺼짐'}`
+    : null,
+);
+const notiFile = path.join(userData, 'last-notification.json');
+await stage('이번 판 클립 알림', 10_000, () => (fs.existsSync(notiFile) ? JSON.parse(fs.readFileSync(notiFile, 'utf8')).title : null));
+const noti = JSON.parse(fs.readFileSync(notiFile, 'utf8'));
+
+log('가짜 게임 다시 실행 (OBS 는 켜져 있음)');
+game = startGame();
+await stage('두 번째 판 — OBS 재실행 없이 감지 시작', 40_000, (s) =>
+  s.auto.phase === 'detecting' && s.detector.running ? `OBS 실행 횟수 ${launches().length}` : null,
+);
+killPid(game.pid);
+await stage('두 번째 판 종료', 40_000, (s) => (s.auto.phase === 'waiting' && !s.detector.running ? s.auto.message : null));
+
+// ---------- 결과 검증 ----------
+const problems = [];
+const ls = launches();
+if (ls.length !== 1) problems.push(`OBS 실행 ${ls.length}번 (기대 1번)`);
+if (!ls[0]?.args.split(' ').includes('--startreplaybuffer')) problems.push(`OBS 실행 옵션 "${ls[0]?.args}"`);
+if (ls[0] && path.resolve(ls[0].cwd).toLowerCase() !== path.resolve(obsDir).toLowerCase()) problems.push(`OBS 작업 폴더 ${ls[0].cwd}`);
+if (!obsEvents().find((e) => e.ev === 'listening' && e.bufferActive)) problems.push('가짜 OBS 가 리플레이 버퍼 켠 채로 시작하지 않음');
+const fight = ended.clips.find((c) => c.engagements > 0);
+if (!/^이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
+if (!noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망')) problems.push(`알림 내용 "${noti.body}"`);
+if (!ended.toasts.some((t) => t.includes('이번 판 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
+if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 게임 종료 시 즉시 저장되지 않음 (postSeconds 120)`);
+// 테스트 실행이 실제 시작 프로그램에 등록되면 안 됨
+const run = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'], { encoding: 'utf8' });
+if (/electron\.exe/i.test(run.stdout ?? '')) problems.push('시작 프로그램에 electron.exe 가 등록됨');
+if (problems.length) finish(false, problems.join('; '));
+finish(true, `통과${PACKAGED ? ' [설치본]' : ''} — OBS 1번 실행("${ls[0].args}"), 알림 "${noti.title}" / ${noti.body.split('\n')[0]}`);
