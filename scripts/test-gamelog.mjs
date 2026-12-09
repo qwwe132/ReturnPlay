@@ -108,3 +108,12 @@ test('HUD 값이 없을 때 교전 기록으로 킬 수 근사 (같은 교전은
   assert.deepEqual(countsFromEngagements([{ engagements: [e1] }, { engagements: [e1, e2] }]), { kills: 1, teamKills: 3 });
   assert.deepEqual(countsFromEngagements([{ engagements: [] }, {}]), {});
 });
+
+test('숫자 본보기가 없어 TK 를 못 읽은 판은 TK 를 빼고 K 만 (TK 0 으로 표시하지 않음)', () => {
+  const noTpl = (start, kDelta) => ({ start, kDelta, tkDelta: 0, countersAvailable: false });
+  const est = countsFromEngagements([{ engagements: [noTpl(1, 1), noTpl(2, 2)] }]);
+  assert.deepEqual(est, { kills: 3 });
+  assert.equal(gameTitle('쇼이치', est.kills, est.teamKills), '쇼이치 K 3');
+  // 한 교전이라도 판독 가능했으면 TK 표시
+  assert.deepEqual(countsFromEngagements([{ engagements: [noTpl(1, 1), { start: 2, kDelta: 1, tkDelta: 2, countersAvailable: true }] }]), { kills: 2, teamKills: 2 });
+});

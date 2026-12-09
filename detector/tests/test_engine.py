@@ -15,7 +15,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "detector"))
 
-from collector import Collector  # noqa: E402
+from collector import Collector, default_templates  # noqa: E402
+from lumia_detect.counter import save_templates  # noqa: E402
 from engine import SETTLE_SEC, Engine, Profile  # noqa: E402
 
 PROFILES = ROOT / "vendor" / "lumia-briefing-room" / "profiles" / "builtin"
@@ -374,6 +375,46 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual(len(out), 1)
             self.assertEqual(out[0].k_delta, 1)
             self.assertGreater(out[0].end, out[0].badge_end + 3.5)
+
+
+class DefaultDigitTemplatesTest(unittest.TestCase):
+    """앱 기본 숫자 본보기: 사용자가 숫자를 지정하지 않아도 실제 게임 화면의 K·A·TK 를 읽는다"""
+
+    REAL = np.load(Path(__file__).parent / "fixtures" / "real_digits.npz")  # 실제 녹화에서 자른 조각
+
+    def test_without_user_templates_all_digits_from_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, h = PROFILE.crop_size("k_value")
+            col = Collector(Path(d), (h, w))
+            t = col.load_templates()
+            self.assertEqual(sorted(t), list(range(10)))
+            self.assertTrue(col.listing()["templates"]["complete"])
+            self.assertTrue(Engine(PROFILE, t).counters_available)
+
+    def test_reads_real_k_and_tk_crops(self):
+        from engine import tk_templates_from
+        from lumia_detect.counter import read_field, with_two_digit_templates
+        from lumia_detect.glyph import text_score
+
+        base = default_templates((24, 36))
+        ka = with_two_digit_templates(base)
+        for digit in (0, 1, 2, 3, 4, 5, 7, 8):
+            for crop in self.REAL[f"k{digit}"]:
+                self.assertEqual(read_field(text_score(crop), ka).value, digit)
+        tk = tk_templates_from(base, PROFILE.crop_size("tk_value"))
+        for name, want in (("tk9", 9), ("tk11", 11), ("tk7", 7)):
+            for crop in self.REAL[name]:
+                self.assertEqual(read_field(text_score(crop), tk).value, want, name)
+
+    def test_user_templates_override_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, h = PROFILE.crop_size("k_value")
+            col = Collector(Path(d), (h, w))
+            mine = np.zeros((h, w), np.float32)
+            save_templates({3: mine}, col.templates_path)
+            t = col.load_templates()
+            self.assertEqual(sorted(t), list(range(10)))
+            self.assertTrue(np.array_equal(t[3], mine))  # 사용자 것이 이김
 
 
 if __name__ == "__main__":
