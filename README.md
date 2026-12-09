@@ -1,4 +1,4 @@
-# ReturnPlay
+# ReturnPlay (베타)
 
 이터널 리턴을 OBS 리플레이 버퍼로 녹화하면서 게임 화면을 실시간으로 읽어 **교전 장면만 클립으로 남기는** Windows 앱(Electron + Python 감지기).
 판마다 실험체·킬 수로 정리하고, 몬스터 사냥 클립은 접어 두며, F9로 원하는 순간을 직접 남길 수도 있습니다.
@@ -12,14 +12,16 @@
 <sub>스크린샷의 판·클립 기록은 시연용이고, 영상은 실제 교전 장면 한 컷입니다.</sub>
 
 > **처음 쓰시나요?** OBS 설치부터 차근차근 따라 하는 [설치 안내](docs/INSTALL.md)를 보세요.
-> 설치 파일 받기: [Releases](https://github.com/qwwe132/ReturnPlay/releases/latest)
+> 설치 파일 받기: [Releases](https://github.com/qwwe132/ReturnPlay/releases)
+>
+> ⚠️ 지금은 **베타**입니다. 교전 감지 정확도를 개선하는 중이라 놓치거나 잘못 잡은 교전이 있을 수 있어요.
 
 ## OBS 준비
 1. **도구 → WebSocket 서버 설정**: 서버 활성화, 포트(기본 4455), 비밀번호 확인
 2. **설정 → 출력 → 리플레이 버퍼**: 활성화, **최대 리플레이 시간 ≥ 120초** (앱의 "최대 클립 길이" 이상)
 
 ## 설치 (설치 파일)
-[Releases](https://github.com/qwwe132/ReturnPlay/releases/latest)에서 `ReturnPlay-Setup-<버전>.exe` 받아 실행 → 설치 폴더 선택 → 완료 (자세한 순서는 [설치 안내](docs/INSTALL.md)). Python 감지기가 같이 들어 있어 따로 설치할 것이 없음.
+[Releases](https://github.com/qwwe132/ReturnPlay/releases)에서 `ReturnPlay-Setup-<버전>.exe` 받아 실행 → 설치 폴더 선택 → 완료 (자세한 순서는 [설치 안내](docs/INSTALL.md)). Python 감지기가 같이 들어 있어 따로 설치할 것이 없음.
 - **윈도우 시작 시 트레이로 실행** (기본 켜짐, 설정·트레이 메뉴에서 끄기). 창의 X를 누르면 **"종료하시겠습니까?" 예/아니오** 확인 창(예 = 앱 종료, 게임 감시·감지도 멈춤). 트레이 메뉴 "종료"는 확인 없이 종료
 - **게임 감시** (기본 켜짐): `EternalReturn.exe`가 뜨면
   1. OBS가 안 켜져 있으면 `obs64.exe --startreplaybuffer --disable-shutdown-check`로 실행 (창은 그대로 보임, 비정상 종료 뒤 뜨는 안전 모드 확인 창은 건너뜀)
