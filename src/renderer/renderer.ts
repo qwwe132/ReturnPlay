@@ -81,10 +81,26 @@ const el = {
   playerView: $('playerView'),
   daysView: $('daysView'),
   daysList: $('daysList'),
-  btnPlay: $<HTMLButtonElement>('btnPlay'),
-  playTime: $('playTime'),
+  stage: document.querySelector<HTMLElement>('.stage')!,
+  vc: $<HTMLDivElement>('vc'),
+  vcSeek: $<HTMLDivElement>('vcSeek'),
+  vcBuffered: $<HTMLDivElement>('vcBuffered'),
+  vcEngs: $<HTMLDivElement>('vcEngs'),
+  vcFill: $<HTMLDivElement>('vcFill'),
+  vcMarks: $<HTMLDivElement>('vcMarks'),
+  vcThumb: $<HTMLDivElement>('vcThumb'),
+  vcHover: $<HTMLDivElement>('vcHover'),
+  vcPlay: $<HTMLButtonElement>('vcPlay'),
+  vcMute: $<HTMLButtonElement>('vcMute'),
+  vcVolume: $<HTMLInputElement>('vcVolume'),
+  vcTime: $<HTMLSpanElement>('vcTime'),
+  vcEngLabel: $<HTMLSpanElement>('vcEngLabel'),
+  vcFull: $<HTMLButtonElement>('vcFull'),
   speedRange: $<HTMLInputElement>('speedRange'),
   speedValue: $<HTMLButtonElement>('speedValue'),
+  speedPop: $('speedPop'),
+  speedPopValue: $('speedPopValue'),
+  speedReset: $<HTMLButtonElement>('speedReset'),
   matchStrip: $('matchStrip'),
   tlInfo: $('tlInfo'),
   tlUncertain: $<HTMLLabelElement>('tlUncertain'),
@@ -104,6 +120,7 @@ const el = {
   setKeepSource: $<HTMLInputElement>('setKeepSource'),
   setKeepCount: $<HTMLInputElement>('setKeepCount'),
   setKeepDays: $<HTMLInputElement>('setKeepDays'),
+  setFrameStep: $<HTMLInputElement>('setFrameStep'),
   setDetect: $<HTMLInputElement>('setDetect'),
   setFps: $<HTMLInputElement>('setFps'),
   setMinScore: $<HTMLInputElement>('setMinScore'),
@@ -385,11 +402,22 @@ function seekBy(sec: number): void {
 }
 
 /** 1프레임 이동: 일시정지하고 프레임 간격만큼 (프레임 가운데로 맞춰 반올림 오차를 피함) */
-function stepFrame(dir: 1 | -1): void {
+/** 프레임 이동 단위 (설정 → 플레이어, 기본 3). Shift 를 누르면 1프레임 */
+let frameStep = clampFrameStep(Number(localStorage.getItem('frameStep')) || 3);
+function clampFrameStep(n: number): number {
+  return Math.min(30, Math.max(1, Math.round(Number.isFinite(n) ? n : 3)));
+}
+function setFrameStep(n: number): void {
+  frameStep = clampFrameStep(n);
+  localStorage.setItem('frameStep', String(frameStep));
+  el.btnBackFrame.textContent = `−${frameStep}F`;
+  el.btnFwdFrame.textContent = `+${frameStep}F`;
+}
+function stepFrame(dir: 1 | -1, single = false): void {
   if (!selectedClip()) return;
   const v = el.video;
   v.pause();
-  const idx = Math.floor(v.currentTime / frameSec) + dir;
+  const idx = Math.floor(v.currentTime / frameSec) + dir * (single ? 1 : frameStep);
   v.currentTime = Math.max(0, Math.min((idx + 0.5) * frameSec, (v.duration || 0) - 0.001));
 }
 
@@ -515,8 +543,8 @@ function renderPlayerHead(): void {
   setIcon(el.btnKeep, clip?.kept ? 'starOn' : 'star');
   el.btnKeep.classList.toggle('on', !!clip?.kept);
   el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨)' : '보관 (자동 정리에서 제외)';
-  for (const b of [el.btnBack5, el.btnBackFrame, el.btnPlay, el.btnFwdFrame, el.btnFwd5]) b.disabled = !clip;
-  updatePlayTime();
+  for (const b of [el.btnBack5, el.btnBackFrame, el.vcPlay, el.btnFwdFrame, el.btnFwd5]) b.disabled = !clip;
+  renderVcMarks();
   updateFbButtons();
   el.btnPrevEng.disabled = el.btnNextEng.disabled = !(m && shownEngs(m).length);
   el.clipTitle.classList.toggle('editable', !!m?.game);
@@ -855,6 +883,7 @@ function renderSettings(): void {
   el.setKeepSource.checked = s.keepSourceReplay;
   el.setKeepCount.value = String(s.uncertainKeepCount);
   el.setKeepDays.value = String(s.uncertainKeepDays);
+  el.setFrameStep.value = String(frameStep);
   el.setLimitGB.value = String(s.storageLimitGB);
   el.setClipDays.value = String(s.clipKeepDays);
   el.setWarnGB.value = String(s.lowSpaceWarnGB);
@@ -933,8 +962,21 @@ el.btnPrevEng.addEventListener('click', () => stepEng(-1));
 el.btnNextEng.addEventListener('click', () => stepEng(1));
 el.btnBack5.addEventListener('click', () => seekBy(-5));
 el.btnFwd5.addEventListener('click', () => seekBy(5));
-el.btnBackFrame.addEventListener('click', () => stepFrame(-1));
-el.btnFwdFrame.addEventListener('click', () => stepFrame(1));
+el.btnBackFrame.addEventListener('click', (e) => stepFrame(-1, e.shiftKey));
+el.btnFwdFrame.addEventListener('click', (e) => stepFrame(1, e.shiftKey));
+setFrameStep(frameStep);
+el.setFrameStep.addEventListener('change', () => {
+  setFrameStep(Number(el.setFrameStep.value));
+  el.setFrameStep.value = String(frameStep);
+});
+// Shift 를 누르고 있는 동안 버튼 글자도 1F 로
+const showSingleFrame = (on: boolean) => {
+  el.btnBackFrame.textContent = `−${on ? 1 : frameStep}F`;
+  el.btnFwdFrame.textContent = `+${on ? 1 : frameStep}F`;
+};
+document.addEventListener('keydown', (e) => e.key === 'Shift' && showSingleFrame(true));
+document.addEventListener('keyup', (e) => e.key === 'Shift' && showSingleFrame(false));
+window.addEventListener('blur', () => showSingleFrame(false));
 watchFrames();
 el.btnReveal.addEventListener('click', () => selectedId && void guard(() => api.revealClip(selectedId!)));
 el.btnKeep.addEventListener('click', () => {
@@ -979,45 +1021,206 @@ el.navDays.addEventListener('click', () => setView('days'));
 el.dayLabel.addEventListener('click', () => setView('days'));
 
 // ---------- 재생 버튼 · 시간 · 배속 ----------
-el.btnPlay.addEventListener('click', () => {
+function togglePlay(): void {
   if (!selectedClip()) return;
   if (el.video.paused) void el.video.play();
   else el.video.pause();
-});
-const syncPlayBtn = () => (el.btnPlay.textContent = el.video.paused ? '▶' : '❚❚');
+}
+el.vcPlay.addEventListener('click', togglePlay);
+const syncPlayBtn = () => {
+  setIcon(el.vcPlay, el.video.paused ? 'vcPlay' : 'vcPause');
+  vcWake();
+};
 el.video.addEventListener('play', syncPlayBtn);
 el.video.addEventListener('pause', syncPlayBtn);
-function updatePlayTime(): void {
-  const v = el.video;
-  el.playTime.textContent = selectedClip() ? `${fmtSec(v.currentTime)} / ${fmtSec(v.duration || selectedClip()!.duration)}` : '';
-}
-el.video.addEventListener('timeupdate', () => {
-  updatePlayTime();
-  updateFbButtons();
-});
+el.video.addEventListener('timeupdate', updateFbButtons);
 el.video.addEventListener('seeked', updateFbButtons);
-el.video.addEventListener('loadedmetadata', updatePlayTime);
 
-/** 배속 0.1~3배 (0.1 단위). 마지막 값을 기억해 다음 클립에도 쓴다 */
+/** 배속은 정해진 단계만 (슬라이더 한 칸 = 한 단계). 마지막 값을 기억해 다음 클립에도 쓴다 */
+const SPEEDS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+const nearestSpeedIdx = (v: number) =>
+  SPEEDS.reduce((best, s, i) => (Math.abs(s - v) < Math.abs(SPEEDS[best] - v) ? i : best), SPEEDS.indexOf(1));
+const fmtSpeed = (v: number) => `x${Number.isInteger(v) ? v.toFixed(1) : v}`; // x0.1 x0.25 x0.5 x0.75 x1.0 x1.25 x1.5 x2.0 x3.0
 let speed = 1;
 function setSpeed(v: number): void {
-  speed = Math.round(Math.min(3, Math.max(0.1, Number.isFinite(v) ? v : 1)) * 10) / 10;
+  speed = SPEEDS[nearestSpeedIdx(Number.isFinite(v) ? v : 1)];
   el.video.defaultPlaybackRate = speed;
   el.video.playbackRate = speed;
-  el.speedRange.value = String(speed);
-  el.speedValue.textContent = `${speed.toFixed(1)}×`;
+  el.speedRange.value = String(SPEEDS.indexOf(speed));
+  el.speedValue.textContent = el.speedPopValue.textContent = fmtSpeed(speed);
   el.speedValue.classList.toggle('changed', speed !== 1);
   localStorage.setItem('playbackSpeed', String(speed));
 }
-el.speedRange.addEventListener('input', () => setSpeed(Number(el.speedRange.value)));
+el.speedRange.addEventListener('input', () => setSpeed(SPEEDS[Number(el.speedRange.value)]));
+/** 한 단계 빠르게(+1)/느리게(-1) */
+const stepSpeed = (dir: 1 | -1) => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, SPEEDS.indexOf(speed) + dir))]);
 el.speedRange.addEventListener('change', () => el.speedRange.blur()); // 단축키가 다시 영상에 가도록
-el.speedValue.addEventListener('click', () => setSpeed(1));
+// 배속: x1.0 버튼을 누르면 세로 슬라이더가 위로 열린다. 바깥을 누르거나 Esc 면 닫힘
+function setSpeedPop(open: boolean): void {
+  el.speedPop.hidden = !open;
+  el.speedValue.classList.toggle('open', open);
+}
+el.speedValue.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setSpeedPop(el.speedPop.hidden);
+  el.speedValue.blur();
+});
+el.speedPop.addEventListener('click', (e) => e.stopPropagation());
+el.speedReset.addEventListener('click', () => setSpeed(1));
+// 슬라이더 위에서 휠로도 0.1씩
+el.speedPop.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  stepSpeed(e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
+document.addEventListener('click', () => {
+  if (!el.speedPop.hidden) setSpeedPop(false);
+});
 // 새 클립을 불러오면 브라우저가 배속을 기본값으로 되돌리므로 다시 맞춘다. 영상 자체 메뉴로 바꾼 것도 따라간다
 el.video.addEventListener('loadedmetadata', () => (el.video.playbackRate = speed));
 el.video.addEventListener('ratechange', () => {
   if (el.video.readyState > 0 && Math.abs(el.video.playbackRate - speed) > 0.001) setSpeed(el.video.playbackRate);
 });
 setSpeed(Number(localStorage.getItem('playbackSpeed')) || 1);
+
+// ---------- 영상 위 조작 (크롬 기본 컨트롤 대신) ----------
+/** 재생 막대 위치(0~1) → 영상 시간 */
+const vcDur = () => el.video.duration || selectedClip()?.duration || 0;
+function renderVcMarks(): void {
+  const c = selectedClip();
+  el.vc.hidden = !c;
+  el.vcEngs.replaceChildren();
+  el.vcMarks.replaceChildren();
+  if (!c) return;
+  const d = vcDur();
+  if (!d) return;
+  for (const e of c.engagements ?? []) {
+    const a = Math.max(0, (e.start - c.startAt) / 1000 / d);
+    const b = Math.min(1, (e.end - c.startAt) / 1000 / d);
+    if (b <= 0 || a >= 1) continue;
+    const bar = h('div', e.score > 0 ? 'pvp' : undefined);
+    bar.style.left = `${a * 100}%`;
+    bar.style.width = `${(b - a) * 100}%`;
+    el.vcEngs.appendChild(bar);
+  }
+  // 노란 표시는 직접 찍은 마커(F9)만 — 자동 교전 마커는 위 교전 구간과 겹친다
+  for (const k of c.markers) {
+    if ((k.kind ?? 'manual') !== 'manual' || k.offset < 0 || k.offset > d) continue;
+    const m = h('div');
+    m.style.left = `${(k.offset / d) * 100}%`;
+    el.vcMarks.appendChild(m);
+  }
+}
+function updateVc(): void {
+  const v = el.video;
+  const d = vcDur();
+  const p = d ? Math.min(1, v.currentTime / d) : 0;
+  el.vcFill.style.width = el.vcThumb.style.left = `${p * 100}%`;
+  el.vcTime.textContent = selectedClip() ? `${fmtSec(v.currentTime)} / ${fmtSec(d)}` : '';
+  let buf = 0;
+  for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.5) buf = Math.max(buf, v.buffered.end(i));
+  el.vcBuffered.style.width = d ? `${Math.min(100, (buf / d) * 100)}%` : '0';
+  const tag = currentEngTag();
+  el.vcEngLabel.textContent = tag ? (tag.score > 0 ? '⚔ 교전 구간' : '사냥/불확실 구간') : '';
+  el.vcEngLabel.style.color = tag && tag.score > 0 ? '' : 'var(--muted)';
+}
+for (const ev of ['timeupdate', 'loadedmetadata', 'progress', 'seeked', 'durationchange']) el.video.addEventListener(ev, updateVc);
+el.video.addEventListener('loadedmetadata', renderVcMarks);
+
+/** 재생 막대: 누르고 끌어서 이동, 올리면 시간·교전 표시 */
+const seekRatio = (x: number) => {
+  const r = el.vcSeek.getBoundingClientRect();
+  return Math.min(1, Math.max(0, (x - r.left) / r.width));
+};
+let seekDrag = false;
+el.vcSeek.addEventListener('pointerdown', (e) => {
+  if (!selectedClip() || e.button !== 0) return;
+  seekDrag = true;
+  el.vcSeek.classList.add('drag');
+  el.vcSeek.setPointerCapture(e.pointerId);
+  el.video.currentTime = seekRatio(e.clientX) * vcDur();
+  updateVc();
+});
+el.vcSeek.addEventListener('pointermove', (e) => {
+  const c = selectedClip();
+  const d = vcDur();
+  if (!c || !d) return;
+  const p = seekRatio(e.clientX);
+  if (seekDrag) {
+    el.video.currentTime = Math.min(p * d, d - 0.001);
+    updateVc();
+  }
+  const t = c.startAt + p * d * 1000;
+  const eng = (c.engagements ?? []).find((g) => t >= g.start && t <= g.end);
+  el.vcHover.innerHTML = '';
+  el.vcHover.append(fmtSec(p * d));
+  if (eng) el.vcHover.append(h('span', 'eng', eng.score > 0 ? '교전' : '사냥/불확실'));
+  el.vcHover.hidden = false;
+  const w = el.vcSeek.getBoundingClientRect().width;
+  el.vcHover.style.left = `${Math.min(w - 40, Math.max(40, p * w))}px`;
+});
+const endSeekDrag = () => {
+  seekDrag = false;
+  el.vcSeek.classList.remove('drag');
+};
+el.vcSeek.addEventListener('pointerup', endSeekDrag);
+el.vcSeek.addEventListener('pointercancel', endSeekDrag);
+el.vcSeek.addEventListener('pointerleave', () => (el.vcHover.hidden = true));
+
+// 영상을 누르면 재생/일시정지, 두 번 누르면 전체 화면
+let clickTimer = 0;
+el.video.addEventListener('click', () => {
+  if (!selectedClip()) return;
+  clearTimeout(clickTimer);
+  clickTimer = window.setTimeout(() => togglePlay(), 200);
+});
+el.video.addEventListener('dblclick', () => {
+  clearTimeout(clickTimer);
+  toggleFullscreen();
+});
+
+/** 음량: 마지막 값을 기억한다 */
+function syncVolume(): void {
+  const v = el.video;
+  setIcon(el.vcMute, v.muted || v.volume === 0 ? 'vcMuted' : 'vcVol');
+  el.vcVolume.value = String(v.muted ? 0 : v.volume);
+  localStorage.setItem('playbackVolume', String(v.volume));
+  localStorage.setItem('playbackMuted', v.muted ? '1' : '');
+}
+el.vcMute.addEventListener('click', () => {
+  if (el.video.volume === 0) el.video.volume = 1;
+  el.video.muted = !el.video.muted;
+});
+el.vcVolume.addEventListener('input', () => {
+  el.video.volume = Number(el.vcVolume.value);
+  el.video.muted = el.video.volume === 0;
+});
+el.vcVolume.addEventListener('change', () => el.vcVolume.blur());
+el.video.addEventListener('volumechange', syncVolume);
+el.video.volume = Math.min(1, Math.max(0, Number(localStorage.getItem('playbackVolume') ?? 1)));
+el.video.muted = localStorage.getItem('playbackMuted') === '1';
+syncVolume();
+
+/** 전체 화면은 영상 칸(조작 포함)을 통째로 */
+function toggleFullscreen(): void {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else if (selectedClip()) void el.stage.requestFullscreen();
+}
+el.vcFull.addEventListener('click', toggleFullscreen);
+document.addEventListener('fullscreenchange', () => setIcon(el.vcFull, document.fullscreenElement ? 'vcExitFull' : 'vcFull'));
+
+/** 재생 중 마우스가 2.5초 가만히 있으면 조작·커서 숨김 */
+let idleTimer = 0;
+function vcWake(): void {
+  el.stage.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = window.setTimeout(() => {
+    if (!el.video.paused && !seekDrag && !el.vc.matches(':hover')) el.stage.classList.add('idle');
+  }, 2500);
+}
+el.stage.addEventListener('pointermove', vcWake);
+el.stage.addEventListener('pointerleave', () => {
+  if (!el.video.paused) el.stage.classList.add('idle');
+});
 
 // 진행 중인 판은 타임라인 끝이 계속 늘어난다
 setInterval(() => {
@@ -1716,6 +1919,10 @@ document.addEventListener('keydown', (e) => {
 // 앱 창에 포커스가 있을 때: Space = 재생/일시정지, ←/→ = 5초, ,/. = 1프레임, Alt+←/→ = 이전/다음 교전, Esc = 설정 닫기
 // 캡처 단계: 영상에 포커스가 있을 때 브라우저 기본 화살표 동작과 겹치지 않게
 document.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !el.speedPop.hidden) {
+    setSpeedPop(false);
+    return;
+  }
   if (e.code === 'Escape' && !el.settingsModal.hidden) {
     el.settingsModal.hidden = true;
     return;
@@ -1724,7 +1931,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLSelectElement) return;
   if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
-    setSpeed(speed + (e.code === 'BracketRight' ? 0.1 : -0.1));
+    stepSpeed(e.code === 'BracketRight' ? 1 : -1);
     return;
   }
   if (view !== 'player') return;
@@ -1732,6 +1939,12 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (el.video.paused) void el.video.play();
     else el.video.pause();
+  } else if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    el.video.muted = !el.video.muted;
+  } else if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey && selectedClip()) {
+    e.preventDefault();
+    toggleFullscreen();
   } else if (e.code === 'ArrowRight' && e.altKey) {
     e.preventDefault();
     stepEng(1);
@@ -1745,7 +1958,7 @@ document.addEventListener('keydown', (e) => {
   } else if ((e.code === 'Period' || e.code === 'Comma') && !e.ctrlKey && !e.altKey && !e.metaKey && selectedClip()) {
     e.preventDefault();
     e.stopPropagation();
-    stepFrame(e.code === 'Period' ? 1 : -1);
+    stepFrame(e.code === 'Period' ? 1 : -1, e.shiftKey);
   }
 }, true);
 

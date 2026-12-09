@@ -49,6 +49,10 @@ export class AutoSession extends EventEmitter {
     this.watcher = new ProcessWatcher({ names: () => parseNames(this.settings.gameProcess) });
     this.watcher.on('start', (name: string) => void this.onGameStart(name));
     this.watcher.on('stop', () => void this.onGameStop());
+    // 앱이 띄운 OBS 의 버퍼라도 한 번 꺼지면 그 뒤에 (사용자가) 다시 켠 버퍼는 앱 것이 아니다
+    this.d.obs.on('buffer-stopped', () => {
+      if (this.session) this.session.launchedObs = false;
+    });
   }
 
   private get settings(): Settings {
