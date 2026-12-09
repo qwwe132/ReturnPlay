@@ -22,6 +22,7 @@ const api: RendererApi = {
   chooseOutputDir: () => ipcRenderer.invoke(Invoke.chooseOutputDir),
   deleteClip: (id, deleteFile) => ipcRenderer.invoke(Invoke.deleteClip, id, deleteFile),
   revealClip: (id) => ipcRenderer.invoke(Invoke.revealClip, id),
+  exportClip: (id) => ipcRenderer.invoke(Invoke.exportClip, id),
   setClipKept: (id, kept) => ipcRenderer.invoke(Invoke.setClipKept, id, kept),
   storageInfo: () => ipcRenderer.invoke(Invoke.storageInfo),
   setClipFeedback: (id, feedback) => ipcRenderer.invoke(Invoke.setClipFeedback, id, feedback),

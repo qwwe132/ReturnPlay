@@ -54,6 +54,7 @@ const el = {
   btnFwd5: $<HTMLButtonElement>('btnFwd5'),
   btnNextEng: $<HTMLButtonElement>('btnNextEng'),
   btnReveal: $<HTMLButtonElement>('btnReveal'),
+  btnExport: $<HTMLButtonElement>('btnExport'),
   btnKeep: $<HTMLButtonElement>('btnKeep'),
   btnFbYes: $<HTMLButtonElement>('btnFbYes'),
   btnFbNo: $<HTMLButtonElement>('btnFbNo'),
@@ -539,7 +540,7 @@ function renderPlayerHead(): void {
   const clip = selectedClip();
   el.emptyPlayer.style.display = clip ? 'none' : '';
   el.video.style.visibility = clip ? 'visible' : 'hidden';
-  el.btnReveal.disabled = el.btnDelete.disabled = el.btnKeep.disabled = !clip;
+  el.btnReveal.disabled = el.btnDelete.disabled = el.btnKeep.disabled = el.btnExport.disabled = !clip;
   setIcon(el.btnKeep, clip?.kept ? 'starOn' : 'star');
   el.btnKeep.classList.toggle('on', !!clip?.kept);
   el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨)' : '보관 (자동 정리에서 제외)';
@@ -979,6 +980,15 @@ document.addEventListener('keyup', (e) => e.key === 'Shift' && showSingleFrame(f
 window.addEventListener('blur', () => showSingleFrame(false));
 watchFrames();
 el.btnReveal.addEventListener('click', () => selectedId && void guard(() => api.revealClip(selectedId!)));
+el.btnExport.addEventListener('click', () => {
+  if (!selectedId || el.btnExport.classList.contains('busy')) return;
+  const id = selectedId;
+  el.btnExport.classList.add('busy');
+  void guard(async () => {
+    const out = await api.exportClip(id);
+    if (out) toast({ level: 'info', message: `내보냄: ${out}` });
+  }).finally(() => el.btnExport.classList.remove('busy'));
+});
 el.btnKeep.addEventListener('click', () => {
   const c = selectedClip();
   if (c) void guard(() => api.setClipKept(c.id, !c.kept));

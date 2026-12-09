@@ -236,6 +236,16 @@ function gameLabel(g: GameRecord, list: Clip[]): string {
   return gameTitle(characterName(g, store.settings.characterNames), g.kills ?? est.kills, g.teamKills ?? est.teamKills, g.practice);
 }
 
+/** 내보내기 기본 파일 이름: "쇼이치 TK 3 K 5 2026-12-08 19-35-51.mp4" (판을 모르면 "클립 …") */
+function exportName(c: Clip, ext: string): string {
+  const g = store.games.find((x) => inGame(c, x));
+  const title = g ? gameLabel(g, store.clips.filter((x) => inGame(x, g))) : '클립';
+  const d = new Date(c.startAt);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+  return `${title} ${stamp}`.replace(/[\\/:*?"<>|]/g, '_') + ext;
+}
+
 function inGame(c: Clip, g: GameRecord): boolean {
   return c.endAt >= g.startAt && c.startAt <= (g.endAt ?? Date.now());
 }
@@ -567,6 +577,28 @@ function setupIpc(): void {
   ipcMain.handle(Invoke.revealClip, (_e, id: string) => {
     const c = store.clips.find((x) => x.id === id);
     if (c) shell.showItemInFolder(c.filePath);
+  });
+  ipcMain.handle(Invoke.exportClip, async (_e, id: string): Promise<string | null> => {
+    const c = store.clips.find((x) => x.id === id);
+    if (!c) throw new Error('클립을 찾지 못했습니다');
+    if (!fs.existsSync(c.filePath)) throw new Error('클립 파일이 없습니다 (지워졌거나 옮겨짐)');
+    const ext = path.extname(c.filePath) || '.mp4';
+    // E2E 는 저장 대화 상자를 조작할 수 없어 저장 경로를 환경 변수로 넘긴다
+    let target = process.env.CLIP_ASSIST_TEST_EXPORT || null;
+    if (!target) {
+      const dir = store.settings.lastExportDir && fs.existsSync(store.settings.lastExportDir) ? store.settings.lastExportDir : app.getPath('videos');
+      const r = await dialog.showSaveDialog(win!, {
+        title: '클립 내보내기',
+        defaultPath: path.join(dir, exportName(c, ext)),
+        filters: [{ name: '영상', extensions: [ext.slice(1)] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      target = r.filePath;
+      store.updateSettings({ lastExportDir: path.dirname(target) });
+    }
+    if (path.resolve(target).toLowerCase() === path.resolve(c.filePath).toLowerCase()) return target; // 같은 파일
+    await fs.promises.copyFile(c.filePath, target);
+    return target;
   });
 
   // ---- ROI 확인 ----
