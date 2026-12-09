@@ -20,6 +20,7 @@ import type {
 } from '../shared/types';
 import { isProtectedClip, isUncertainClip } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
+import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 import { fillIcons, ICONS } from './icons';
 
 declare global {
@@ -242,6 +243,8 @@ interface Match {
   live: boolean;
   /** 게임 감시로 시작·끝을 기록한 판인지 (아니면 클립 시간 간격으로 묶은 것) */
   recorded: boolean;
+  /** 게임 감시로 기록한 판이면 그 기록 (실험체·킬 수) */
+  game?: GameRecord;
   clips: ClipView[];
   engs: EngView[];
   marks: { at: number; clip: ClipView; offset: number }[];
@@ -261,7 +264,7 @@ function buildMatches(): Match[] {
     const mine = clips.filter((c) => !used.has(c.id) && c.endAt >= g.startAt && c.startAt <= end);
     if (!mine.length && end - g.startAt < 60_000) continue; // 바로 꺼진 게임
     mine.forEach((c) => used.add(c.id));
-    out.push({ key: g.id, startAt: g.startAt, endAt: end, live: g.endAt === null, recorded: true, clips: mine });
+    out.push({ key: g.id, startAt: g.startAt, endAt: end, live: g.endAt === null, recorded: true, game: g, clips: mine });
   }
   let cur: Omit<Match, 'index' | 'engs' | 'marks'> | null = null;
   for (const c of clips.filter((x) => !used.has(x.id))) {
@@ -283,6 +286,13 @@ function buildMatches(): Match[] {
     const marks = m.clips.flatMap((c) => c.markers.filter((k) => k.kind === 'manual').map((k) => ({ at: k.at, clip: c, offset: k.offset })));
     return { ...m, index: perDay.get(d)!, engs: [...seen.values()].sort((a, b) => a.tag.start - b.tag.start), marks };
   });
+}
+
+/** 판 제목 "쇼이치 TK 3 K 5" — 판 끝 HUD 값이 없으면(진행 중·숫자 본보기 없음) 교전 기록으로 근사 */
+function matchTitle(m: Match): string {
+  const g = m.game;
+  const est = g?.kills == null && g?.teamKills == null ? countsFromEngagements(m.clips) : {};
+  return gameTitle(characterName(g, state.settings.characterNames), g?.kills ?? est.kills, g?.teamKills ?? est.teamKills, g?.practice);
 }
 
 let matches: Match[] = [];
@@ -439,7 +449,7 @@ function renderDays(): void {
       for (const m of list) {
         const b = h('i', pvpOf(m) ? 'pvp' : '');
         b.style.height = `${Math.max(14, (pvpOf(m) / most) * 100)}%`;
-        b.title = `판 ${pad(m.index)} · ${fmtHm(m.startAt)} · PvP 교전 ${pvpOf(m)}`;
+        b.title = `${matchTitle(m)} · ${fmtHm(m.startAt)} · PvP 교전 ${pvpOf(m)}`;
         bars.append(b);
       }
       card.append(date, big, h('div', 'day-card-stat', `PvP 교전 ${pvp} · 클립 ${clips}`), bars);
@@ -479,7 +489,7 @@ function renderMatchStrip(): void {
       ico.append(icon('swords'), h('b', undefined, String(pvp)));
       const body = h('div', 'mcard-body');
       const title = h('div', 'mcard-title');
-      title.append(h('b', undefined, `판 ${pad(m.index)}`));
+      title.append(h('b', undefined, matchTitle(m)));
       if (m.live) title.append(h('span', 'live-badge', '진행 중'));
       else if (!m.recorded) title.append(h('span', 'muted small', '기록 없음'));
       body.append(
@@ -508,12 +518,14 @@ function renderPlayerHead(): void {
   updatePlayTime();
   updateFbButtons();
   el.btnPrevEng.disabled = el.btnNextEng.disabled = !(m && shownEngs(m).length);
+  el.clipTitle.classList.toggle('editable', !!m?.game);
+  el.clipTitle.title = m?.game ? '눌러서 실험체 이름 바꾸기' : '';
   if (!m) {
     el.clipTitle.textContent = '판을 선택하세요';
     el.clipTime.textContent = '';
     return;
   }
-  el.clipTitle.textContent = `판 ${pad(m.index)}`;
+  el.clipTitle.textContent = matchTitle(m);
   if (!clip) {
     el.clipTime.textContent = shownClips(m).length
       ? ''
@@ -1730,6 +1742,45 @@ document.addEventListener('keydown', (e) => {
     stepFrame(e.code === 'Period' ? 1 : -1);
   }
 }, true);
+
+// ---------- 실험체 이름 직접 정하기 (판 제목 클릭) ----------
+el.clipTitle.addEventListener('click', () => {
+  const g = currentMatch()?.game;
+  if (!g || document.getElementById('charInput')) return;
+  const names = [...new Set([...Object.values(CHARACTER_NAMES), ...Object.values(state.settings.characterNames ?? {})])].sort((a, b) => a.localeCompare(b, 'ko'));
+  const list = h('datalist');
+  list.id = 'charNames';
+  for (const n of names) {
+    const o = document.createElement('option');
+    o.value = n;
+    list.append(o);
+  }
+  const input = document.createElement('input');
+  input.id = 'charInput';
+  input.className = 'char-input';
+  input.setAttribute('list', 'charNames');
+  input.placeholder = g.character != null ? `실험체 #${g.character} 이름` : '실험체 이름';
+  input.value = characterName(g, state.settings.characterNames) ?? '';
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    input.remove();
+    list.remove();
+    el.clipTitle.style.display = '';
+    if (save && input.value.trim() !== (characterName(g, state.settings.characterNames) ?? '')) void api.setGameCharacter(g.id, input.value.trim());
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // 재생 단축키(스페이스·화살표)와 겹치지 않게
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  el.clipTitle.style.display = 'none';
+  el.clipTitle.after(input, list);
+  input.focus();
+  input.select();
+});
 
 api.onObsStatus(renderObs);
 api.onDetector((s) => state && renderDetector(s));

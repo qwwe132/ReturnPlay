@@ -227,6 +227,9 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(got, [("start", "hud"), ("end", "result")])
         self.assertAlmostEqual(e.match_events[0].t, 1020.0, delta=1.0)
         self.assertAlmostEqual(e.match_events[1].t, 1059.5, delta=1.0)
+        # 숫자 본보기가 없으면 판 끝에 킬 수를 붙이지 않는다
+        self.assertIsNone(e.match_events[1].k)
+        self.assertNotIn("k", e.match_events[1].to_json())
 
     def test_short_dark_flash_is_not_death(self):
         """화면 전환·스킬 연출로 2~3초 어두워지는 건 사망이 아니다 (실제 녹화본 오탐 3건)"""
@@ -323,6 +326,32 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual(out[0].k_delta, 1)
             self.assertEqual(out[0].score, 1.0)
             self.assertIn("kill_delta", out[0].signals)
+
+    def test_match_end_carries_final_kill_count(self):
+        """판 끝 이벤트에 그 판에서 마지막으로 확정된 HUD K 값을 붙인다 (판 제목 "실험체 TK n K n")"""
+        with tempfile.TemporaryDirectory() as d:
+            w, h = PROFILE.crop_size("k_value")
+            col = Collector(Path(d), (h, w))
+            truth = {}
+            for digit in range(10):
+                img = frame(k=digit)
+                before = {c.id for c in col.clusters}
+                col.add(PROFILE.crop(img, "k_value"))
+                truth.update({c.id: digit for c in col.clusters if c.id not in before})
+            col.build(truth)
+            e = Engine(PROFILE, col.load_templates())
+            clock = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+            frames = [frame(clock="00:00", k=9) for _ in range(40)]  # 대기로비(이전 판 숫자가 남아 있어도 안 셈)
+            frames += [frame(clock=clock(i), k=0) for i in range(40)]
+            frames += [frame(clock=clock(40 + i), k=2) for i in range(20)]
+            frames += [frame(clock=clock(60 + i), k=4) for i in range(20)]
+            frames += [frame(hud=False, exit=True) for _ in range(6)]
+            run(e, frames)
+            got = [(m.kind, m.reason) for m in e.match_events]
+            self.assertEqual(got, [("start", "hud"), ("end", "result")])
+            self.assertEqual(e.match_events[1].k, 4)
+            self.assertIsNone(e.match_events[1].tk)  # TK 본보기는 이 테스트에서 안 만듦
+            self.assertEqual(e.match_events[1].to_json()["k"], 4)
 
     def test_trailing_kill_extends_end(self):
         with tempfile.TemporaryDirectory() as d:

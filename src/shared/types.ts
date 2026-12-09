@@ -41,6 +41,8 @@ export interface Settings {
   clipKeepDays: number;
   /** 저장 드라이브 남은 공간이 이보다 적으면 판 끝에 경고 (GB, 0 = 끔) */
   lowSpaceWarnGB: number;
+  /** 실험체 번호별로 사용자가 정한 이름 (표에 없거나 틀린 번호) — 키는 번호 문자열 */
+  characterNames?: Record<string, string>;
 }
 
 /** 자동 정리·일괄 삭제에서 빼는 클립: ★ 보관, 또는 감지 판정을 남긴 클립 (개선 분석용) */
@@ -64,6 +66,15 @@ export interface GameRecord {
   startAt: number;
   /** 진행 중이면 null */
   endAt: number | null;
+  /** 게임 로그(Player.log)에서 읽은 실험체 번호 */
+  character?: number;
+  /** 이 판에 사용자가 직접 정한 실험체 이름 (번호보다 우선) */
+  characterName?: string;
+  /** 연습 모드 판 (게임 로그 기준) */
+  practice?: boolean;
+  /** 판 끝 HUD 에서 읽은 내 킬(K)·팀 킬(TK) */
+  kills?: number;
+  teamKills?: number;
 }
 
 export type AutoPhase = 'off' | 'waiting' | 'launching' | 'connecting' | 'detecting' | 'finishing' | 'error';
@@ -370,6 +381,8 @@ export interface RendererApi {
   setClipFeedback(id: string, feedback: ClipFeedback[]): Promise<void>;
   deleteClipsPermanently(ids: string[]): Promise<DeleteClipsResult>;
   feedbackReport(): Promise<FeedbackReportResult>;
+  /** 판의 실험체 이름을 직접 정함 (번호가 있는 판이면 그 번호의 이름으로도 기억) */
+  setGameCharacter(gameId: string, name: string): Promise<void>;
   onObsStatus(cb: (s: ObsStatus) => void): () => void;
   onPending(cb: (p: PendingCapture[]) => void): () => void;
   onClips(cb: (c: ClipView[]) => void): () => void;
@@ -413,6 +426,7 @@ export const Invoke = {
   setClipFeedback: 'clip:set-feedback',
   deleteClipsPermanently: 'clip:delete-permanent',
   feedbackReport: 'feedback:report',
+  setGameCharacter: 'game:set-character',
   captureObsFrame: 'roi:capture-obs',
   openImageFile: 'roi:open-image',
   getRois: 'roi:get',

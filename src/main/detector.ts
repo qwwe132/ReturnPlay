@@ -215,7 +215,7 @@ export class Detector extends EventEmitter {
         break;
       case 'match':
         // 화면 기준 판 시작/끝 (detector/match_state.py)
-        this.emit('match', { event: msg.event, t: Math.round(msg.t * 1000), reason: msg.reason });
+        this.emit('match', { event: msg.event, t: Math.round(msg.t * 1000), reason: msg.reason, k: msg.k, tk: msg.tk });
         break;
       case 'error':
         if (msg.for === 'frame') this.inFlight = false;

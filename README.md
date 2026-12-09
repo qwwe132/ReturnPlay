@@ -1,4 +1,4 @@
-# 타임 트레일
+# ReturnPlay
 
 OBS 리플레이 버퍼를 이용해 **F9를 누른 시점 기준 앞 30초 + 뒤 30초** 클립을 저장하고, 마커 타임라인으로 확인하는 Electron 앱.
 
@@ -7,7 +7,7 @@ OBS 리플레이 버퍼를 이용해 **F9를 누른 시점 기준 앞 30초 + �
 2. **설정 → 출력 → 리플레이 버퍼**: 활성화, **최대 리플레이 시간 ≥ 120초** (앱의 "최대 클립 길이" 이상)
 
 ## 설치 (설치 파일)
-`release\TimeTrail-Setup-<버전>.exe` 실행 → 설치 폴더 선택 → 완료. Python 감지기가 같이 들어 있어 따로 설치할 것이 없음.
+`release\ReturnPlay-Setup-<버전>.exe` 실행 → 설치 폴더 선택 → 완료. Python 감지기가 같이 들어 있어 따로 설치할 것이 없음.
 - **윈도우 시작 시 트레이로 실행** (기본 켜짐, 설정·트레이 메뉴에서 끄기). 창의 X를 누르면 **"종료하시겠습니까?" 예/아니오** 확인 창(예 = 앱 종료, 게임 감시·감지도 멈춤). 트레이 메뉴 "종료"는 확인 없이 종료
 - **게임 감시** (기본 켜짐): `EternalReturn.exe`가 뜨면
   1. OBS가 안 켜져 있으면 `obs64.exe --startreplaybuffer --disable-shutdown-check`로 실행 (창은 그대로 보임, 비정상 종료 뒤 뜨는 안전 모드 확인 창은 건너뜀)
@@ -23,6 +23,13 @@ OBS 리플레이 버퍼를 이용해 **F9를 누른 시점 기준 앞 30초 + �
 - **왼쪽 아이콘**: 필름 = 영상 화면(판 카드·플레이어·교전 타임라인), 달력 = **일자별 목록**(날짜마다 판 수·PvP 교전·클립 수와 판별 막대).
   날짜 카드를 누르면 그 날 판들의 영상 화면으로 감. 상단의 날짜 글자를 눌러도 일자별 목록으로
 - **위**: 고른 날짜의 판(게임 한 판) 카드 — 화면으로 잡은 판 시작~끝 기준. 기록 없는 클립은 15분 간격으로 묶어 "기록 없음" 판으로 표시.
+  - **판 제목 = "실험체 TK 팀킬 K 내킬"** (예: `쇼이치 TK 7 K 3`, 연습 모드는 앞에 "연습"). 이번 판 알림 제목에도 붙음
+  - 실험체: 게임이 남기는 로그(`%USERPROFILE%\AppData\LocalLow\NimbleNeuron\Eternal Return\Player.log`)의
+    `CharacterCode(번호)` 를 읽음 (로그 글만 읽고 게임 파일·메모리는 건드리지 않음). 번호→이름 표는 `src/shared/characters.ts`
+    (1~92, 번호별 공식 초상화와 대조). 표에 없는 최근 실험체는 "실험체 #번호"
+  - 영상 위 판 제목을 누르면 실험체 이름을 직접 정할 수 있음 — 번호가 있는 판이면 그 번호의 이름으로 기억해 다른 판에도 쓰임.
+    게임 로그는 지금·직전 실행분만 남아 그보다 오래된 판은 "실험체 미확인"
+  - K·TK: 판 끝에 감지기가 HUD 숫자에서 마지막으로 확정한 값 (숫자 본보기가 있을 때). 없으면 교전마다 늘어난 수를 더한 근사값
   카드 문구 `PvP 교전 M · 클립 K · 사냥/불확실 U`, 아이콘 숫자는 PvP 교전 수
 - **사냥/불확실 클립** = PvP 점수가 0이고 F9 마커도 없는 클립(동물 사냥 등). 지우지 않고 기본으로 **접어 둠** —
   타임라인 위 "사냥/불확실 N개 보기"를 켜면 회색으로 같이 나옴. 설정 → 클립의 "최대 개수"/"보관 일수"(0 = 무제한)를 넣으면
@@ -110,6 +117,7 @@ npm start
 ```
 npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
 npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) + 판정 리포트 (feedbackReport.ts) 단위 테스트
+npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 제목 (characters.ts) 단위 테스트
 npm run test:e2e        # 가짜 OBS + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
 node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
@@ -130,6 +138,8 @@ node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 re
 | `src/main/clipManager.ts` | 마커 → 대기 → 저장 → 트림 → 클립 등록 |
 | `src/main/ffmpeg.ts` | 길이 측정, 끝 N초 자르기 (ffmpeg-static) |
 | `src/main/feedbackReport.ts` | 감지 판정 리포트(md·json) 만들기 |
+| `src/main/gameLog.ts` | 이터널 리턴 Player.log 에서 판별 실험체 번호 읽기 |
+| `src/shared/characters.ts` | 실험체 번호→이름 표, 판 제목 "실험체 TK n K n" |
 | `src/main/storagePolicy.ts` | 저장공간 자동 정리 대상 고르기 (용량 한도·보관 일수·보관 표시) |
 | `src/main/store.ts` | 설정/클립 JSON 저장 (`%APPDATA%\game-clip-assistant\store.json`) |
 | `src/preload/preload.ts` | `window.api` 브리지 |

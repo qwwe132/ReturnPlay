@@ -1,7 +1,7 @@
 {
   "name": "game-clip-assistant",
   "version": "0.1.0",
-  "description": "타임 트레일 — OBS 리플레이 버퍼로 게임 교전을 자동 저장하는 하이라이트 앱",
+  "description": "ReturnPlay — OBS 리플레이 버퍼로 게임 교전을 자동 저장하는 하이라이트 앱",
   "main": "dist/main/main.js",
   "private": true,
   "scripts": {
@@ -10,6 +10,7 @@
     "start": "npm run build && electron .",
     "dev": "node scripts/build.mjs && electron .",
     "test:storage": "node scripts/test-storage.mjs",
+    "test:gamelog": "node scripts/test-gamelog.mjs",
     "test:detector": "detector\\.venv\\Scripts\\python -m unittest discover -s detector/tests",
     "test:e2e": "npm run build && node scripts/e2e-detect.mjs --canvas 1080 && node scripts/e2e-detect.mjs --canvas 4k && node scripts/e2e-calib.mjs && node scripts/e2e-auto.mjs",
     "build:detector": "detector\\.venv\\Scripts\\python -m PyInstaller detector/detector.spec --noconfirm --distpath build/detector-dist --workpath build/pyi",
@@ -29,9 +30,9 @@
   },
   "build": {
     "appId": "com.timetrail.app",
-    "productName": "타임 트레일",
-    "executableName": "TimeTrail",
-    "artifactName": "TimeTrail-Setup-${version}.${ext}",
+    "productName": "ReturnPlay",
+    "executableName": "ReturnPlay",
+    "artifactName": "ReturnPlay-Setup-${version}.${ext}",
     "directories": {
       "output": "release",
       "buildResources": "assets"
@@ -69,7 +70,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "타임 트레일",
+      "shortcutName": "ReturnPlay",
       "runAfterFinish": true,
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico"

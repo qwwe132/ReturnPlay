@@ -22,7 +22,7 @@ import numpy as np
 
 from lumia_detect.badge import read_badge
 from lumia_detect.color import channel_stats
-from lumia_detect.counter import read_field, to_events, with_two_digit_templates
+from lumia_detect.counter import final_confirmed_value, read_field, to_events, with_two_digit_templates
 from lumia_detect.death import FaceStat, detect_death
 from lumia_detect.glyph import text_score
 from lumia_detect.intervals import GAP_FILL_SAMPLES, to_intervals
@@ -154,6 +154,9 @@ class Engine:
         self.lobby_skipped: list[Engagement] = []
         self.match = MatchTracker()
         self.match_events: list[MatchEvent] = []  # main.py 가 꺼내 보낸다
+        # 진행 중인 판의 K·TK 판독값 — 판 끝 이벤트에 마지막 확정값(판 전체 킬 수)을 붙인다
+        self.match_k: list[tuple[float, int | None]] = []
+        self.match_tk: list[tuple[float, int | None]] = []
         self.samples: deque[Sample] = deque()
         self.closed_until = -math.inf
         self.swords_times: deque[float] = deque()
@@ -189,7 +192,13 @@ class Engine:
         s.lobby = self.clock.update(t, clock_crop)
         s.clock_ink = int(ink_mask(clock_crop).sum()) if clock_crop is not None else 0
         s.exit_score = exit_button_score(self.native_crop(frame, "exit_button", EXIT_SIZE))
-        self.match_events += self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score)
+        for ev in self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score):
+            if ev.kind == "start":
+                self.match_k, self.match_tk = [], []
+            else:
+                ev.k = final_confirmed_value(self.match_k)
+                ev.tk = final_confirmed_value(self.match_tk)
+            self.match_events.append(ev)
         if combat is None:
             # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다
             return s
@@ -209,6 +218,11 @@ class Engine:
             s.a_shape_event = self.a_shape.update(t, self.native_crop(frame, "a_value"))
         if self.tk_templates:
             s.tk = read_field(text_score(p.crop(frame, "tk_value")), self.tk_templates).value
+        if self.match.in_match:
+            if self.ka_templates:
+                self.match_k.append((t, s.k))
+            if self.tk_templates:
+                self.match_tk.append((t, s.tk))
         return s
 
     def native_crop(self, frame: np.ndarray, name: str, size: tuple[int, int] | None = None) -> np.ndarray | None:

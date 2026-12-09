@@ -14,12 +14,16 @@ import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
 import { GB, pickStorageVictims } from './storagePolicy';
 import { buildFeedbackReport } from './feedbackReport';
+import { characterFor, readGameLog } from './gameLog';
+import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
 app.setPath('userData', process.env.CLIP_ASSIST_USER_DATA || path.join(app.getPath('appData'), 'game-clip-assistant'));
 
-const APP_ID = 'com.timetrail.app'; // package.json build.appId 와 같아야 알림이 앱 이름으로 뜸
+// package.json build.appId 와 같아야 알림이 앱 이름으로 뜸. 'ReturnPlay' 로 이름을 바꿀 때 일부러 그대로 둠:
+// 설치본이 예전 '타임 트레일' 위에 덮어 설치되고, 시작 프로그램 등록(레지스트리 값 이름 = 이 ID)도 새 경로로 바뀜
+const APP_ID = 'com.timetrail.app';
 /** 윈도우 시작 시 자동 실행 → 창 없이 트레이로 */
 const START_HIDDEN = process.argv.includes('--hidden');
 /** 테스트는 실제 사용자 시작 프로그램을 건드리지 않는다 */
@@ -203,14 +207,15 @@ function clipLine(c: Clip): string {
 }
 
 /** 판 끝 → 이번 판 클립 알림 (누르면 앱 열림). 사냥/불확실(0점) 클립은 개수만 */
-function notifySession(list: Clip[]): void {
+function notifySession(list: Clip[], g?: GameRecord): void {
   const sure = list.filter((c) => !isUncertainClip(c));
   const unsure = list.length - sure.length;
-  send(Events.notice, { level: 'info', message: `판 끝 — 이번 판 클립 ${sure.length}개${unsure ? ` (사냥/불확실 ${unsure}개 접어 둠)` : ''}` });
+  const head = g ? `${gameLabel(g, list)} — ` : '';
+  send(Events.notice, { level: 'info', message: `판 끝 — ${head}이번 판 클립 ${sure.length}개${unsure ? ` (사냥/불확실 ${unsure}개 접어 둠)` : ''}` });
   const lines = sure.slice(0, 4).map(clipLine);
   if (sure.length > 4) lines.push(`외 ${sure.length - 4}개`);
   if (unsure) lines.push(`사냥/불확실 ${unsure}개는 접어 둠`);
-  const title = sure.length ? `이번 판 클립 ${sure.length}개` : '이번 판 교전 클립 없음';
+  const title = head + (sure.length ? `이번 판 클립 ${sure.length}개` : '이번 판 교전 클립 없음');
   const body = lines.join('\n') || '교전 감지나 F9 마커로 저장된 클립이 없습니다.';
   // E2E(scripts/e2e-auto.mjs)는 윈도우 알림 센터를 볼 수 없어 내용을 파일로 확인한다
   if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-notification.json'), JSON.stringify({ title, body, supported: Notification.isSupported() }));
@@ -222,22 +227,46 @@ function notifySession(list: Clip[]): void {
 }
 let lastNotification: Notification | null = null;
 
+/** 판 제목 "쇼이치 TK 3 K 5" — HUD 판 끝 값이 없으면 교전 기록으로 근사 */
+function gameLabel(g: GameRecord, list: Clip[]): string {
+  const est = g.kills == null && g.teamKills == null ? countsFromEngagements(list) : {};
+  return gameTitle(characterName(g, store.settings.characterNames), g.kills ?? est.kills, g.teamKills ?? est.teamKills, g.practice);
+}
+
 function inGame(c: Clip, g: GameRecord): boolean {
   return c.endAt >= g.startAt && c.startAt <= (g.endAt ?? Date.now());
 }
 
 /** 판 끝: 대기 중 클립을 지금까지 분량으로 저장 → 판 기록 → 알림 → 오래된 사냥/불확실 정리 */
-async function endMatch(id: string, endAt: number, reason: string): Promise<void> {
+async function endMatch(id: string, endAt: number, reason: string, counts?: { k?: number; tk?: number }): Promise<void> {
   const g = store.endGame(id, endAt, reason);
   auto.setInMatch(false);
   if (!g) return;
+  if (counts?.k != null || counts?.tk != null) store.updateGame(g.id, { kills: counts.k, teamKills: counts.tk });
+  fillCharacters();
   send(Events.games, store.games);
   await clips.flushAll().catch(() => undefined);
   // 판 끝 직후 저장된 클립(교전 뒤 여유 구간이 판 끝을 넘는 경우)도 이 판으로 친다
-  notifySession(store.clips.filter((c) => c.startAt <= g.endAt! && c.endAt >= g.startAt));
+  notifySession(store.clips.filter((c) => c.startAt <= g.endAt! && c.endAt >= g.startAt), store.games.find((x) => x.id === g.id));
   await cleanupUncertain();
   await cleanupStorage();
   warnLowSpace();
+}
+
+/** 실험체를 아직 모르는 판을 게임 로그에서 채운다 (판 시작·끝·앱 시작 때). 바뀐 판이 있으면 true */
+function fillCharacters(): boolean {
+  const todo = store.games.filter((g) => g.character == null && !g.characterName);
+  if (!todo.length) return false;
+  const events = readGameLog();
+  if (!events.length) return false;
+  let changed = false;
+  for (const g of todo) {
+    const hit = characterFor(events, g.startAt, g.endAt);
+    if (!hit) continue;
+    store.updateGame(g.id, { character: hit.code, ...(hit.practice ? { practice: true } : {}) });
+    changed = true;
+  }
+  return changed;
 }
 
 /** 설정에 따라 오래된·넘치는 사냥/불확실 클립을 휴지통으로 (F9 마커나 PvP 점수가 있는 클립은 건드리지 않음) */
@@ -513,6 +542,20 @@ function setupIpc(): void {
     if (r.failed.length) send(Events.notice, { level: 'error', message: `${r.failed.length}개는 지우지 못했습니다 (${r.failed[0]})` });
     return r;
   });
+  ipcMain.handle(Invoke.setGameCharacter, (_e, gameId: string, name: string) => {
+    const g = store.games.find((x) => x.id === gameId);
+    if (!g) return;
+    const v = String(name ?? '').trim().slice(0, 30);
+    store.updateGame(g.id, { characterName: v || undefined });
+    // 번호를 아는 판이면 그 번호의 이름으로도 기억 → 같은 실험체의 다른 판·다음 판에도 쓰임
+    if (g.character != null && v) {
+      const names = { ...(store.settings.characterNames ?? {}), [String(g.character)]: v };
+      store.updateSettings({ characterNames: names });
+      for (const x of store.games) if (x.character === g.character && x.characterName === v) store.updateGame(x.id, { characterName: undefined });
+      send(Events.settings, store.settings);
+    }
+    send(Events.games, store.games);
+  });
   ipcMain.handle(Invoke.feedbackReport, () => {
     const r = writeFeedbackReport();
     if (!IS_TEST) shell.showItemInFolder(r.mdPath); // 테스트는 탐색기 창을 띄우지 않는다
@@ -639,15 +682,16 @@ app.whenReady().then(() => {
       if (loose.length) notifySession(loose);
     }
   });
-  detector.on('match', (m: { event: 'start' | 'end'; t: number; reason: string }) => {
+  detector.on('match', (m: { event: 'start' | 'end'; t: number; reason: string; k?: number; tk?: number }) => {
     const open = store.openGame();
     if (m.event === 'start') {
       if (open) return;
       store.startGame(auto.status.game ?? 'screen', m.t);
+      fillCharacters();
       send(Events.games, store.games);
       auto.setInMatch(true);
     } else if (open) {
-      void endMatch(open.id, m.t, m.reason);
+      void endMatch(open.id, m.t, m.reason, { k: m.k, tk: m.tk });
     }
   });
   if (shouldDetect()) detector.start();
@@ -665,6 +709,7 @@ app.whenReady().then(() => {
   createTray();
   registerHotkey(store.settings.hotkey);
   applyLoginItem();
+  if (fillCharacters()) send(Events.games, store.games);
   void cleanupUncertain().then(() => cleanupStorage());
 
   // 이전에 연결 정보가 있으면 자동 연결 시도 (게임 감시 모드면 게임이 뜰 때 연결)

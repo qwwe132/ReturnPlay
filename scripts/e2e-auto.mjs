@@ -166,11 +166,28 @@ fs.writeFileSync(
 );
 log(`준비 완료 (작업 폴더 ${work})`);
 
+// ---------- 가짜 이터널 리턴 로그 (판별 실험체) ----------
+// 실제 Player.log 형식: 본게임 접속 → 10초쯤 뒤 CharacterCode. 18 = 쇼이치
+const erLogDir = path.join(work, 'er-log');
+fs.mkdirSync(erLogDir, { recursive: true });
+const logTime = (ms) => {
+  const d = new Date(ms);
+  const p2 = (n, w = 2) => String(n).padStart(w, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())},${p2(d.getMilliseconds(), 3)}`;
+};
+fs.writeFileSync(
+  path.join(erLogDir, 'Player.log'),
+  [
+    `[INFO][PC][${logTime(Date.now() - 20_000)}][1][GameClient:Init:232] [GameClient] battleTokenKey: , host: 0.0.0.0, userId: 1`,
+    `[INFO][PC][${logTime(Date.now() - 10_000)}][1][ItemGuide:UpdateGuide:54] [InitGuide] Start Load Guide. CharacterCode(18))`,
+  ].join('\r\n'),
+);
+
 // ---------- 앱 ----------
 const launch = appCommand(ROOT, CDP_PORT);
 const app = spawn(launch.cmd, launch.args, {
   cwd: ROOT,
-  env: { ...process.env, CLIP_ASSIST_USER_DATA: userData },
+  env: { ...process.env, CLIP_ASSIST_USER_DATA: userData, CLIP_ASSIST_ER_LOG_DIR: erLogDir },
 });
 children.push(app);
 app.on('exit', (code) => finish(false, `앱이 종료됨 (code ${code})`));
@@ -305,7 +322,7 @@ for (const opt of ['--startreplaybuffer', '--disable-shutdown-check']) if (!ls[0
 if (ls[0] && path.resolve(ls[0].cwd).toLowerCase() !== path.resolve(obsDir).toLowerCase()) problems.push(`OBS 작업 폴더 ${ls[0].cwd}`);
 if (!obsEvents().find((e) => e.ev === 'listening' && e.bufferActive)) problems.push('가짜 OBS 가 리플레이 버퍼 켠 채로 시작하지 않음');
 const fight = ended.clips.find((c) => c.engagements > 0);
-if (!/^이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
+if (!/^쇼이치 TK \d+ K \d+ — 이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
 if (!noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망')) problems.push(`알림 내용 "${noti.body}"`);
 if (!ended.toasts.some((t) => t.includes('이번 판 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
 if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 판 끝에 즉시 저장되지 않음 (postSeconds 120)`);
@@ -315,6 +332,9 @@ const reasons = (fin.games ?? []).map((g) => g.endReason);
 if ((fin.games?.length ?? 0) < 2 || fin.games.some((g) => !g.endAt) || reasons[0] !== 'result' || reasons[1] !== 'exit') problems.push(`판 기록 ${JSON.stringify(fin.games)}`);
 if (fin.games?.[0] && fin.games[0].endAt - fin.games[0].startAt > 90_000) problems.push(`첫 판 길이 ${(fin.games[0].endAt - fin.games[0].startAt) / 1000}s — 대기로비까지 판에 들어감`);
 if (!fin.matchCards?.some((t) => /PvP 교전 [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
+// 판 제목: 게임 로그의 실험체 + TK/K, "판 01" 같은 번호는 없음
+if (fin.games?.[0]?.character !== 18) problems.push(`실험체 번호 ${fin.games?.[0]?.character} (기대 18)`);
+if (!fin.matchCards?.some((t) => /쇼이치 TK \d+ K \d+/.test(t)) || fin.matchCards.some((t) => /판 \d/.test(t))) problems.push(`판 카드 제목 ${JSON.stringify(fin.matchCards)}`);
 // 개발용 메뉴는 개발 실행에서만
 if (fin.dev !== !PACKAGED || fin.devMenuVisible !== !PACKAGED) problems.push(`개발 메뉴 dev=${fin.dev} 보임=${fin.devMenuVisible} (설치본=${PACKAGED})`);
 // 테스트 실행이 실제 시작 프로그램에 등록되면 안 됨

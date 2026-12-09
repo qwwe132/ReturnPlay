@@ -30,9 +30,17 @@ class MatchEvent:
     kind: str  # "start" | "end"
     t: float
     reason: str  # start: "hud" / end: "result" | "lobby" | "hud_gone" | "flush"
+    # end 만: 이 판에서 마지막으로 확정된 HUD K(내 킬)·TK(팀 킬). 숫자 본보기가 없거나 못 읽었으면 None
+    k: int | None = None
+    tk: int | None = None
 
     def to_json(self) -> dict:
-        return {"event": self.kind, "t": self.t, "reason": self.reason}
+        out = {"event": self.kind, "t": self.t, "reason": self.reason}
+        if self.k is not None:
+            out["k"] = self.k
+        if self.tk is not None:
+            out["tk"] = self.tk
+        return out
 
 
 class MatchTracker:

@@ -281,3 +281,8 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .btn.danger-fill:disabled { background: var(--panel-2); border-color: var(--line); color: var(--muted); }
 .tl-clip.pick-on { background: #b8323f; }
 .tl-clip.pick-off { background: #3a3c42; outline: 1px dashed #6a6d75; outline-offset: -1px; }
+
+/* 판 제목 (실험체 이름) — 눌러서 이름 바꾸기 */
+#clipTitle.editable { cursor: pointer; border-bottom: 1px dashed transparent; }
+#clipTitle.editable:hover { border-bottom-color: var(--muted, #888); }
+.char-input { font: inherit; font-weight: 700; width: 180px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--accent, #4c8dff); background: var(--panel, #1c1f26); color: inherit; }

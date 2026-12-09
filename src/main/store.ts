@@ -95,6 +95,14 @@ export class Store {
     return g;
   }
 
+  updateGame(id: string, patch: Partial<GameRecord>): GameRecord | undefined {
+    const g = this.data.games.find((x) => x.id === id);
+    if (!g) return undefined;
+    Object.assign(g, patch);
+    this.save();
+    return g;
+  }
+
   updateSettings(patch: Partial<Settings>): Settings {
     this.data.settings = { ...this.data.settings, ...patch };
     this.save();
