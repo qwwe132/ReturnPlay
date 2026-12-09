@@ -104,6 +104,7 @@ test('감지 판정을 남긴 클립은 자동 정리에서 빠짐', () => {
 
 test('판정 리포트: 종류별 개수·오탐 신호·놓친 교전 근처 감지', () => {
   const a = clip(1);
+  a.filePath = 'C:\\Users\\someone\\Videos\\GameClips\\fight_a.mp4';
   a.engagements = [{ start: a.startAt + 5000, end: a.startAt + 15000, score: 0.5, signals: ['teammate_death'], kDelta: 0, aDelta: 0, tkDelta: 0, died: false, teammateDeaths: 1, teamCombatRatio: 0.2, countersAvailable: true }];
   a.feedback = [{ kind: 'reject', at: a.engagements[0].start, engStart: a.engagements[0].start, createdAt: NOW }];
   const b = clip(1, { pvp: false });
@@ -123,4 +124,8 @@ test('판정 리포트: 종류별 개수·오탐 신호·놓친 교전 근처 �
   assert.equal(miss.nearby.length, 1); // 사냥 클립의 0점 교전(5~12초)이 ±30초 안
   assert.match(md, /교전 아님 \(오탐\)/);
   assert.match(md, /놓친 교전/);
+  // 남에게 보내는 파일이라 폴더 경로(윈도우 사용자명)가 없어야 함
+  for (const e of report.entries) assert.doesNotMatch(e.clip.file, /[\\/]/);
+  assert.equal(rej.clip.file, 'fight_a.mp4');
+  assert.doesNotMatch(md + JSON.stringify(report), /Users|someone/);
 });
