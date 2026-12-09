@@ -74,7 +74,10 @@ class ReadBarsTest(unittest.TestCase):
         self.assertEqual(enemy_teams(read_bars(big)), frozenset({"t6"}))
 
 
-def with_enemy(img):
+def with_enemy(img, me=True):
+    """적 체력바 + (기본) 화면 가운데 내 체력바"""
+    if me:
+        draw_bar(img, 887, 362, PALETTE["self"])
     return draw_bar(img, 1100, 500, PALETTE["t5"])
 
 
@@ -95,6 +98,17 @@ class EngineEnemyTest(unittest.TestCase):
         out, _ = run(e, frames)
         self.assertNotIn("enemy_visible", out[0].signals)
         self.assertEqual(out[0].score, 0.0)
+
+    def test_enemy_without_me_on_screen_is_ignored(self):
+        """카메라만 옮겨 멀리 있는 팀원 교전을 보는 장면: 적은 보이지만 내 체력바가 없음 → 내 교전 아님"""
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(20)] + [with_enemy(frame(mate_fight=True), me=False) for _ in range(6)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(out, [])
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(20)] + [with_enemy(frame(combat=True), me=False) for _ in range(6)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertNotIn("enemy_visible", out[0].signals)
 
     def test_teammate_death_with_enemy_scores(self):
         """팀원 사망 + 내 화면에 적 = 팀원 사망 점수 0.8"""

@@ -108,7 +108,7 @@ class Sample:
     tk: int | None = None
     dead_teammates: tuple[int, ...] | None = None
     team_combat: bool | None = None
-    enemy_teams: frozenset[str] | None = None  # 화면에 체력바가 보인 적 팀 색 (enemy_bars.PALETTE 키)
+    enemy_teams: frozenset[str] | None = None  # 내 캐릭터와 같은 화면에 체력바가 보인 적 팀 색 (enemy_bars.PALETTE 키)
     team_trigger: bool = False  # 내 배지는 꺼져 있지만 팀원 전투 + 적이 보임
     # 숫자 본보기가 없을 때: K/A 칸 글자 모양이 바뀐 시각 (이 샘플에서 확정된 변화)
     k_shape_event: float | None = None
@@ -217,7 +217,11 @@ class Engine:
         rings = [p.crop(frame, "team_ring1"), p.crop(frame, "team_ring2")]
         s.dead_teammates = tuple(dead_slots(bars))
         s.team_combat = bool(combat_slots(rings, bars))
-        s.enemy_teams = enemy_teams(read_bars(frame))
+        bars_on_screen = read_bars(frame)
+        # 내 체력바(자신 색)가 같은 화면에 있을 때만 적을 센다 — 카메라만 옮겨 멀리 있는 팀원 교전을 구경하는 장면은
+        # 내가 갈 수 없는 싸움이라 내 교전이 아님 (2026-12-09 사용자 판정 #4). 킬 교전 25개에서 이 조건으로 잃은 것 없음
+        me_on_screen = any(b.team == "self" for b in bars_on_screen)
+        s.enemy_teams = enemy_teams(bars_on_screen) if me_on_screen else frozenset()
         # 내 배지는 꺼져 있는데 팀원이 싸우고 내 화면에 적이 보임 = 내가 근처에 있는 팀원 교전
         s.team_trigger = not combat and s.team_combat and bool(s.enemy_teams)
         if self.ka_templates:
