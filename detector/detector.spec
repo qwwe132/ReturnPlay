@@ -2,13 +2,16 @@
 # 결과: build/detector-dist/detector/detector.exe (+ _internal), 설치본의 resources/detector 로 들어간다.
 from pathlib import Path
 
+from PyInstaller.utils.hooks import copy_metadata
+
 HERE = Path(SPECPATH)
 
 a = Analysis(
     [str(HERE / "entry.py")],
     pathex=[str(HERE)],
     hiddenimports=["main", "scan_video", "badge_calib"],
-    datas=[(str(HERE / "templates"), "templates")],  # 결과 화면 "나가기" 템플릿
+    # 결과 화면 "나가기" 템플릿 + OpenCV 라이선스 파일(LICENSE.txt, LICENSE-3RD-PARTY.txt — THIRD_PARTY_NOTICES.md)
+    datas=[(str(HERE / "templates"), "templates"), *copy_metadata("opencv-python-headless")],
     excludes=["tkinter", "unittest", "pydoc", "matplotlib", "PIL"],
 )
 pyz = PYZ(a.pure)

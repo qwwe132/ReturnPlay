@@ -112,6 +112,7 @@ npm start
 - **ROI 확인** (개발용): 왼쪽 레일 → OBS 캡처에 감지 ROI를 그려 좌표가 맞는지 확인
 - **숫자 본보기** (개발용): K/A 판독용. 감지 중 모인 숫자 조각 묶음에 0~9를 붙이면 생성 (0~9가 다 모이면 K/A 칸 모양 변화 대신 숫자 판독 사용)
 - 감지 로직·좌표 출처: [lumia-briefing-room](https://github.com/NCookies/lumia-briefing-room) (MIT) — [vendor/lumia-briefing-room](vendor/lumia-briefing-room/README.md)
+- 라이선스: ReturnPlay 는 MIT ([LICENSE](LICENSE)). 설치 파일에 함께 들어가는 FFmpeg(GPL-3.0)·OpenCV·Electron 등은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). 이터널 리턴 관련 저작물은 님블뉴런 소유이며 비공식 팬 도구입니다
 
 ## 테스트
 ```

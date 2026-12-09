@@ -76,6 +76,18 @@ Nimble Neuron. Eternal Return and all related names, characters, game screens,
 logos and trademarks belong to Nimble Neuron. The licenses above cover only the
 source code in this repository, not any of Nimble Neuron's works.
 
+detector/templates/exit_button.png is a small black-and-white mask of the
+in-game "나가기" (Exit) button text, taken from an Eternal Return game screen
+so the detector can recognise the result screen. It is Nimble Neuron's work and
+is not covered by the licenses above.
+
+Software bundled with the ReturnPlay installer (Electron, FFmpeg, OpenCV, NumPy,
+Python and others) is listed with its licenses in THIRD_PARTY_NOTICES.md.
+
 이 라이선스는 이 저장소의 소스 코드에만 적용됩니다. ReturnPlay 는 비공식 팬 도구이며
 님블뉴런과 관계가 없습니다. 이터널 리턴의 이름·실험체·게임 화면·로고·상표 등은
 님블뉴런의 저작물로 이 라이선스의 대상이 아닙니다.
+detector/templates/exit_button.png 는 결과 화면을 알아보려고 게임 화면의 "나가기" 글자를
+흑백으로 따 온 작은 이미지로, 님블뉴런의 저작물이며 위 라이선스의 대상이 아닙니다.
+설치 파일에 함께 들어가는 프로그램(Electron, FFmpeg, OpenCV, NumPy, Python 등)의
+라이선스는 THIRD_PARTY_NOTICES.md 에 있습니다.
