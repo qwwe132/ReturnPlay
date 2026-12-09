@@ -85,13 +85,30 @@
               <div id="vcHover" class="vc-hover" hidden></div>
             </div>
             <div class="vc-row">
-              <button id="vcPlay" class="vc-btn" title="재생/일시정지 (Space)" data-icon="vcPlay"></button>
-              <button id="vcMute" class="vc-btn" title="소리 끄기/켜기 (M)" data-icon="vcVol"></button>
-              <input id="vcVolume" class="vc-volume" type="range" min="0" max="1" step="0.05" value="1" title="음량" />
-              <span id="vcTime" class="vc-time"></span>
-              <span id="vcEngLabel" class="vc-eng-label"></span>
-              <div class="spacer"></div>
-              <button id="vcFull" class="vc-btn" title="전체 화면 (F, 더블클릭)" data-icon="vcFull"></button>
+              <div class="vc-left">
+                <button id="vcMute" class="vc-btn" title="소리 끄기/켜기 (M)" data-icon="vcVol"></button>
+                <input id="vcVolume" class="vc-volume" type="range" min="0" max="1" step="0.05" value="1" title="음량" />
+                <span id="vcTime" class="vc-time"></span>
+                <span id="vcEngLabel" class="vc-eng-label"></span>
+              </div>
+              <div class="vc-center">
+                <button id="btnBack5" class="vc-step" title="5초 뒤로 (←)">−5초</button>
+                <button id="btnBackFrame" class="vc-step" title="프레임 뒤로 (,) — Shift 누르면 1프레임">−3F</button>
+                <button id="vcPlay" class="vc-btn vc-play" title="재생/일시정지 (Space)" data-icon="vcPlay"></button>
+                <button id="btnFwdFrame" class="vc-step" title="프레임 앞으로 (.) — Shift 누르면 1프레임">+3F</button>
+                <button id="btnFwd5" class="vc-step" title="5초 앞으로 (→)">+5초</button>
+              </div>
+              <div class="vc-right">
+                <div class="vc-speed">
+                  <button id="speedValue" class="vc-step speed-value" title="배속 0.1~3배 — 눌러서 조절 ([ / ] 키로 한 단계씩)">x1.0</button>
+                  <div id="speedPop" class="speed-pop" hidden>
+                    <span id="speedPopValue" class="speed-pop-value">x1.0</span>
+                    <input id="speedRange" type="range" min="0" max="8" step="1" value="4" title="배속" />
+                    <button id="speedReset" class="speed-reset" title="1배로">1배</button>
+                  </div>
+                </div>
+                <button id="vcFull" class="vc-btn" title="전체 화면 (F, 더블클릭)" data-icon="vcFull"></button>
+              </div>
             </div>
           </div>
           <div id="emptyPlayer" class="empty">
@@ -100,23 +117,6 @@
             <div class="muted">위에서 판을 고르거나, 아래 타임라인의 칼 아이콘을 누르면 그 교전부터 재생됩니다</div>
           </div>
         </section>
-
-        <!-- 영상 아래 조작: 가운데 이동, 오른쪽 배속 -->
-        <div class="player-bar">
-          <div id="playTime" class="play-time muted"></div>
-          <div class="seek-group">
-            <button id="btnBack5" class="seek-btn" title="5초 뒤로 (←)">−5초</button>
-            <button id="btnBackFrame" class="seek-btn" title="1프레임 뒤로 (,)">−1F</button>
-            <button id="btnPlay" class="seek-btn play" title="재생/일시정지 (Space)">▶</button>
-            <button id="btnFwdFrame" class="seek-btn" title="1프레임 앞으로 (.)">+1F</button>
-            <button id="btnFwd5" class="seek-btn" title="5초 앞으로 (→)">+5초</button>
-          </div>
-          <div class="speed" title="배속 0.1~3배 ([ / ] 키로 0.1씩, 숫자를 누르면 1배)">
-            <span class="muted small">배속</span>
-            <input id="speedRange" type="range" min="0.1" max="3" step="0.1" value="1" />
-            <button id="speedValue" class="speed-value">1.0×</button>
-          </div>
-        </div>
 
         <!-- 아래: 판 타임라인 -->
         <section class="timeline">
@@ -192,6 +192,10 @@
             <label class="check"><input id="setKeepSource" type="checkbox" /> OBS 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
             <label title="PvP 점수가 0이고 F9 마커도 없는 클립(동물 사냥 등). 판이 끝날 때 정리합니다">사냥/불확실 클립 최대 개수 <input id="setKeepCount" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한, 넘으면 오래된 것부터 휴지통</span></label>
             <label>사냥/불확실 클립 보관 일수 <input id="setKeepDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한</span></label>
+          </section>
+          <section>
+            <h3>플레이어</h3>
+            <label title="영상 위 −F/+F 버튼과 , . 키가 움직이는 프레임 수. Shift 를 누르고 쓰면 언제나 1프레임">프레임 이동 단위 <input id="setFrameStep" class="inp tiny" type="number" min="1" max="30" step="1" /> <span class="muted small">프레임 (Shift 누르면 1프레임)</span></label>
           </section>
           <section>
             <h3>저장공간</h3>
