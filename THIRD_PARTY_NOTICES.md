@@ -45,4 +45,5 @@ GPL-3.0 전문과 빌드 정보는 설치 폴더의 `ffmpeg.exe.LICENSE`, `ffmpe
 - **Eternal Return** names, character names, game screens, logos and trademarks belong to Nimble Neuron.
   ReturnPlay is an unofficial fan tool and is not affiliated with Nimble Neuron.
   `detector/templates/exit_button.png` is a small mask taken from a game screen (see [LICENSE](LICENSE)).
+  The README screenshots in `docs/screenshots/` contain an Eternal Return game frame (Nimble Neuron's work).
 - [LuoRenMu/EternalReturnResource](https://github.com/LuoRenMu/EternalReturnResource) was only viewed to check character numbers. Nothing from it is included.
