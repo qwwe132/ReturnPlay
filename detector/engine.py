@@ -1,0 +1,372 @@
+"""실시간 교전 감지 엔진.
+
+lumia_detect(= lumia-briefing-room detect, MIT)의 판정 함수를 그대로 쓰고,
+원본 match.finalize_match 가 녹화 전체를 모아 한 번에 하던 일을
+"최근 N분 샘플 창"에서 구간이 닫힐 때마다 하도록 옮겼다.
+
+원본과 다른 점 (실시간이라 생략/단순화):
+- 관전·대기방·코발트 모드·궁극기·미니맵·일차 판독 없음
+- 교전 구간 = 내 배지(badge) 구간만. 팀원 전투 링은 신호로만 기록
+- 배지 없이 킬만 난 경우 새 구간을 만들지 않음
+- 교전 배지 판정: 원본은 배지 링 색(주황)으로 보지만, 링 색은 게임에서 바꿀 수 있어
+  교전 중 배지 위에 뜨는 칼 두 개(X) 아이콘으로 본다 (swords.py). 원본 색 규칙은 '배지가 보이는지'만 판단.
+"""
+from __future__ import annotations
+
+import math
+from collections import deque
+from dataclasses import asdict, dataclass, field
+
+import cv2
+import numpy as np
+
+from lumia_detect.badge import read_badge
+from lumia_detect.color import channel_stats
+from lumia_detect.counter import final_confirmed_value, read_field, to_events, with_two_digit_templates
+from lumia_detect.death import FaceStat, detect_death
+from lumia_detect.glyph import text_score
+from lumia_detect.intervals import GAP_FILL_SAMPLES, to_intervals
+from lumia_detect.pvp import DEFAULT_WEIGHTS, score_interval
+from lumia_detect.teammate import combat_slots, dead_slots, new_deaths
+from lumia_detect.types import CombatInterval
+from hud_signals import EXIT_ROI_1080, MIN_INK, ClockStill, ShapeChange, exit_button_score, ink_mask
+from match_state import MatchEvent, MatchTracker
+from swords import HOLD_SEC, SwordModel, badge_patch
+
+HOLD_WINDOW_SEC = 2.5  # 유지 조건: 이 시간 안에 밝은 칼이 2번 이상
+
+# 원본 match.py 상수
+TAG_TOLERANCE_SEC = 3.0
+DEATH_LINK_SEC = 8.0
+TRAILING_KILL_EXTEND_SEC = 12.0
+# 사망 = 부활 대기 화면이라 길게 어둡다 (실제 녹화본: 25~30초). 화면 전환·스킬 연출로 2~3초 어두워지는 건 사망이 아님
+DEATH_MERGE_SEC = 3.0  # 이만큼 이내로 끊긴 사망 조각은 하나로
+DEATH_MIN_SEC = 5.0  # 이보다 짧으면 사망으로 보지 않음
+# 팀원 전투 링이 교전 구간의 이 비율 이상이면 '팀원 교전' 신호.
+# 점수는 0: 팀원이 같이 사냥(변이 멧돼지·곰 등)할 때도 링이 빨개진다. 2026-12-08 녹화에서 이 신호만으로 빨강이 된 4건이
+# 모두 사냥이었고, video.mp4 에선 이 신호만으로 잡힌 진짜 교전이 1건뿐이었다 → 신호로만 남겨 클립 정보에 보인다
+TEAM_FIGHT_RATIO = 0.3
+EXTRA_WEIGHTS = {"team_fight": 0.0}
+# 구간 샘플 중 이 비율 이상이 대기로비(상단 시계 멈춤)면 그 교전은 내보내지 않는다 (본게임 아님)
+LOBBY_RATIO = 0.5
+CLOCK_SIZE = (76, 22)  # 1080p 시계 ROI 크기 — 다른 해상도면 이 크기로 맞춰 픽셀 수 기준을 유지
+EXIT_SIZE = (EXIT_ROI_1080[2] - EXIT_ROI_1080[0], EXIT_ROI_1080[3] - EXIT_ROI_1080[1])  # 1080 기준 크기로 맞춰 템플릿과 비교
+# 구간이 닫힌 뒤 꼬리 킬·사망·팀원 사망이 확정될 때까지 기다리는 시간
+SETTLE_SEC = TRAILING_KILL_EXTEND_SEC + 1.5
+HISTORY_SEC = 600.0
+
+
+def real_deaths(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """detect_death 결과를 이어 붙이고 짧은 어두워짐을 버린다."""
+    merged: list[list[float]] = []
+    for d0, d1 in sorted(ranges):
+        if merged and d0 - merged[-1][1] <= DEATH_MERGE_SEC:
+            merged[-1][1] = max(merged[-1][1], d1)
+        else:
+            merged.append([d0, d1])
+    return [(a, b) for a, b in merged if b - a >= DEATH_MIN_SEC]
+
+
+class Profile:
+    """ROI 자르기. reference 가 있으면 원본처럼 기준 해상도(2560x1440) ROI 크기로 키운다."""
+
+    def __init__(self, rois: dict[str, list[int]], reference: dict[str, list[int]] | None):
+        self.rois = rois
+        self.reference = reference or {}
+
+    def crop(self, frame: np.ndarray, name: str) -> np.ndarray:
+        x0, y0, x1, y1 = self.rois[name]
+        piece = frame[y0:y1, x0:x1]
+        ref = self.reference.get(name)
+        if not ref:
+            return piece
+        rw, rh = ref[2] - ref[0], ref[3] - ref[1]
+        if piece.shape[:2] == (rh, rw):
+            return piece
+        return cv2.resize(piece, (rw, rh), interpolation=cv2.INTER_CUBIC)
+
+    def crop_size(self, name: str) -> tuple[int, int]:
+        x0, y0, x1, y1 = self.reference.get(name) or self.rois[name]
+        return x1 - x0, y1 - y0
+
+
+@dataclass
+class Sample:
+    t: float
+    combat: bool | None
+    swords: bool = False  # 이 프레임에 밝은 칼이 실제로 보였는지 (combat 은 깜빡임 유지 포함)
+    face_value: float | None = None
+    face_sat: float | None = None
+    k: int | None = None
+    a: int | None = None
+    tk: int | None = None
+    dead_teammates: tuple[int, ...] | None = None
+    team_combat: bool | None = None
+    # 숫자 본보기가 없을 때: K/A 칸 글자 모양이 바뀐 시각 (이 샘플에서 확정된 변화)
+    k_shape_event: float | None = None
+    a_shape_event: float | None = None
+    lobby: bool | None = None  # 상단 시계가 멈춰 있음 = 대기로비
+    clock_ink: int = 0  # 상단 시계 글자 픽셀 수 (HUD 가 보이는지)
+    exit_score: float = 0.0  # 결과 화면 "나가기" 버튼 점수
+
+
+@dataclass
+class Engagement:
+    start: float
+    end: float
+    badge_end: float
+    score: float
+    signals: list[str]
+    k_delta: int
+    a_delta: int
+    tk_delta: int
+    died: bool
+    teammate_deaths: int
+    team_combat_ratio: float
+    counters_available: bool
+    extra: dict = field(default_factory=dict)
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+def tk_templates_from(k_templates: dict[int, np.ndarray], size: tuple[int, int]) -> dict[int, np.ndarray]:
+    """원본 match.resolve_tk_templates: K 본보기를 TK 칸 크기로 리사이즈해 재사용."""
+    w, h = size
+    resized = {d: cv2.resize(t, (w, h), interpolation=cv2.INTER_LINEAR) for d, t in k_templates.items()}
+    return with_two_digit_templates(resized)
+
+
+class Engine:
+    def __init__(
+        self,
+        profile: Profile,
+        digit_templates: dict[int, np.ndarray] | None = None,
+        weights: dict[str, float] | None = None,
+        swords: SwordModel | None = None,
+    ):
+        self.profile = profile
+        self.swords = swords or SwordModel.default()
+        self.weights = dict(DEFAULT_WEIGHTS) | EXTRA_WEIGHTS | (weights or {})
+        self.k_shape = ShapeChange()
+        self.a_shape = ShapeChange()
+        self.clock = ClockStill()
+        self.lobby_skipped: list[Engagement] = []
+        self.match = MatchTracker()
+        self.match_events: list[MatchEvent] = []  # main.py 가 꺼내 보낸다
+        # 진행 중인 판의 K·TK 판독값 — 판 끝 이벤트에 마지막 확정값(판 전체 킬 수)을 붙인다
+        self.match_k: list[tuple[float, int | None]] = []
+        self.match_tk: list[tuple[float, int | None]] = []
+        self.samples: deque[Sample] = deque()
+        self.closed_until = -math.inf
+        self.swords_times: deque[float] = deque()
+        self.set_templates(digit_templates)
+
+    def set_templates(self, digit_templates: dict[int, np.ndarray] | None) -> None:
+        if digit_templates and all(d in digit_templates for d in range(10)):
+            self.ka_templates = with_two_digit_templates(digit_templates)
+            self.tk_templates = tk_templates_from(digit_templates, self.profile.crop_size("tk_value"))
+        else:
+            self.ka_templates = None
+            self.tk_templates = None
+
+    @property
+    def counters_available(self) -> bool:
+        return self.ka_templates is not None
+
+    # ---------- 프레임 판독 (원본 match.analyze_frame 의 해당 부분) ----------
+    def analyze(self, frame: np.ndarray, t: float) -> Sample:
+        p = self.profile
+        combat = self.read_combat(frame)
+        swords = bool(combat)
+        if swords:
+            self.swords_times.append(t)
+        while self.swords_times and self.swords_times[0] < t - HOLD_WINDOW_SEC:
+            self.swords_times.popleft()
+        # 칼 깜빡임의 어두운 단계·애니메이션 재시작: 최근 밝은 칼이 2번 이상 보였으면 HOLD_SEC 동안 유지
+        # (한 프레임짜리 잡음은 유지하지 않아 원본의 최소 2샘플 규칙에 걸러진다)
+        if not swords and len(self.swords_times) >= 2 and t - self.swords_times[-1] <= HOLD_SEC:
+            combat = True
+        s = Sample(t=t, combat=combat, swords=swords)
+        clock_crop = self.native_crop(frame, "clock", CLOCK_SIZE)
+        s.lobby = self.clock.update(t, clock_crop)
+        s.clock_ink = int(ink_mask(clock_crop).sum()) if clock_crop is not None else 0
+        s.exit_score = exit_button_score(self.native_crop(frame, "exit_button", EXIT_SIZE))
+        for ev in self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score):
+            if ev.kind == "start":
+                self.match_k, self.match_tk = [], []
+            else:
+                ev.k = final_confirmed_value(self.match_k)
+                ev.tk = final_confirmed_value(self.match_tk)
+            self.match_events.append(ev)
+        if combat is None:
+            # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다
+            return s
+        face = channel_stats(p.crop(frame, "face"))
+        s.face_value = float(face.v.mean())
+        s.face_sat = float(face.s.mean())
+        bars = [p.crop(frame, "team_bar1"), p.crop(frame, "team_bar2")]
+        rings = [p.crop(frame, "team_ring1"), p.crop(frame, "team_ring2")]
+        s.dead_teammates = tuple(dead_slots(bars))
+        s.team_combat = bool(combat_slots(rings, bars))
+        if self.ka_templates:
+            s.k = read_field(text_score(p.crop(frame, "k_value")), self.ka_templates).value
+            s.a = read_field(text_score(p.crop(frame, "a_value")), self.ka_templates).value
+        else:
+            # 본보기가 없으면 글자 모양 변화로 킬/어시 시점만 잡는다 (+1 씩)
+            s.k_shape_event = self.k_shape.update(t, self.native_crop(frame, "k_value"))
+            s.a_shape_event = self.a_shape.update(t, self.native_crop(frame, "a_value"))
+        if self.tk_templates:
+            s.tk = read_field(text_score(p.crop(frame, "tk_value")), self.tk_templates).value
+        if self.match.in_match:
+            if self.ka_templates:
+                self.match_k.append((t, s.k))
+            if self.tk_templates:
+                self.match_tk.append((t, s.tk))
+        return s
+
+    def native_crop(self, frame: np.ndarray, name: str, size: tuple[int, int] | None = None) -> np.ndarray | None:
+        """기준 크기로 키우지 않은 원래 크기 조각 (없는 ROI 면 None)."""
+        box = self.profile.rois.get(name)
+        if not box:
+            return None
+        x0, y0, x1, y1 = box
+        piece = frame[y0:y1, x0:x1]
+        if size and (piece.shape[1], piece.shape[0]) != size:
+            piece = cv2.resize(piece, size, interpolation=cv2.INTER_AREA)
+        return piece
+
+    def read_combat(self, frame: np.ndarray) -> bool | None:
+        """이 프레임 하나만 본 판정. None = 배지가 안 보임(로비·로딩·암전), True = 밝은 칼, False = 그 밖.
+        칼이 깜빡이므로 실제 교전 판정은 analyze() 가 HOLD_SEC 동안 이어 준다."""
+        present = read_badge(self.profile.crop(frame, "badge"))
+        score = self.swords.score(badge_patch(frame, self.profile.rois["badge"]))
+        if score >= self.swords.threshold * 1.5:
+            return True  # 칼이 뚜렷하면 링 색과 관계없이 교전
+        if present is None:
+            return None
+        return score >= self.swords.threshold
+
+    # ---------- 실시간 처리 ----------
+    def push(self, sample: Sample) -> list[Engagement]:
+        if self.samples and sample.t <= self.samples[-1].t:
+            return []  # 순서가 뒤집힌 프레임은 버림
+        self.samples.append(sample)
+        while self.samples and self.samples[0].t < sample.t - HISTORY_SEC:
+            self.samples.popleft()
+        return self._finalize_ready(now=sample.t)
+
+    def flush(self) -> list[Engagement]:
+        """감지 종료 시: 아직 열려 있는 구간도 지금까지 분량으로 닫는다."""
+        if not self.samples:
+            return []
+        return self._finalize_ready(now=math.inf)
+
+    def _finalize_ready(self, now: float) -> list[Engagement]:
+        samples = list(self.samples)
+        window = [(s.t, s.combat) for s in samples if s.t > self.closed_until]
+        if not window:
+            return []
+        out: list[Engagement] = []
+        for start, end in to_intervals(window):
+            after = sum(1 for t, _ in window if t > end)
+            # 뒤에 False 가 GAP_FILL 보다 많이 와야 더는 이어붙지 않는다 (to_intervals 규칙 2)
+            closed = after > GAP_FILL_SAMPLES or now == math.inf
+            if not closed or now < end + SETTLE_SEC:
+                break
+            # 유지로 늘어난 꼬리는 잘라 '마지막으로 칼이 보인 시점'을 구간 끝으로 (원본 의미 유지)
+            seen = [s.t for s in samples if start <= s.t <= end and s.swords]
+            g = self._score(samples, start, seen[-1] if seen else end)
+            # 처리 완료 지점은 자르기 전 끝 (꼬리 샘플이 새 구간으로 다시 잡히지 않게)
+            self.closed_until = max(g.end, end)
+            if self._is_lobby(samples, start, end):
+                self.lobby_skipped.append(g)  # 대기로비에서 손 푸는 싸움 — 본게임 아님
+                continue
+            out.append(g)
+        return out
+
+    @staticmethod
+    def _is_lobby(samples: list[Sample], start: float, end: float) -> bool:
+        flags = [s.lobby for s in samples if start <= s.t <= end and s.lobby is not None]
+        return bool(flags) and sum(flags) / len(flags) >= LOBBY_RATIO
+
+    def _score(self, samples: list[Sample], start: float, end: float) -> Engagement:
+        k_events = to_events([(s.t, s.k) for s in samples], "K")
+        a_events = to_events([(s.t, s.a) for s in samples], "A")
+        tk_events = to_events([(s.t, s.tk) for s in samples], "TK")
+        # 본보기가 없을 때: 글자 모양 변화 시각 (변화마다 +1)
+        k_shape = [s.k_shape_event for s in samples if s.k_shape_event is not None]
+        a_shape = [s.a_shape_event for s in samples if s.a_shape_event is not None]
+
+        # 배지가 꺼진 뒤 곧 결착이 나면 구간 끝을 그 시점까지 늘림 (원본 TRAILING_KILL_EXTEND_SEC)
+        ext_end = max(
+            [end]
+            + [e.t for e in k_events + a_events + tk_events if e.delta > 0 and end < e.t <= end + TRAILING_KILL_EXTEND_SEC]
+            + [t for t in k_shape + a_shape if end < t <= end + TRAILING_KILL_EXTEND_SEC]
+        )
+
+        def near(t: float, tol: float) -> bool:
+            return start - tol <= t <= ext_end + tol
+
+        k_delta = sum(e.delta for e in k_events if near(e.t, TAG_TOLERANCE_SEC))
+        a_delta = sum(e.delta for e in a_events if near(e.t, TAG_TOLERANCE_SEC))
+        ka_source = "templates" if self.ka_templates else None
+        if not self.ka_templates:
+            k_delta = sum(1 for t in k_shape if near(t, TAG_TOLERANCE_SEC))
+            a_delta = sum(1 for t in a_shape if near(t, TAG_TOLERANCE_SEC))
+            ka_source = "shape" if k_delta or a_delta else None
+        tk_delta = sum(e.delta for e in tk_events if near(e.t, TAG_TOLERANCE_SEC))
+
+        # 사망: 최근 HISTORY_SEC 동안의 초상화 밝기/채도 중앙값 대비 하락 (원본 detect_death)
+        face_stats = [
+            FaceStat(t=s.t, value=s.face_value, sat=s.face_sat)
+            for s in samples
+            if s.face_value is not None and s.face_sat is not None
+        ]
+        death_ranges = real_deaths(detect_death(face_stats))
+        # 사망 화면(초상화 어두워짐)은 배지가 꺼진 뒤 몇 초 늦게 시작한다 (실제 녹화본: 배지 끝 +2.5초).
+        # 원본의 팀원 사망 연결처럼 구간 끝 뒤 DEATH_LINK_SEC 까지 시작한 사망을 이 교전의 사망으로 본다.
+        died = any(start <= d1 and d0 <= ext_end + DEATH_LINK_SEC for d0, d1 in death_ranges)
+
+        teammate_deaths = new_deaths([(s.t, list(s.dead_teammates)) for s in samples if s.dead_teammates is not None])
+        team_deaths = sum(1 for t, _ in teammate_deaths if near(t, DEATH_LINK_SEC))
+
+        in_range = [s for s in samples if start <= s.t <= ext_end and s.team_combat is not None]
+        team_ratio = sum(1 for s in in_range if s.team_combat) / len(in_range) if in_range else 0.0
+
+        interval = CombatInterval(
+            start=start,
+            end=ext_end,
+            tags=frozenset(),
+            k_delta=k_delta,
+            a_delta=a_delta,
+            died=died,
+            day_night=None,
+            confidence=1.0,
+            teammate_deaths=team_deaths,
+        )
+        pvp = score_interval(interval, self.weights)
+        signals = list(pvp.signals)
+        if tk_delta > 0:
+            signals.append("team_kill_delta")
+        if team_ratio > 0:
+            signals.append("teammate_in_combat")
+        score = pvp.score
+        if team_ratio >= TEAM_FIGHT_RATIO:
+            signals.append("team_fight")
+            score = max(score, self.weights["team_fight"])
+        return Engagement(
+            start=start,
+            end=ext_end,
+            badge_end=end,
+            score=score,
+            signals=signals,
+            k_delta=k_delta,
+            a_delta=a_delta,
+            tk_delta=tk_delta,
+            died=died,
+            teammate_deaths=team_deaths,
+            team_combat_ratio=round(team_ratio, 3),
+            counters_available=self.counters_available,
+            extra={"ka_source": ka_source} if ka_source else {},
+        )

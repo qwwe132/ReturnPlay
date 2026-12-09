@@ -1,0 +1,444 @@
+export interface Settings {
+  obsUrl: string;
+  obsPassword: string;
+  /** 마커 이전 구간 (초) */
+  preSeconds: number;
+  /** 마커 이후 구간 (초) */
+  postSeconds: number;
+  /** 연속 마커 병합 시 클립 최대 길이 (초). OBS 리플레이 버퍼 길이 이하여야 함 */
+  maxClipSeconds: number;
+  hotkey: string;
+  outputDir: string;
+  /** OBS 연결 시 리플레이 버퍼 자동 시작 */
+  autoStartBuffer: boolean;
+  /** 트림 성공 후에도 OBS 원본 리플레이 파일을 남길지 (기본: false = 삭제) */
+  keepSourceReplay: boolean;
+  /** 실시간 교전 감지 사용 */
+  detectEnabled: boolean;
+  /** 감지용 OBS 캡처 초당 프레임 */
+  detectFps: number;
+  /** 이 PvP 점수 미만인 교전은 클립으로 저장하지 않음 (0 = 전부 저장) */
+  minPvpScore: number;
+  /** 감지 프로세스용 Python 실행 파일 (비우면 detector/.venv 사용) */
+  pythonPath: string;
+  /** 감지 기록: 프레임마다 배지 조각·색 수·축소 화면을 저장 (디버그용) */
+  detectLog: boolean;
+  /** 윈도우 시작 시 트레이로 자동 실행 (설치본에서만 적용) */
+  launchAtLogin: boolean;
+  /** 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 클립 알림 */
+  autoGame: boolean;
+  /** 감시할 게임 프로세스 이름 (쉼표로 여러 개) */
+  gameProcess: string;
+  /** OBS 실행 파일 (비우면 자동으로 찾음) */
+  obsPath: string;
+  /** 사냥/불확실(PvP 0점·마커 없음) 클립을 최근 N개만 남기고 휴지통으로 (0 = 끔) */
+  uncertainKeepCount: number;
+  /** 사냥/불확실 클립을 N일 지나면 휴지통으로 (0 = 끔) */
+  uncertainKeepDays: number;
+  /** 클립 합계가 이 용량(GB)을 넘으면 오래된 것부터 영구 삭제 (사냥/불확실 먼저, 보관 표시 제외. 0 = 끔) */
+  storageLimitGB: number;
+  /** 이 일수보다 오래된 클립은 영구 삭제 (보관 표시 제외. 0 = 끔) */
+  clipKeepDays: number;
+  /** 저장 드라이브 남은 공간이 이보다 적으면 판 끝에 경고 (GB, 0 = 끔) */
+  lowSpaceWarnGB: number;
+  /** 실험체 번호별로 사용자가 정한 이름 (표에 없거나 틀린 번호) — 키는 번호 문자열 */
+  characterNames?: Record<string, string>;
+}
+
+/** 자동 정리·일괄 삭제에서 빼는 클립: ★ 보관, 또는 감지 판정을 남긴 클립 (개선 분석용) */
+export function isProtectedClip(c: Clip): boolean {
+  return !!c.kept || (c.feedback?.length ?? 0) > 0;
+}
+
+/** PvP 점수가 붙은 교전도, F9 마커도 없는 클립 = 사냥/불확실 */
+export function isUncertainClip(c: Clip): boolean {
+  if (c.markers.some((m) => m.kind === 'manual')) return false;
+  return !(c.engagements ?? []).some((e) => e.score > 0);
+}
+
+/** 한 판 (화면 기준: 본게임 HUD 가 나타난 때 ~ 결과 화면/HUD 사라짐) */
+export interface GameRecord {
+  id: string;
+  /** 게임 프로세스 이름 (게임 감시 없이 감지만 켰으면 'screen') */
+  process: string;
+  /** 판이 끝난 이유: result(결과 화면) / lobby(대기로비 시계) / hud_gone(HUD 사라짐) / exit(게임 종료) */
+  endReason?: string;
+  startAt: number;
+  /** 진행 중이면 null */
+  endAt: number | null;
+  /** 게임 로그(Player.log)에서 읽은 실험체 번호 */
+  character?: number;
+  /** 이 판에 사용자가 직접 정한 실험체 이름 (번호보다 우선) */
+  characterName?: string;
+  /** 연습 모드 판 (게임 로그 기준) */
+  practice?: boolean;
+  /** 판 끝 HUD 에서 읽은 내 킬(K)·팀 킬(TK) */
+  kills?: number;
+  teamKills?: number;
+}
+
+export type AutoPhase = 'off' | 'waiting' | 'launching' | 'connecting' | 'detecting' | 'finishing' | 'error';
+
+/** 게임 감시 자동 세션 상태 */
+export interface AutoStatus {
+  phase: AutoPhase;
+  /** 실행 중인 게임 프로세스 */
+  game: string | null;
+  /** 자동으로 찾은(또는 지정한) OBS 실행 파일. 못 찾으면 null */
+  obsPath: string | null;
+  /** 화면 기준으로 판이 진행 중인지 */
+  inMatch?: boolean;
+  message?: string;
+}
+
+export type MarkerKind = 'manual' | 'engagement';
+
+export interface Marker {
+  id: string;
+  /** 마커를 찍은 시각 (epoch ms) */
+  at: number;
+  /** 클립 시작 기준 오프셋 (초) */
+  offset: number;
+  /** 없으면 'manual' (F9) */
+  kind?: MarkerKind;
+  label?: string;
+  /** 교전 마커: 교전 끝 오프셋 (초) */
+  endOffset?: number;
+}
+
+/** 감지기가 낸 교전 구간 (lumia-briefing-room pvp.score_interval 기준) */
+export interface EngagementTag {
+  /** epoch ms */
+  start: number;
+  end: number;
+  /** 배지가 실제로 꺼진 시각 (end 는 꼬리 킬까지 늘어날 수 있음) */
+  badgeEnd: number;
+  score: number;
+  signals: string[];
+  kDelta: number;
+  aDelta: number;
+  tkDelta: number;
+  died: boolean;
+  teammateDeaths: number;
+  teamCombatRatio: number;
+  /** K/A 숫자 본보기가 있어서 킬/어시를 읽을 수 있었는지 */
+  countersAvailable: boolean;
+}
+
+export interface DetectorStatus {
+  running: boolean;
+  /** 프레임을 실제로 넣고 있는지 (OBS 연결 + 버퍼 + 감지 켜짐) */
+  feeding: boolean;
+  fps: number;
+  countersAvailable: boolean;
+  frameSize?: string;
+  profile?: string;
+  /** 감지 기록이 켜져 있으면 저장 폴더 */
+  logDir?: string;
+  /** 교전 배지 판정: 녹화본으로 보정한 칼 기준 / 기본 칼(X) 모양 */
+  badgeMode?: 'calibrated' | 'default';
+  error?: string;
+  last?: {
+    combat: boolean | null;
+    k: number | null;
+    a: number | null;
+    tk: number | null;
+    deadTeammates: number[] | null;
+    teamCombat: boolean | null;
+  };
+}
+
+export interface DigitCluster {
+  id: number;
+  count: number;
+  samples: number;
+  /** 0~9, -1 = 무시, null = 미지정 */
+  label: number | null;
+  preview: string;
+}
+
+export interface DigitCollection {
+  clusters: DigitCluster[];
+  templates: { digits: number[]; complete: boolean };
+}
+
+export interface TemplateBuildResult {
+  digits: number[];
+  missing: number[];
+  complete: boolean;
+  path: string;
+}
+
+export interface Clip {
+  id: string;
+  filePath: string;
+  /** OBS가 저장한 원본 리플레이 파일 */
+  sourcePath: string;
+  /** 클립 첫 프레임의 실제 시각 (epoch ms, 추정) */
+  startAt: number;
+  endAt: number;
+  duration: number;
+  markers: Marker[];
+  /** ffmpeg 트림 성공 여부 (실패 시 원본을 그대로 사용) */
+  trimmed: boolean;
+  /** 트림 후 원본 리플레이 파일을 삭제했는지 */
+  sourceDeleted?: boolean;
+  /** 이 클립에 담긴 감지 교전 */
+  engagements?: EngagementTag[];
+  /** 보관: 자동 정리(용량 한도·보관 일수·사냥/불확실 정리)에서 제외 */
+  kept?: boolean;
+  /** 사용자가 남긴 감지 판정 (개선 리포트용) */
+  feedback?: ClipFeedback[];
+}
+
+/**
+ * 감지 판정
+ * - confirm: 감지 교전이 실제 교전 맞음 / reject: 교전 아님(사냥 등) → engStart 로 어느 교전인지
+ * - missed: 감지가 놓쳤거나 사냥/불확실로 분류된 곳에 실제 교전이 있음 → at 시각
+ */
+export interface ClipFeedback {
+  kind: 'confirm' | 'reject' | 'missed';
+  /** 판정한 시각 (epoch ms): confirm/reject 는 교전 시작, missed 는 사용자가 누른 재생 위치 */
+  at: number;
+  engStart?: number;
+  createdAt: number;
+}
+
+export interface DeleteClipsResult {
+  removed: number;
+  freedBytes: number;
+  failed: string[];
+}
+
+export interface FeedbackReportResult {
+  entries: number;
+  mdPath: string;
+  jsonPath: string;
+}
+
+/** 설정 화면 저장공간 정보 */
+export interface StorageInfo {
+  clipCount: number;
+  /** 클립 파일 합계 (바이트) */
+  totalBytes: number;
+  uncertainBytes: number;
+  keptCount: number;
+  keptBytes: number;
+  /** 저장 폴더 드라이브 남은 공간 (모르면 null) */
+  freeBytes: number | null;
+  drive: string;
+}
+
+/** renderer로 보낼 때 file:// URL을 붙인 형태 */
+export interface ClipView extends Clip {
+  fileUrl: string;
+  missing: boolean;
+  /** 파일 크기 (바이트, 없으면 0) */
+  size: number;
+}
+
+export interface ObsStatus {
+  connected: boolean;
+  connecting: boolean;
+  bufferActive: boolean;
+  obsVersion?: string;
+  error?: string;
+}
+
+export interface PendingCapture {
+  id: string;
+  markers: number[];
+  /** 저장 예정 시각 (epoch ms) */
+  saveAt: number;
+  /** 포함된 감지 교전 수 */
+  engagements: number;
+}
+
+export interface AppState {
+  settings: Settings;
+  obs: ObsStatus;
+  clips: ClipView[];
+  pending: PendingCapture[];
+  hotkeyRegistered: boolean;
+  detector: DetectorStatus;
+  auto: AutoStatus;
+  games: GameRecord[];
+  /** 개발 버전(또는 --dev): 배지 보정·숫자 본보기·ROI 확인 등 개발용 메뉴 표시 */
+  dev: boolean;
+}
+
+export type NoticeLevel = 'info' | 'success' | 'error';
+export interface Notice {
+  level: NoticeLevel;
+  message: string;
+}
+
+export interface RoiSet {
+  width: number;
+  height: number;
+  /** 사용한 프로필 설명 (예: "1920x1080", "2560x1440 → 3440x1440 스케일") */
+  profile: string;
+  /** 실측 프로필이면 true, 비율 스케일 추정이면 false */
+  measured: boolean;
+  rois: Record<string, [number, number, number, number]>;
+  /** 실시간 감지에 쓰는 ROI 이름 */
+  detect: string[];
+}
+
+export interface FrameImage {
+  dataUrl: string;
+  /** 어디서 왔는지 (OBS 장면 이름 또는 파일명) */
+  label: string;
+}
+
+// ---------- 배지 보정 (녹화본) ----------
+export interface CalibVideo {
+  path: string;
+  fileUrl: string;
+  name: string;
+  /** 사용자가 M 으로 남긴 '교전 끝' 시점 (초, 영상 기준) */
+  marks: number[];
+  /** 이미 2fps 스캔이 끝나 있으면 true (같은 파일·크기·수정시각) */
+  scanned: boolean;
+}
+
+export interface CalibProgress {
+  phase: 'scan' | 'analyze';
+  t?: number;
+  duration?: number | null;
+  frames?: number;
+}
+
+export interface CalibMarkResult {
+  t: number;
+  source: 'swords' | 'window';
+  matched: boolean;
+  start: number | null;
+  end: number | null;
+  delta: number | null;
+  before: string;
+  after: string;
+  beforeScore: number;
+  afterScore: number;
+}
+
+export interface CalibResult {
+  scanDir: string;
+  video: string;
+  fps: number;
+  frames: number;
+  duration: number;
+  presentRatio: number;
+  threshold: number;
+  defaultThreshold: number;
+  stats: { balancedAccuracy: number; posMean: number; negMean: number; gap10_90: number; nPos: number; nNeg: number };
+  colorRule: { onSwords: number | null; onNormal: number | null };
+  marks: CalibMarkResult[];
+  matched: number;
+  unmarked: { start: number; end: number; peak: number; image: string }[];
+  verdict: { level: 'ok' | 'warn' | 'bad'; text: string };
+  series: { t: number[]; prior: number[]; learned: number[]; present: number[] };
+  savedTo?: string;
+}
+
+export interface BadgeCalibStatus {
+  mode: 'calibrated' | 'default';
+  video?: string;
+  createdAt?: number;
+  marks?: number;
+  matched?: number;
+}
+
+export interface RendererApi {
+  chooseObsPath(): Promise<string | null>;
+  onAutoStatus(cb: (s: AutoStatus) => void): () => void;
+  onSettings(cb: (s: Settings) => void): () => void;
+  onGames(cb: (g: GameRecord[]) => void): () => void;
+  calibStatus(): Promise<BadgeCalibStatus>;
+  calibOpenVideo(): Promise<CalibVideo | null>;
+  calibSaveMarks(path: string, marks: number[]): Promise<void>;
+  calibAnalyze(path: string, marks: number[]): Promise<CalibResult>;
+  calibApply(path: string, marks: number[]): Promise<BadgeCalibStatus>;
+  calibReset(): Promise<BadgeCalibStatus>;
+  calibCancel(): Promise<void>;
+  onCalibProgress(cb: (p: CalibProgress) => void): () => void;
+  captureObsFrame(): Promise<FrameImage>;
+  openImageFile(): Promise<FrameImage | null>;
+  getRois(width: number, height: number): Promise<RoiSet>;
+  saveRoiCheck(overlayPng: string, rawPng: string): Promise<string>;
+  getState(): Promise<AppState>;
+  connectObs(url: string, password: string): Promise<ObsStatus>;
+  disconnectObs(): Promise<void>;
+  startBuffer(): Promise<void>;
+  stopBuffer(): Promise<void>;
+  mark(): Promise<void>;
+  updateSettings(patch: Partial<Settings>): Promise<AppState>;
+  chooseOutputDir(): Promise<string | null>;
+  deleteClip(id: string, deleteFile: boolean): Promise<void>;
+  revealClip(id: string): Promise<void>;
+  setClipKept(id: string, kept: boolean): Promise<void>;
+  storageInfo(): Promise<StorageInfo>;
+  setClipFeedback(id: string, feedback: ClipFeedback[]): Promise<void>;
+  deleteClipsPermanently(ids: string[]): Promise<DeleteClipsResult>;
+  feedbackReport(): Promise<FeedbackReportResult>;
+  /** 판의 실험체 이름을 직접 정함 (번호가 있는 판이면 그 번호의 이름으로도 기억) */
+  setGameCharacter(gameId: string, name: string): Promise<void>;
+  onObsStatus(cb: (s: ObsStatus) => void): () => void;
+  onPending(cb: (p: PendingCapture[]) => void): () => void;
+  onClips(cb: (c: ClipView[]) => void): () => void;
+  onNotice(cb: (n: Notice) => void): () => void;
+  onClipAdded(cb: (c: ClipView) => void): () => void;
+  onDetector(cb: (s: DetectorStatus) => void): () => void;
+  digitCollection(): Promise<DigitCollection>;
+  buildDigitTemplates(labels: Record<number, number | null>): Promise<TemplateBuildResult>;
+  resetDigitCollection(): Promise<DigitCollection>;
+}
+
+/** main → renderer 이벤트 채널 */
+export const Events = {
+  detector: 'evt:detector',
+  obsStatus: 'evt:obs-status',
+  pending: 'evt:pending',
+  clips: 'evt:clips',
+  notice: 'evt:notice',
+  clipAdded: 'evt:clip-added',
+  calibProgress: 'evt:calib-progress',
+  autoStatus: 'evt:auto-status',
+  settings: 'evt:settings',
+  games: 'evt:games',
+} as const;
+
+/** renderer → main invoke 채널 */
+export const Invoke = {
+  getState: 'state:get',
+  chooseObsPath: 'settings:choose-obs',
+  connectObs: 'obs:connect',
+  disconnectObs: 'obs:disconnect',
+  startBuffer: 'buffer:start',
+  stopBuffer: 'buffer:stop',
+  mark: 'clip:mark',
+  updateSettings: 'settings:update',
+  chooseOutputDir: 'settings:choose-dir',
+  deleteClip: 'clip:delete',
+  revealClip: 'clip:reveal',
+  setClipKept: 'clip:set-kept',
+  storageInfo: 'storage:info',
+  setClipFeedback: 'clip:set-feedback',
+  deleteClipsPermanently: 'clip:delete-permanent',
+  feedbackReport: 'feedback:report',
+  setGameCharacter: 'game:set-character',
+  captureObsFrame: 'roi:capture-obs',
+  openImageFile: 'roi:open-image',
+  getRois: 'roi:get',
+  saveRoiCheck: 'roi:save',
+  digitCollection: 'digits:list',
+  buildDigitTemplates: 'digits:build',
+  resetDigitCollection: 'digits:reset',
+  calibStatus: 'calib:status',
+  calibOpenVideo: 'calib:open-video',
+  calibSaveMarks: 'calib:save-marks',
+  calibAnalyze: 'calib:analyze',
+  calibApply: 'calib:apply',
+  calibReset: 'calib:reset',
+  calibCancel: 'calib:cancel',
+} as const;

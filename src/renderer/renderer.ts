@@ -1,0 +1,1837 @@
+import type {
+  AutoStatus,
+  AppState,
+  BadgeCalibStatus,
+  CalibProgress,
+  CalibResult,
+  CalibVideo,
+  ClipFeedback,
+  ClipView,
+  DetectorStatus,
+  DigitCollection,
+  EngagementTag,
+  FrameImage,
+  GameRecord,
+  Notice,
+  ObsStatus,
+  PendingCapture,
+  RendererApi,
+  RoiSet,
+} from '../shared/types';
+import { isProtectedClip, isUncertainClip } from '../shared/types';
+import { APP_NAME } from '../shared/brand';
+import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
+import { fillIcons, ICONS } from './icons';
+
+declare global {
+  interface Window {
+    api: RendererApi;
+  }
+}
+
+const api = window.api;
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const el = {
+  obsUrl: $<HTMLInputElement>('obsUrl'),
+  obsPw: $<HTMLInputElement>('obsPw'),
+  btnConnect: $<HTMLButtonElement>('btnConnect'),
+  obsStatus: $('obsStatus'),
+  obsStatusText: $('obsStatusText'),
+  btnBuffer: $<HTMLButtonElement>('btnBuffer'),
+  bufferStatus: $('bufferStatus'),
+  btnMark: $<HTMLButtonElement>('btnMark'),
+  hotkeyLabel: $('hotkeyLabel'),
+  pending: $('pending'),
+  video: $<HTMLVideoElement>('video'),
+  emptyPlayer: $('emptyPlayer'),
+  clipTitle: $('clipTitle'),
+  clipTime: $('clipTime'),
+  btnPrevEng: $<HTMLButtonElement>('btnPrevEng'),
+  btnBack5: $<HTMLButtonElement>('btnBack5'),
+  btnBackFrame: $<HTMLButtonElement>('btnBackFrame'),
+  btnFwdFrame: $<HTMLButtonElement>('btnFwdFrame'),
+  btnFwd5: $<HTMLButtonElement>('btnFwd5'),
+  btnNextEng: $<HTMLButtonElement>('btnNextEng'),
+  btnReveal: $<HTMLButtonElement>('btnReveal'),
+  btnKeep: $<HTMLButtonElement>('btnKeep'),
+  btnFbYes: $<HTMLButtonElement>('btnFbYes'),
+  btnFbNo: $<HTMLButtonElement>('btnFbNo'),
+  btnFbMiss: $<HTMLButtonElement>('btnFbMiss'),
+  btnPickDelete: $<HTMLButtonElement>('btnPickDelete'),
+  pickPanel: $('pickPanel'),
+  pickInfo: $('pickInfo'),
+  pickList: $('pickList'),
+  pickAll: $<HTMLButtonElement>('pickAll'),
+  pickNone: $<HTMLButtonElement>('pickNone'),
+  pickDelete: $<HTMLButtonElement>('pickDelete'),
+  pickCancel: $<HTMLButtonElement>('pickCancel'),
+  fbCount: $('fbCount'),
+  btnFbReport: $<HTMLButtonElement>('btnFbReport'),
+  storageInfo: $('storageInfo'),
+  setLimitGB: $<HTMLInputElement>('setLimitGB'),
+  setClipDays: $<HTMLInputElement>('setClipDays'),
+  setWarnGB: $<HTMLInputElement>('setWarnGB'),
+  btnDelete: $<HTMLButtonElement>('btnDelete'),
+  dayLabel: $<HTMLButtonElement>('dayLabel'),
+  crumbView: $('crumbView'),
+  crumbSep2: $('crumbSep2'),
+  navPlayer: $<HTMLButtonElement>('navPlayer'),
+  navDays: $<HTMLButtonElement>('navDays'),
+  playerView: $('playerView'),
+  daysView: $('daysView'),
+  daysList: $('daysList'),
+  btnPlay: $<HTMLButtonElement>('btnPlay'),
+  playTime: $('playTime'),
+  speedRange: $<HTMLInputElement>('speedRange'),
+  speedValue: $<HTMLButtonElement>('speedValue'),
+  matchStrip: $('matchStrip'),
+  tlInfo: $('tlInfo'),
+  tlUncertain: $<HTMLLabelElement>('tlUncertain'),
+  tlUncertainChk: $<HTMLInputElement>('tlUncertainChk'),
+  tlUncertainText: $('tlUncertainText'),
+  tlIcons: $('tlIcons'),
+  tlTrack: $('tlTrack'),
+  tlSpans: $('tlSpans'),
+  tlPlayhead: $('tlPlayhead'),
+  tlAxis: $('tlAxis'),
+  settingsModal: $('settingsModal'),
+  setPre: $<HTMLInputElement>('setPre'),
+  setPost: $<HTMLInputElement>('setPost'),
+  setMax: $<HTMLInputElement>('setMax'),
+  setHotkey: $<HTMLInputElement>('setHotkey'),
+  setAuto: $<HTMLInputElement>('setAuto'),
+  setKeepSource: $<HTMLInputElement>('setKeepSource'),
+  setKeepCount: $<HTMLInputElement>('setKeepCount'),
+  setKeepDays: $<HTMLInputElement>('setKeepDays'),
+  setDetect: $<HTMLInputElement>('setDetect'),
+  setFps: $<HTMLInputElement>('setFps'),
+  setMinScore: $<HTMLInputElement>('setMinScore'),
+  setPython: $<HTMLInputElement>('setPython'),
+  setLog: $<HTMLInputElement>('setLog'),
+  detStatus: $('detStatus'),
+  autoStatus: $('autoStatus'),
+  setAutoGame: $<HTMLInputElement>('setAutoGame'),
+  setGame: $<HTMLInputElement>('setGame'),
+  setObsPath: $('setObsPath'),
+  btnObsPath: $<HTMLButtonElement>('btnObsPath'),
+  btnObsAuto: $<HTMLButtonElement>('btnObsAuto'),
+  setLogin: $<HTMLInputElement>('setLogin'),
+  setDir: $('setDir'),
+  btnDir: $<HTMLButtonElement>('btnDir'),
+  btnSaveSettings: $<HTMLButtonElement>('btnSaveSettings'),
+  toasts: $('toasts'),
+};
+
+let state: AppState;
+let selectedId: string | null = null;
+let selectedMatch: string | null = null;
+let selectedDay: string | null = null;
+/** 사냥/불확실(0점) 클립·교전도 보여 줄지 (기본: 접음) */
+let showUncertain = localStorage.getItem('showUncertain') === '1';
+
+// ---------- helpers ----------
+const pad = (n: number) => String(n).padStart(2, '0');
+const fmtClock = (ms: number) => {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+const fmtHm = (ms: number) => fmtClock(ms).slice(0, 5);
+const fmtSec = (s: number) => `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
+const fmtMin = (ms: number) => {
+  const m = Math.round(ms / 60_000);
+  return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${Math.max(1, m)}분`;
+};
+const dayKey = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+/** 버튼 아이콘 바꾸기 (고정 문자열) */
+function setIcon(b: HTMLElement, name: string): void {
+  if (b.dataset.icon === name && b.querySelector('svg')) return;
+  b.dataset.icon = name;
+  b.innerHTML = ICONS[name];
+}
+function icon(name: string, cls?: string): HTMLElement {
+  const s = h('span', `ico${cls ? ` ${cls}` : ''}`);
+  s.innerHTML = ICONS[name]; // 고정 문자열 (사용자 입력 아님)
+  return s;
+}
+
+function toast(n: Notice): void {
+  const t = h('div', `toast ${n.level}`, n.message);
+  el.toasts.appendChild(t);
+  setTimeout(() => t.remove(), n.level === 'error' ? 7000 : 3500);
+  while (el.toasts.children.length > 5) el.toasts.firstElementChild?.remove();
+}
+
+async function guard(fn: () => Promise<unknown>): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    toast({ level: 'error', message: (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') });
+  }
+}
+
+function chip(e: HTMLElement, cls: '' | 'ok' | 'warn' | 'err' | 'rec', text: string, title = ''): void {
+  e.className = `dot-chip${cls ? ` ${cls}` : ''}`;
+  e.textContent = text;
+  e.title = title;
+}
+
+// ---------- OBS / buffer ----------
+function renderObs(s: ObsStatus): void {
+  state.obs = s;
+  if (s.connecting) chip(el.obsStatus, 'warn', 'OBS 연결 중', '');
+  else if (s.connected) chip(el.obsStatus, 'ok', 'OBS', `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}`);
+  else chip(el.obsStatus, s.error ? 'err' : '', 'OBS', s.error ?? '연결 안 됨 — 설정에서 연결');
+  el.obsStatusText.textContent = s.connecting ? '연결 중…' : s.connected ? `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}` : (s.error ?? '연결 안 됨');
+  el.obsStatusText.style.color = s.error && !s.connected ? 'var(--err)' : '';
+  el.btnConnect.textContent = s.connected ? '연결 해제' : '연결';
+  el.btnConnect.disabled = s.connecting;
+
+  el.btnBuffer.disabled = !s.connected;
+  el.btnBuffer.textContent = s.bufferActive ? '리플레이 버퍼 정지' : '리플레이 버퍼 시작';
+  chip(el.bufferStatus, s.bufferActive ? 'rec' : '', s.bufferActive ? '녹화 버퍼' : '버퍼 꺼짐', s.bufferActive ? 'OBS 리플레이 버퍼 기록 중' : '');
+  el.btnMark.disabled = !(s.connected && s.bufferActive);
+}
+
+let pendingTimer: number | undefined;
+function renderPending(list: PendingCapture[]): void {
+  state.pending = list;
+  clearInterval(pendingTimer);
+  const draw = () => {
+    el.pending.replaceChildren(
+      ...state.pending.map((p) => {
+        const c = h('div', 'pending-chip');
+        const left = Math.max(0, (p.saveAt - Date.now()) / 1000);
+        const total = state.settings.postSeconds;
+        const bar = h('div', 'bar');
+        const fill = h('i');
+        fill.style.width = `${Math.min(100, 100 - (left / total) * 100)}%`;
+        bar.appendChild(fill);
+        c.append(
+          icon(p.engagements ? 'swords' : 'diamond'),
+          bar,
+          h('span', 'muted', left > 0 ? `${Math.ceil(left)}초 후 저장` : '저장 중…'),
+        );
+        return c;
+      }),
+    );
+  };
+  draw();
+  if (list.length) pendingTimer = window.setInterval(draw, 250);
+}
+
+// ---------- 판 (게임 한 판) ----------
+interface EngView {
+  tag: EngagementTag;
+  clip: ClipView;
+}
+interface Match {
+  key: string;
+  /** 같은 날 안에서 몇 번째 판인지 (시간순, 1부터) */
+  index: number;
+  startAt: number;
+  endAt: number;
+  live: boolean;
+  /** 게임 감시로 시작·끝을 기록한 판인지 (아니면 클립 시간 간격으로 묶은 것) */
+  recorded: boolean;
+  /** 게임 감시로 기록한 판이면 그 기록 (실험체·킬 수) */
+  game?: GameRecord;
+  clips: ClipView[];
+  engs: EngView[];
+  marks: { at: number; clip: ClipView; offset: number }[];
+}
+
+/** 기록이 없는 클립은 이 간격 이상 떨어지면 다른 판으로 본다 */
+const UNRECORDED_GAP_MS = 15 * 60_000;
+
+function buildMatches(): Match[] {
+  const now = Date.now();
+  const clips = [...state.clips].sort((a, b) => a.startAt - b.startAt);
+  const used = new Set<string>();
+  const out: Omit<Match, 'index' | 'engs' | 'marks'>[] = [];
+  const games: GameRecord[] = [...state.games].sort((a, b) => a.startAt - b.startAt);
+  for (const g of games) {
+    const end = g.endAt ?? now;
+    const mine = clips.filter((c) => !used.has(c.id) && c.endAt >= g.startAt && c.startAt <= end);
+    if (!mine.length && end - g.startAt < 60_000) continue; // 바로 꺼진 게임
+    mine.forEach((c) => used.add(c.id));
+    out.push({ key: g.id, startAt: g.startAt, endAt: end, live: g.endAt === null, recorded: true, game: g, clips: mine });
+  }
+  let cur: Omit<Match, 'index' | 'engs' | 'marks'> | null = null;
+  for (const c of clips.filter((x) => !used.has(x.id))) {
+    if (cur && c.startAt - cur.endAt <= UNRECORDED_GAP_MS) {
+      cur.clips.push(c);
+      cur.endAt = Math.max(cur.endAt, c.endAt);
+    } else {
+      cur = { key: `clips-${c.id}`, startAt: c.startAt, endAt: c.endAt, live: false, recorded: false, clips: [c] };
+      out.push(cur);
+    }
+  }
+  out.sort((a, b) => a.startAt - b.startAt);
+  const perDay = new Map<string, number>();
+  return out.map((m) => {
+    const d = dayKey(m.startAt);
+    perDay.set(d, (perDay.get(d) ?? 0) + 1);
+    const seen = new Map<number, EngView>();
+    for (const c of m.clips) for (const t of c.engagements ?? []) if (!seen.has(t.start)) seen.set(t.start, { tag: t, clip: c });
+    const marks = m.clips.flatMap((c) => c.markers.filter((k) => k.kind === 'manual').map((k) => ({ at: k.at, clip: c, offset: k.offset })));
+    return { ...m, index: perDay.get(d)!, engs: [...seen.values()].sort((a, b) => a.tag.start - b.tag.start), marks };
+  });
+}
+
+/** 판 제목 "쇼이치 TK 3 K 5" — 판 끝 HUD 값이 없으면(진행 중·숫자 본보기 없음) 교전 기록으로 근사 */
+function matchTitle(m: Match): string {
+  const g = m.game;
+  const est = g?.kills == null && g?.teamKills == null ? countsFromEngagements(m.clips) : {};
+  return gameTitle(characterName(g, state.settings.characterNames), g?.kills ?? est.kills, g?.teamKills ?? est.teamKills, g?.practice);
+}
+
+let matches: Match[] = [];
+const currentMatch = () => matches.find((m) => m.key === selectedMatch);
+
+/** 화면에 보일 클립: 접었으면 사냥/불확실(0점) 클립은 뺀다 */
+const shownClips = (m: Match) => (showUncertain ? m.clips : m.clips.filter((c) => !isUncertainClip(c)));
+/** 화면에 보일 교전: 접었으면 PvP 점수가 있는 것만 */
+const shownEngs = (m: Match) => (showUncertain ? m.engs : m.engs.filter((e) => e.tag.score > 0));
+const uncertainCount = (m: Match) => m.clips.filter(isUncertainClip).length;
+
+function selectedClip(): ClipView | undefined {
+  return state.clips.find((c) => c.id === selectedId);
+}
+
+function loadClip(clip: ClipView, seekTo?: number, play = true): void {
+  const changed = selectedId !== clip.id || !el.video.src;
+  selectedId = clip.id;
+  const go = () => {
+    if (seekTo !== undefined) el.video.currentTime = Math.max(0, Math.min(seekTo, (el.video.duration || clip.duration) - 0.1));
+    if (play) void el.video.play().catch(() => undefined);
+  };
+  if (changed) {
+    el.video.src = clip.fileUrl;
+    el.video.addEventListener('loadedmetadata', go, { once: true });
+  } else go();
+  renderPlayerHead();
+  renderTimeline();
+}
+
+function selectMatch(key: string, opts: { autoload?: boolean } = {}): void {
+  if (key !== selectedMatch) pickSel = null;
+  selectedMatch = key;
+  const m = currentMatch();
+  if (m) selectedDay = dayKey(m.startAt);
+  if (m && opts.autoload !== false && !shownClips(m).some((c) => c.id === selectedId)) {
+    const engs = shownEngs(m);
+    const first = engs[0]?.clip ?? shownClips(m)[0];
+    if (first) loadClip(first, engs[0] ? engSeek(engs[0]) : 0, false);
+    else unloadClip();
+  }
+  renderAll();
+}
+
+function unloadClip(): void {
+  selectedId = null;
+  if (el.video.src) {
+    el.video.removeAttribute('src');
+    el.video.load();
+  }
+}
+
+/** 교전 시작 3초 전부터 */
+const engSeek = (e: EngView) => Math.max(0, (e.tag.start - e.clip.startAt) / 1000 - 3);
+
+function playEng(e: EngView): void {
+  loadClip(e.clip, engSeek(e));
+}
+
+/** 지금 재생 위치의 실제 시각 (epoch ms) */
+function nowAt(): number | null {
+  const c = selectedClip();
+  return c ? c.startAt + el.video.currentTime * 1000 : null;
+}
+
+// ---------- 5초 / 1프레임 이동 ----------
+/** 재생 중 실제 프레임 간격을 재서 쓴다 (모르면 OBS 기본 60fps) */
+let frameSec = 1 / 60;
+type FrameMeta = { mediaTime: number; presentedFrames: number };
+function watchFrames(): void {
+  const v = el.video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, m: FrameMeta) => void) => number };
+  if (!v.requestVideoFrameCallback) return;
+  let last: { t: number; n: number } | null = null;
+  const tick = (_: number, m: FrameMeta) => {
+    if (last && m.presentedFrames === last.n + 1) {
+      const d = m.mediaTime - last.t;
+      if (d > 1 / 241 && d < 1 / 14) frameSec = d; // 15~240fps 사이만 믿는다
+    }
+    last = { t: m.mediaTime, n: m.presentedFrames };
+    v.requestVideoFrameCallback!(tick);
+  };
+  v.requestVideoFrameCallback(tick);
+}
+
+function seekBy(sec: number): void {
+  if (!selectedClip()) return;
+  const v = el.video;
+  v.currentTime = Math.max(0, Math.min(v.currentTime + sec, (v.duration || 0) - 0.001));
+}
+
+/** 1프레임 이동: 일시정지하고 프레임 간격만큼 (프레임 가운데로 맞춰 반올림 오차를 피함) */
+function stepFrame(dir: 1 | -1): void {
+  if (!selectedClip()) return;
+  const v = el.video;
+  v.pause();
+  const idx = Math.floor(v.currentTime / frameSec) + dir;
+  v.currentTime = Math.max(0, Math.min((idx + 0.5) * frameSec, (v.duration || 0) - 0.001));
+}
+
+function stepEng(dir: 1 | -1): void {
+  const m = currentMatch();
+  const t = nowAt();
+  const engs = m ? shownEngs(m) : [];
+  if (!engs.length) return;
+  const list = dir > 0 ? engs.filter((e) => t === null || e.tag.start > t + 4000) : engs.filter((e) => t !== null && e.tag.start < t - 1000).reverse();
+  const target = dir > 0 ? list[0] : (list[1] ?? list[0]); // 이전: 지금 교전의 시작이 아니라 그 앞 교전
+  if (target) playEng(target);
+}
+
+// ---------- 화면 그리기 ----------
+const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
+const dayText = (d: string) => {
+  const [y, mo, da] = d.split('-').map(Number);
+  return `${mo}월 ${da}일 (${WEEKDAY[new Date(y, mo - 1, da).getDay()]})`;
+};
+
+/** 화면: 영상(판·교전 타임라인) / 일자별 목록 */
+let view: 'player' | 'days' = 'player';
+function setView(v: 'player' | 'days'): void {
+  view = v;
+  el.playerView.hidden = v !== 'player';
+  el.daysView.hidden = v !== 'days';
+  el.navPlayer.classList.toggle('active', v === 'player');
+  el.navDays.classList.toggle('active', v === 'days');
+  if (v === 'days') el.video.pause();
+  renderDays();
+  if (v === 'player') renderTimeline(); // 숨겨져 있던 동안 폭을 못 쟀다
+}
+
+function renderDays(): void {
+  const days = [...new Set(matches.map((m) => dayKey(m.startAt)))].sort().reverse();
+  if (!selectedDay || !days.includes(selectedDay)) selectedDay = days[0] ?? null;
+  el.crumbView.textContent = view === 'days' ? '일자별' : '하이라이트';
+  el.dayLabel.textContent = selectedDay ? dayText(selectedDay) : '';
+  el.dayLabel.hidden = el.crumbSep2.hidden = view === 'days' || !selectedDay;
+  if (view !== 'days') return;
+  if (!days.length) {
+    el.daysList.replaceChildren(h('div', 'days-empty', '아직 기록된 판이 없습니다 — 게임을 켜면 날짜별로 정리됩니다'));
+    return;
+  }
+  el.daysList.replaceChildren(
+    ...days.map((d) => {
+      const list = matches.filter((m) => dayKey(m.startAt) === d);
+      const pvpOf = (m: Match) => m.engs.filter((e) => e.tag.score > 0).length;
+      const pvp = list.reduce((a, m) => a + pvpOf(m), 0);
+      const clips = list.reduce((a, m) => a + m.clips.length - uncertainCount(m), 0);
+      const card = h('button', `day-card${d === selectedDay ? ' sel' : ''}`);
+      const date = h('div', 'day-card-date');
+      date.append(h('b', undefined, dayText(d)), h('span', 'muted', `${fmtHm(list[0].startAt)} ~ ${fmtHm(list[list.length - 1].endAt)}`));
+      const big = h('div', 'day-card-big', `${list.length}`);
+      big.append(h('small', undefined, '판'));
+      const bars = h('div', 'bars');
+      const most = Math.max(1, ...list.map(pvpOf));
+      for (const m of list) {
+        const b = h('i', pvpOf(m) ? 'pvp' : '');
+        b.style.height = `${Math.max(14, (pvpOf(m) / most) * 100)}%`;
+        b.title = `${matchTitle(m)} · ${fmtHm(m.startAt)} · PvP 교전 ${pvpOf(m)}`;
+        bars.append(b);
+      }
+      card.append(date, big, h('div', 'day-card-stat', `PvP 교전 ${pvp} · 클립 ${clips}`), bars);
+      card.addEventListener('click', () => openDay(d));
+      return card;
+    }),
+  );
+}
+
+/** 일자 카드 → 그 날 가장 최근 판을 영상 화면으로 */
+function openDay(d: string): void {
+  selectedDay = d;
+  const list = matches.filter((m) => dayKey(m.startAt) === d);
+  const pick = list.find((m) => m.key === selectedMatch) ?? list[list.length - 1];
+  setView('player');
+  if (pick) selectMatch(pick.key);
+  else renderAll();
+}
+
+function renderMatchStrip(): void {
+  const list = matches.filter((m) => dayKey(m.startAt) === selectedDay).reverse(); // 최근 판이 왼쪽
+  if (!selectedMatch || !matches.some((m) => m.key === selectedMatch)) {
+    const live = list.find((m) => m.live);
+    selectedMatch = (live ?? list[0])?.key ?? null;
+  }
+  if (!list.length) {
+    el.matchStrip.replaceChildren(h('div', 'strip-empty', '아직 기록된 판이 없습니다 — 게임을 켜면 여기에 판이 생깁니다'));
+    return;
+  }
+  el.matchStrip.replaceChildren(
+    ...list.map((m) => {
+      const pvp = m.engs.filter((e) => e.tag.score > 0).length;
+      const unc = uncertainCount(m);
+      const pvpClips = m.clips.length - unc;
+      const card = h('button', `mcard${m.key === selectedMatch ? ' sel' : ''}${m.live ? ' live' : ''}`);
+      const ico = h('div', `mcard-ico${pvp ? '' : ' none'}`);
+      ico.append(icon('swords'), h('b', undefined, String(pvp)));
+      const body = h('div', 'mcard-body');
+      const title = h('div', 'mcard-title');
+      title.append(h('b', undefined, matchTitle(m)));
+      if (m.live) title.append(h('span', 'live-badge', '진행 중'));
+      else if (!m.recorded) title.append(h('span', 'muted small', '기록 없음'));
+      body.append(
+        title,
+        h('span', 'muted', `${fmtHm(m.startAt)} · ${fmtMin(m.endAt - m.startAt)}`),
+        h('span', 'mcard-stat', [pvp ? `PvP 교전 ${pvp}` : 'PvP 교전 없음', `클립 ${pvpClips}`, unc ? `사냥/불확실 ${unc}` : ''].filter(Boolean).join(' · ')),
+      );
+      card.append(ico, body);
+      card.title = m.recorded ? '게임 감시로 기록한 판' : '게임 기록 없이 클립 시간으로 묶은 구간';
+      card.addEventListener('click', () => selectMatch(m.key));
+      return card;
+    }),
+  );
+}
+
+function renderPlayerHead(): void {
+  const m = currentMatch();
+  const clip = selectedClip();
+  el.emptyPlayer.style.display = clip ? 'none' : '';
+  el.video.style.visibility = clip ? 'visible' : 'hidden';
+  el.btnReveal.disabled = el.btnDelete.disabled = el.btnKeep.disabled = !clip;
+  setIcon(el.btnKeep, clip?.kept ? 'starOn' : 'star');
+  el.btnKeep.classList.toggle('on', !!clip?.kept);
+  el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨)' : '보관 (자동 정리에서 제외)';
+  for (const b of [el.btnBack5, el.btnBackFrame, el.btnPlay, el.btnFwdFrame, el.btnFwd5]) b.disabled = !clip;
+  updatePlayTime();
+  updateFbButtons();
+  el.btnPrevEng.disabled = el.btnNextEng.disabled = !(m && shownEngs(m).length);
+  el.clipTitle.classList.toggle('editable', !!m?.game);
+  el.clipTitle.title = m?.game ? '눌러서 실험체 이름 바꾸기' : '';
+  if (!m) {
+    el.clipTitle.textContent = '판을 선택하세요';
+    el.clipTime.textContent = '';
+    return;
+  }
+  el.clipTitle.textContent = matchTitle(m);
+  if (!clip) {
+    el.clipTime.textContent = shownClips(m).length
+      ? ''
+      : m.clips.length
+        ? '이 판에는 사냥/불확실 클립만 있습니다 — 타임라인 위 "보기"를 켜면 나옵니다'
+        : '이 판에는 저장된 클립이 없습니다';
+    return;
+  }
+  const engs = clip.engagements ?? [];
+  const best = engs.length ? engs.reduce((a, b) => (b.score > a.score ? b : a)) : null;
+  const sig = [...new Set(engs.flatMap((e) => e.signals))];
+  el.clipTime.textContent = [
+    `${fmtClock(clip.startAt)} 클립 (${fmtSec(clip.duration)})`,
+    best ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}` : 'F9 마커',
+    clip.kept ? '★ 보관' : '',
+    clip.feedback?.length ? `판정 ${clip.feedback.length}` : '',
+    clip.missing ? '파일 없음' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** 판 타임라인: 판 전체 길이 위에 저장된 구간, 교전(칼 아이콘 + 활성 구간), F9 마커 */
+function renderTimeline(): void {
+  const m = currentMatch();
+  el.tlIcons.replaceChildren();
+  el.tlSpans.replaceChildren();
+  el.tlAxis.replaceChildren();
+  if (!m) {
+    el.tlInfo.textContent = '';
+    el.tlUncertain.hidden = true;
+    el.tlPlayhead.style.display = 'none';
+    return;
+  }
+  const unc = uncertainCount(m);
+  el.tlUncertain.hidden = unc === 0;
+  el.tlUncertainChk.checked = showUncertain;
+  el.tlUncertainText.textContent = `사냥/불확실 ${unc}개 보기`;
+  el.btnPickDelete.hidden = !showUncertain || unc === 0 || !!pickSel;
+  renderPick();
+  const clips = shownClips(m);
+  const engs = shownEngs(m);
+  const [t0, t1] = tlRange(m);
+  const x = (t: number) => Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100));
+  el.tlInfo.textContent = `${fmtHm(t0)} ~ ${m.live ? '진행 중' : fmtHm(m.endAt)} · ${showUncertain ? `교전 ${engs.length}개` : `PvP 교전 ${engs.length}개`}`;
+
+  for (const c of clips) {
+    const picking = !!pickSel && isUncertainClip(c);
+    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}${c.kept ? ' kept' : ''}${picking ? (pickSel!.has(c.id) ? ' pick-on' : ' pick-off') : ''}`);
+    b.style.left = `${x(c.startAt)}%`;
+    b.style.width = `${Math.max(0.3, x(c.endAt) - x(c.startAt))}%`;
+    b.title = `저장된 클립 ${fmtClock(c.startAt)} – ${fmtClock(c.endAt)}${c.kept ? ' (★ 보관)' : ''}`;
+    if (picking) b.title = `${pickSel!.has(c.id) ? '삭제 선택됨' : '삭제 안 함'} — 누르면 선택/해제 · ${b.title}`;
+    b.addEventListener('click', (e) => {
+      if (pickSel && isUncertainClip(c)) return togglePick(c.id);
+      const r = b.getBoundingClientRect();
+      loadClip(c, ((e.clientX - r.left) / r.width) * c.duration);
+    });
+    el.tlSpans.appendChild(b);
+  }
+
+  // 아이콘은 겹치지 않게 최대 2줄로
+  const widthPx = el.tlIcons.clientWidth || 800;
+  const rows = [-Infinity, -Infinity];
+  const place = (pct: number) => {
+    const px = (pct / 100) * widthPx;
+    const row = rows.findIndex((last) => px - last >= 26);
+    const r = row < 0 ? 0 : row;
+    rows[r] = px;
+    return r;
+  };
+  type Item = { at: number; el: HTMLElement };
+  const items: Item[] = [];
+  for (const e of engs) {
+    const pvp = e.tag.score > 0;
+    const span = h('div', `tl-eng${pvp ? ' pvp' : ''}`);
+    span.style.left = `${x(e.tag.start)}%`;
+    span.style.width = `${Math.max(0.35, x(e.tag.end) - x(e.tag.start))}%`;
+    el.tlSpans.appendChild(span);
+    const b = h('button', `tl-icon eng${pvp ? ' pvp' : ''}`);
+    b.append(icon('swords'));
+    const secs = Math.round((e.tag.end - e.tag.start) / 1000);
+    b.title = `교전 ${fmtClock(e.tag.start)} (${secs}초) · PvP ${e.tag.score.toFixed(1)} · ${signalText(e.tag.signals)}`;
+    const fb = engFeedback(e.clip, e.tag.start);
+    if (fb) {
+      b.append(h('span', `fb-badge ${fb.kind}`, fb.kind === 'confirm' ? '✓' : '✗'));
+      b.title += fb.kind === 'confirm' ? ' · 판정: 교전 맞음' : ' · 판정: 교전 아님';
+    }
+    b.addEventListener('click', () => playEng(e));
+    items.push({ at: (e.tag.start + e.tag.end) / 2, el: b });
+  }
+  for (const k of m.marks) {
+    const b = h('button', 'tl-icon mark');
+    b.append(icon('diamond'));
+    b.title = `F9 마커 ${fmtClock(k.at)}`;
+    b.addEventListener('click', () => loadClip(k.clip, Math.max(0, k.offset - 3)));
+    items.push({ at: k.at, el: b });
+  }
+  // 사용자가 표시한 "여기 교전 있음" (접힌 클립 것도 보여 줌)
+  for (const c of m.clips) {
+    for (const f of c.feedback ?? []) {
+      if (f.kind !== 'missed') continue;
+      const b = h('button', 'tl-icon missed');
+      b.append(icon('plus'));
+      b.title = `내가 표시한 교전 ${fmtClock(f.at)} (감지가 놓침)`;
+      b.addEventListener('click', () => loadClip(c, Math.max(0, (f.at - c.startAt) / 1000 - 3)));
+      items.push({ at: f.at, el: b });
+    }
+  }
+  for (const it of items.sort((a, b) => a.at - b.at)) {
+    const pct = x(it.at);
+    it.el.style.left = `${pct}%`;
+    it.el.style.top = `${place(pct) * 26}px`;
+    el.tlIcons.appendChild(it.el);
+  }
+
+  const span = t1 - t0;
+  const stepMin = [1, 2, 5, 10, 15, 30, 60].find((s) => span / (s * 60_000) <= 10) ?? 120;
+  // 눈금은 판 시작 기준 (첫 클립이 판 시작보다 앞서면 t0 가 더 이르다)
+  for (let t = 0; m.startAt + t <= t1; t += stepMin * 60_000) {
+    const s = h('span', undefined, `${Math.round(t / 60_000)}m`);
+    s.style.left = `${((m.startAt + t - t0) / span) * 100}%`;
+    el.tlAxis.appendChild(s);
+  }
+  updatePlayhead();
+}
+
+function updatePlayhead(): void {
+  const m = currentMatch();
+  const t = nowAt();
+  if (!m || t === null || !shownClips(m).some((c) => c.id === selectedId)) {
+    el.tlPlayhead.style.display = 'none';
+    return;
+  }
+  const [t0, t1] = tlRange(m);
+  el.tlPlayhead.style.display = 'block';
+  el.tlPlayhead.style.left = `${Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100))}%`;
+}
+
+/**
+ * 타임라인 시간 범위: 판 시작~끝에 클립 전체를 포함한다.
+ * 마지막 클립은 판 끝 뒤 여유 구간까지 이어지는데, 판 끝에서 자르면 그 클립 막대가 짧게 그려져
+ * 누른 위치 → 영상 시간 변환이 오른쪽으로 밀린다.
+ */
+function tlRange(m: Match): [number, number] {
+  const t0 = Math.min(m.startAt, ...m.clips.map((c) => c.startAt));
+  const t1 = Math.max(m.live ? Date.now() : m.endAt, ...m.clips.map((c) => c.endAt), t0 + 60_000);
+  return [t0, t1];
+}
+
+// ---------- 감지 판정 (개선 리포트용) ----------
+const engFeedback = (c: ClipView, engStart: number) => c.feedback?.find((f) => f.kind !== 'missed' && f.engStart === engStart);
+
+/** 지금 재생 위치의 감지 교전 (앞뒤 3초 여유) */
+function currentEngTag(): EngagementTag | null {
+  const c = selectedClip();
+  const t = nowAt();
+  if (!c || t === null) return null;
+  const hits = (c.engagements ?? []).filter((e) => t >= e.start - 3000 && t <= e.end + 3000);
+  return hits.sort((a, b) => Math.abs((a.start + a.end) / 2 - t) - Math.abs((b.start + b.end) / 2 - t))[0] ?? null;
+}
+const nearMissed = (c: ClipView, t: number) => c.feedback?.find((f) => f.kind === 'missed' && Math.abs(f.at - t) <= 5000);
+
+function updateFbButtons(): void {
+  const c = selectedClip();
+  const tag = currentEngTag();
+  const fb = c && tag ? engFeedback(c, tag.start) : undefined;
+  const t = nowAt();
+  el.btnFbYes.disabled = el.btnFbNo.disabled = !tag;
+  el.btnFbMiss.disabled = !c;
+  el.btnFbYes.classList.toggle('on', fb?.kind === 'confirm');
+  el.btnFbNo.classList.toggle('on', fb?.kind === 'reject');
+  el.btnFbMiss.classList.toggle('on', !!(c && t !== null && nearMissed(c, t)));
+}
+
+function saveFeedback(c: ClipView, list: ClipFeedback[]): void {
+  c.feedback = list; // 바로 버튼에 반영, 저장 후 main 이 목록을 다시 보낸다
+  updateFbButtons();
+  void guard(() => api.setClipFeedback(c.id, list));
+}
+
+function judgeEng(kind: 'confirm' | 'reject'): void {
+  const c = selectedClip();
+  const tag = currentEngTag();
+  if (!c || !tag) return;
+  const rest = (c.feedback ?? []).filter((f) => !(f.kind !== 'missed' && f.engStart === tag.start));
+  const had = engFeedback(c, tag.start)?.kind === kind;
+  saveFeedback(c, had ? rest : [...rest, { kind, at: tag.start, engStart: tag.start, createdAt: Date.now() }]);
+  toast({ level: 'info', message: had ? '판정을 취소했습니다' : kind === 'confirm' ? '✓ 교전 맞음으로 표시했습니다' : '✗ 교전 아님으로 표시했습니다' });
+  renderTimeline();
+  renderPlayerHead();
+}
+
+function judgeMissed(): void {
+  const c = selectedClip();
+  const t = nowAt();
+  if (!c || t === null) return;
+  const old = nearMissed(c, t);
+  const list = old ? (c.feedback ?? []).filter((f) => f !== old) : [...(c.feedback ?? []), { kind: 'missed' as const, at: Math.round(t), createdAt: Date.now() }];
+  saveFeedback(c, list);
+  toast({ level: 'info', message: old ? '표시를 취소했습니다' : `＋ ${fmtClock(t)}에 교전 있음으로 표시했습니다` });
+  renderTimeline();
+  renderPlayerHead();
+}
+
+el.btnFbYes.addEventListener('click', () => judgeEng('confirm'));
+el.btnFbNo.addEventListener('click', () => judgeEng('reject'));
+el.btnFbMiss.addEventListener('click', judgeMissed);
+el.btnFbReport.addEventListener('click', () =>
+  guard(async () => {
+    const r = await api.feedbackReport();
+    toast({ level: 'success', message: `판정 ${r.entries}개로 리포트를 만들었습니다: ${r.mdPath}` });
+  }),
+);
+
+// ---------- 사냥/불확실 골라서 삭제 ----------
+/** 삭제할 클립 고르는 중이면 선택된 클립 id (null = 고르는 중 아님) */
+let pickSel: Set<string> | null = null;
+const sizeText = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)}GB` : `${Math.max(0.1, b / 1024 ** 2).toFixed(1)}MB`);
+const pickClips = () => {
+  const m = currentMatch();
+  return m ? m.clips.filter(isUncertainClip) : [];
+};
+
+function togglePick(id: string): void {
+  if (!pickSel) return;
+  if (pickSel.has(id)) pickSel.delete(id);
+  else pickSel.add(id);
+  renderTimeline();
+}
+
+function renderPick(): void {
+  el.pickPanel.hidden = !pickSel;
+  if (!pickSel) return;
+  const list = pickClips();
+  const chosen = list.filter((c) => pickSel!.has(c.id));
+  const bytes = chosen.reduce((a, c) => a + c.size, 0);
+  el.pickInfo.textContent = `사냥/불확실 ${list.length}개 중 ${chosen.length}개 선택 · ${sizeText(bytes)} — 체크를 풀거나 타임라인 막대를 누르면 삭제에서 빠집니다`;
+  el.pickDelete.textContent = `선택한 ${chosen.length}개 삭제 (${sizeText(bytes)})`;
+  el.pickDelete.disabled = chosen.length === 0;
+  el.pickList.replaceChildren(
+    ...list.map((c) => {
+      const row = h('label', `pick-row${c.id === selectedId ? ' cur' : ''}`);
+      const chk = h('input');
+      chk.type = 'checkbox';
+      chk.checked = pickSel!.has(c.id);
+      chk.addEventListener('change', () => togglePick(c.id));
+      const play = h('button', 'play', '▶');
+      play.title = '미리 보기';
+      play.addEventListener('click', (e) => {
+        e.preventDefault();
+        loadClip(c, 0);
+      });
+      const tags = [c.kept ? '★ 보관' : '', c.feedback?.length ? '판정 있음' : ''].filter(Boolean).join(' · ');
+      row.append(chk, h('span', undefined, fmtClock(c.startAt)), h('span', 'muted', fmtSec(c.duration)), h('span', 'muted', sizeText(c.size)), h('span', 'tag', tags), h('span', 'grow'), play);
+      return row;
+    }),
+  );
+}
+
+el.btnPickDelete.addEventListener('click', () => {
+  // 전부 선택해서 시작. ★ 보관·판정 남긴 클립만 빼 둔다
+  pickSel = new Set(pickClips().filter((c) => !isProtectedClip(c)).map((c) => c.id));
+  renderTimeline();
+});
+el.pickAll.addEventListener('click', () => {
+  pickSel = new Set(pickClips().map((c) => c.id));
+  renderTimeline();
+});
+el.pickNone.addEventListener('click', () => {
+  pickSel = new Set();
+  renderTimeline();
+});
+el.pickCancel.addEventListener('click', () => {
+  pickSel = null;
+  renderTimeline();
+});
+el.pickDelete.addEventListener('click', () => {
+  if (!pickSel) return;
+  const chosen = pickClips().filter((c) => pickSel!.has(c.id));
+  if (!chosen.length) return;
+  const bytes = chosen.reduce((a, c) => a + c.size, 0);
+  const special = chosen.filter(isProtectedClip).length;
+  const msg = `선택한 클립 ${chosen.length}개(${sizeText(bytes)})를 영구 삭제할까요?\n휴지통에 남지 않아 되돌릴 수 없습니다.${special ? `\n(★ 보관·판정 있는 클립 ${special}개 포함)` : ''}`;
+  if (!confirm(msg)) return;
+  if (chosen.some((c) => c.id === selectedId)) unloadClip();
+  pickSel = null;
+  void guard(async () => {
+    const r = await api.deleteClipsPermanently(chosen.map((c) => c.id));
+    toast({ level: 'success', message: `클립 ${r.removed}개 영구 삭제, ${sizeText(r.freedBytes)} 확보` });
+  });
+});
+
+function renderAll(): void {
+  matches = buildMatches();
+  renderDays();
+  renderMatchStrip();
+  renderPlayerHead();
+  renderTimeline();
+}
+
+const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)}GB`;
+async function renderStorageInfo(): Promise<void> {
+  try {
+    const i = await api.storageInfo();
+    el.storageInfo.textContent = [
+      `클립 ${i.clipCount}개 · ${gb(i.totalBytes)}`,
+      i.uncertainBytes ? `사냥/불확실 ${gb(i.uncertainBytes)}` : '',
+      i.keptCount ? `★ 보관 ${i.keptCount}개 ${gb(i.keptBytes)}` : '',
+      i.freeBytes !== null ? `${i.drive} 남은 공간 ${gb(i.freeBytes)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  } catch {
+    el.storageInfo.textContent = '사용량을 읽지 못했습니다';
+  }
+}
+
+function renderSettings(): void {
+  const s = state.settings;
+  el.setPre.value = String(s.preSeconds);
+  el.setPost.value = String(s.postSeconds);
+  el.setMax.value = String(s.maxClipSeconds);
+  el.setHotkey.value = s.hotkey;
+  el.setAuto.checked = s.autoStartBuffer;
+  el.setKeepSource.checked = s.keepSourceReplay;
+  el.setKeepCount.value = String(s.uncertainKeepCount);
+  el.setKeepDays.value = String(s.uncertainKeepDays);
+  el.setLimitGB.value = String(s.storageLimitGB);
+  el.setClipDays.value = String(s.clipKeepDays);
+  el.setWarnGB.value = String(s.lowSpaceWarnGB);
+  void renderStorageInfo();
+  const fbs = state.clips.flatMap((c) => c.feedback ?? []);
+  el.fbCount.textContent = fbs.length
+    ? `남긴 판정 ${fbs.length}개 — 교전 맞음 ${fbs.filter((f) => f.kind === 'confirm').length} · 교전 아님 ${fbs.filter((f) => f.kind === 'reject').length} · 놓친 교전 ${fbs.filter((f) => f.kind === 'missed').length}`
+    : '아직 남긴 판정이 없습니다';
+  el.btnFbReport.disabled = fbs.length === 0;
+  el.setDetect.checked = s.detectEnabled;
+  el.setFps.value = String(s.detectFps);
+  el.setMinScore.value = String(s.minPvpScore);
+  el.setPython.value = s.pythonPath;
+  el.setLog.checked = s.detectLog;
+  el.setAutoGame.checked = s.autoGame;
+  el.setGame.value = s.gameProcess;
+  el.setLogin.checked = s.launchAtLogin;
+  renderObsPath();
+  el.setDir.textContent = s.outputDir;
+  el.setDir.title = s.outputDir;
+  el.hotkeyLabel.textContent = s.hotkey;
+  el.hotkeyLabel.style.textDecoration = state.hotkeyRegistered ? '' : 'line-through';
+  el.btnMark.title = state.hotkeyRegistered ? '지금 장면 저장 (전역 단축키)' : '전역 단축키 등록 실패';
+}
+
+function renderObsPath(): void {
+  const found = state.auto.obsPath;
+  const configured = state.settings.obsPath;
+  el.setObsPath.textContent = configured
+    ? `${configured}${found ? '' : ' (파일 없음)'}`
+    : found
+      ? `자동: ${found}`
+      : '못 찾음 — "지정"으로 선택해 주세요';
+  el.setObsPath.title = el.setObsPath.textContent;
+  el.setObsPath.style.color = found ? '' : 'var(--err)';
+  el.btnObsAuto.disabled = !configured;
+}
+
+const AUTO_LABEL: Record<AutoStatus['phase'], [string, '' | 'ok' | 'warn' | 'err']> = {
+  off: ['게임 감시 꺼짐', ''],
+  waiting: ['게임 기다리는 중', ''],
+  launching: ['OBS 실행 중…', 'warn'],
+  connecting: ['OBS 연결 중…', 'warn'],
+  detecting: ['게임 중', 'ok'],
+  finishing: ['클립 정리 중…', 'warn'],
+  error: ['자동 실행 오류', 'err'],
+};
+
+function renderAuto(s: AutoStatus): void {
+  state.auto = s;
+  const [text, cls] = AUTO_LABEL[s.phase];
+  chip(
+    el.autoStatus,
+    cls,
+    s.phase === 'detecting' ? `${s.inMatch ? '판 진행 중' : '게임 켜짐 (판 대기)'}${s.game ? ` (${s.game.replace(/\.exe$/i, '')})` : ''}` : text,
+    [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n'),
+  );
+  renderObsPath();
+  renderDetector(state.detector);
+}
+
+// ---------- events ----------
+el.btnConnect.addEventListener('click', () =>
+  guard(async () => {
+    if (state.obs.connected) await api.disconnectObs();
+    else {
+      const s = await api.connectObs(el.obsUrl.value.trim(), el.obsPw.value);
+      if (s.error) toast({ level: 'error', message: s.error });
+    }
+  }),
+);
+el.btnBuffer.addEventListener('click', () => guard(() => (state.obs.bufferActive ? api.stopBuffer() : api.startBuffer())));
+el.btnMark.addEventListener('click', () => guard(() => api.mark()));
+el.btnPrevEng.addEventListener('click', () => stepEng(-1));
+el.btnNextEng.addEventListener('click', () => stepEng(1));
+el.btnBack5.addEventListener('click', () => seekBy(-5));
+el.btnFwd5.addEventListener('click', () => seekBy(5));
+el.btnBackFrame.addEventListener('click', () => stepFrame(-1));
+el.btnFwdFrame.addEventListener('click', () => stepFrame(1));
+watchFrames();
+el.btnReveal.addEventListener('click', () => selectedId && void guard(() => api.revealClip(selectedId!)));
+el.btnKeep.addEventListener('click', () => {
+  const c = selectedClip();
+  if (c) void guard(() => api.setClipKept(c.id, !c.kept));
+});
+el.btnDelete.addEventListener('click', () => {
+  const c = selectedClip();
+  if (!c) return;
+  const withFile = c.trimmed && !c.missing && confirm('클립 파일도 휴지통으로 보낼까요?\n(취소 = 목록에서만 제거)');
+  unloadClip();
+  void guard(() => api.deleteClip(c.id, withFile));
+});
+
+el.video.addEventListener('timeupdate', updatePlayhead);
+el.tlUncertainChk.addEventListener('change', () => {
+  showUncertain = el.tlUncertainChk.checked;
+  localStorage.setItem('showUncertain', showUncertain ? '1' : '0');
+  if (!showUncertain) pickSel = null;
+  const m = currentMatch();
+  const c = selectedClip();
+  // 접을 때 보던 클립이 사냥/불확실이면 첫 PvP 교전으로
+  if (m && c && !showUncertain && isUncertainClip(c)) {
+    unloadClip();
+    selectMatch(m.key);
+  } else renderAll();
+});
+el.video.addEventListener('error', () => {
+  if (selectedClip()) toast({ level: 'error', message: '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)' });
+});
+// 한 클립이 끝나면 같은 판의 다음 클립으로
+el.video.addEventListener('ended', () => {
+  const m = currentMatch();
+  const c = selectedClip();
+  if (!m || !c) return;
+  const next = shownClips(m).filter((x) => x.startAt > c.startAt).sort((a, b) => a.startAt - b.startAt)[0];
+  if (next) loadClip(next, 0);
+});
+
+el.navPlayer.addEventListener('click', () => setView('player'));
+el.navDays.addEventListener('click', () => setView('days'));
+el.dayLabel.addEventListener('click', () => setView('days'));
+
+// ---------- 재생 버튼 · 시간 · 배속 ----------
+el.btnPlay.addEventListener('click', () => {
+  if (!selectedClip()) return;
+  if (el.video.paused) void el.video.play();
+  else el.video.pause();
+});
+const syncPlayBtn = () => (el.btnPlay.textContent = el.video.paused ? '▶' : '❚❚');
+el.video.addEventListener('play', syncPlayBtn);
+el.video.addEventListener('pause', syncPlayBtn);
+function updatePlayTime(): void {
+  const v = el.video;
+  el.playTime.textContent = selectedClip() ? `${fmtSec(v.currentTime)} / ${fmtSec(v.duration || selectedClip()!.duration)}` : '';
+}
+el.video.addEventListener('timeupdate', () => {
+  updatePlayTime();
+  updateFbButtons();
+});
+el.video.addEventListener('seeked', updateFbButtons);
+el.video.addEventListener('loadedmetadata', updatePlayTime);
+
+/** 배속 0.1~3배 (0.1 단위). 마지막 값을 기억해 다음 클립에도 쓴다 */
+let speed = 1;
+function setSpeed(v: number): void {
+  speed = Math.round(Math.min(3, Math.max(0.1, Number.isFinite(v) ? v : 1)) * 10) / 10;
+  el.video.defaultPlaybackRate = speed;
+  el.video.playbackRate = speed;
+  el.speedRange.value = String(speed);
+  el.speedValue.textContent = `${speed.toFixed(1)}×`;
+  el.speedValue.classList.toggle('changed', speed !== 1);
+  localStorage.setItem('playbackSpeed', String(speed));
+}
+el.speedRange.addEventListener('input', () => setSpeed(Number(el.speedRange.value)));
+el.speedRange.addEventListener('change', () => el.speedRange.blur()); // 단축키가 다시 영상에 가도록
+el.speedValue.addEventListener('click', () => setSpeed(1));
+// 새 클립을 불러오면 브라우저가 배속을 기본값으로 되돌리므로 다시 맞춘다. 영상 자체 메뉴로 바꾼 것도 따라간다
+el.video.addEventListener('loadedmetadata', () => (el.video.playbackRate = speed));
+el.video.addEventListener('ratechange', () => {
+  if (el.video.readyState > 0 && Math.abs(el.video.playbackRate - speed) > 0.001) setSpeed(el.video.playbackRate);
+});
+setSpeed(Number(localStorage.getItem('playbackSpeed')) || 1);
+
+// 진행 중인 판은 타임라인 끝이 계속 늘어난다
+setInterval(() => {
+  if (currentMatch()?.live) renderTimeline();
+}, 5000);
+window.addEventListener('resize', () => renderTimeline());
+
+// 설정 (톱니바퀴)
+$('btnSettings').addEventListener('click', () => {
+  renderSettings();
+  el.settingsModal.hidden = false;
+});
+$('settingsClose').addEventListener('click', () => (el.settingsModal.hidden = true));
+el.settingsModal.addEventListener('click', (e) => {
+  if (e.target === el.settingsModal) el.settingsModal.hidden = true;
+});
+
+el.btnDir.addEventListener('click', () =>
+  guard(async () => {
+    const dir = await api.chooseOutputDir();
+    if (dir) {
+      state.settings.outputDir = dir;
+      renderSettings();
+    }
+  }),
+);
+el.btnObsPath.addEventListener('click', () =>
+  guard(async () => {
+    if (await api.chooseObsPath()) state = await api.getState();
+    renderSettings();
+  }),
+);
+el.btnObsAuto.addEventListener('click', () =>
+  guard(async () => {
+    state = await api.updateSettings({ obsPath: '' });
+    renderSettings();
+  }),
+);
+el.btnSaveSettings.addEventListener('click', () =>
+  guard(async () => {
+    state = await api.updateSettings({
+      preSeconds: Number(el.setPre.value),
+      postSeconds: Number(el.setPost.value),
+      maxClipSeconds: Number(el.setMax.value),
+      hotkey: el.setHotkey.value.trim() || 'F9',
+      autoStartBuffer: el.setAuto.checked,
+      keepSourceReplay: el.setKeepSource.checked,
+      uncertainKeepCount: Number(el.setKeepCount.value),
+      uncertainKeepDays: Number(el.setKeepDays.value),
+      storageLimitGB: Number(el.setLimitGB.value),
+      clipKeepDays: Number(el.setClipDays.value),
+      lowSpaceWarnGB: Number(el.setWarnGB.value),
+      detectEnabled: el.setDetect.checked,
+      minPvpScore: Number(el.setMinScore.value),
+      autoGame: el.setAutoGame.checked,
+      gameProcess: el.setGame.value.trim(),
+      launchAtLogin: el.setLogin.checked,
+      // 개발용 항목은 개발 버전에서만 바꾼다
+      ...(state.dev ? { detectFps: Number(el.setFps.value), pythonPath: el.setPython.value.trim(), detectLog: el.setLog.checked } : {}),
+    });
+    renderSettings();
+    if (state.hotkeyRegistered) toast({ level: 'success', message: '설정을 저장했습니다' });
+  }),
+);
+
+// ---------- 교전 감지 ----------
+const SIGNAL_LABELS: Record<string, string> = {
+  kill_delta: '킬',
+  assist_delta: '어시',
+  death: '사망',
+  teammate_death: '팀원 사망',
+  team_kill_delta: '팀 킬',
+  teammate_in_combat: '팀원 전투',
+  team_fight: '팀원 교전',
+  enemy_rings: '적 표시',
+  ultimate_used: '궁극기',
+};
+
+function signalText(signals: string[]): string {
+  return signals.length ? signals.map((s) => SIGNAL_LABELS[s] ?? s).join('·') : '증거 없음';
+}
+
+function engagementFor(clip: ClipView, at: number): EngagementTag | undefined {
+  return clip.engagements?.find((e) => e.start === at);
+}
+
+function renderDetector(s: DetectorStatus): void {
+  state.detector = s;
+  const details = [
+    s.frameSize ? `프레임 ${s.frameSize}` : '',
+    s.profile ? `프로필 ${s.profile}` : '',
+    `K/A 판독 ${s.countersAvailable ? '숫자 본보기' : 'K/A 칸 모양 변화'}`,
+    `배지 판정: ${s.badgeMode === 'calibrated' ? '녹화본으로 보정한 칼 기준' : '기본 칼(X) 모양'}`,
+    s.logDir ? `감지 기록 중: ${s.logDir}` : '',
+    s.error ?? '',
+  ].filter(Boolean);
+  const title = details.join('\n');
+  if (!state.settings.detectEnabled) chip(el.detStatus, '', '감지 꺼짐', title);
+  else if (!s.running && state.settings.autoGame && state.auto?.phase !== 'detecting') chip(el.detStatus, '', '감지 대기', `게임이 켜지면 감지를 시작합니다\n${title}`);
+  else if (!s.running) chip(el.detStatus, s.error ? 'err' : 'warn', s.error ? '감지 오류' : '감지 시작 중', title);
+  else if (!s.feeding) chip(el.detStatus, '', '감지 대기', `리플레이 버퍼가 꺼져 있습니다\n${title}`);
+  else {
+    const c = s.last?.combat;
+    const what = c === true ? '교전 중' : c === false ? '감지 중' : 'HUD 없음';
+    chip(el.detStatus, c ? 'err' : 'ok', state.dev ? `${what} · ${s.fps}fps` : what, title);
+  }
+}
+
+// ---------- K/A 숫자 본보기 ----------
+const digit = {
+  modal: $('digitModal'),
+  info: $('digitInfo'),
+  grid: $('digitGrid'),
+};
+let digitLabels: Record<number, number | null> = {};
+
+function renderDigits(col: DigitCollection): void {
+  digitLabels = Object.fromEntries(col.clusters.map((c) => [c.id, c.label]));
+  const have = col.templates.digits;
+  digit.info.textContent = `묶음 ${col.clusters.length}개 · 본보기: ${have.length ? have.join(',') : '없음'}${
+    col.templates.complete ? ' (완성)' : ''
+  }`;
+  if (!col.clusters.length) {
+    digit.grid.replaceChildren(h('div', 'empty-note', '아직 모인 조각이 없습니다. 감지를 켜고 매치를 진행하세요.'));
+    return;
+  }
+  digit.grid.replaceChildren(
+    ...col.clusters.map((c) => {
+      const card = h('div', `digit-card${c.label === -1 ? ' ignored' : c.label !== null ? ' labeled' : ''}`);
+      const img = h('img');
+      img.src = c.preview;
+      const row = h('div', 'row');
+      const sel = h('select');
+      const opts: [string, string][] = [['', '미지정'], ...Array.from({ length: 10 }, (_, d) => [String(d), String(d)] as [string, string]), ['-1', '무시']];
+      for (const [v, t] of opts) {
+        const o = h('option', undefined, t);
+        o.value = v;
+        o.selected = (c.label === null ? '' : String(c.label)) === v;
+        sel.appendChild(o);
+      }
+      sel.addEventListener('change', () => {
+        digitLabels[c.id] = sel.value === '' ? null : Number(sel.value);
+        card.className = `digit-card${digitLabels[c.id] === -1 ? ' ignored' : digitLabels[c.id] !== null ? ' labeled' : ''}`;
+      });
+      row.append(h('span', 'muted', `${c.count}회`), sel);
+      card.append(img, row);
+      return card;
+    }),
+  );
+}
+
+$('btnDigits').addEventListener('click', () => {
+  digit.modal.hidden = false;
+  void guard(async () => renderDigits(await api.digitCollection()));
+});
+$('digitClose').addEventListener('click', () => (digit.modal.hidden = true));
+$('digitRefresh').addEventListener('click', () => guard(async () => renderDigits(await api.digitCollection())));
+$('digitBuild').addEventListener('click', () =>
+  guard(async () => {
+    const r = await api.buildDigitTemplates(digitLabels);
+    toast(
+      r.complete
+        ? { level: 'success', message: `본보기 완성 (0~9) — K/A 판독이 켜졌습니다` }
+        : { level: 'info', message: `본보기 저장: ${r.digits.join(',') || '없음'} · 아직 없는 숫자: ${r.missing.join(',')}` },
+    );
+    renderDigits(await api.digitCollection());
+  }),
+);
+$('digitReset').addEventListener('click', () => {
+  if (!confirm('모은 숫자 조각과 묶음 라벨을 모두 지울까요? (만들어 둔 본보기 파일은 남습니다)')) return;
+  void guard(async () => renderDigits(await api.resetDigitCollection()));
+});
+
+// ---------- ROI 확인 ----------
+const roi = {
+  modal: $('roiModal'),
+  info: $('roiInfo'),
+  all: $<HTMLInputElement>('roiAll'),
+  canvas: $<HTMLCanvasElement>('roiCanvas'),
+  empty: $('roiEmpty'),
+  save: $<HTMLButtonElement>('roiSave'),
+};
+let roiFrame: { img: HTMLImageElement; label: string; set: RoiSet } | null = null;
+
+const ROI_COLORS: Record<string, string> = {
+  badge: '#ff3b30',
+  face: '#ffcc00',
+  k_value: '#34c759',
+  a_value: '#30d5c8',
+  tk_value: '#a3e635',
+  team_ring1: '#ff2d92',
+  team_ring2: '#ff2d92',
+  team_bar1: '#0a84ff',
+  team_bar2: '#0a84ff',
+  clock: '#bf5af2',
+};
+
+async function loadRoiFrame(f: FrameImage): Promise<void> {
+  const img = new Image();
+  img.src = f.dataUrl;
+  await img.decode();
+  const set = await api.getRois(img.naturalWidth, img.naturalHeight);
+  roiFrame = { img, label: f.label, set };
+  drawRoi();
+}
+
+/** 전체 프레임 + ROI 박스, 아래에 감지용 ROI 확대 조각을 붙인 캔버스 */
+function drawRoi(): void {
+  roi.empty.style.display = roiFrame ? 'none' : '';
+  roi.save.disabled = !roiFrame;
+  if (!roiFrame) return;
+  const { img, set, label } = roiFrame;
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  roi.info.textContent = `${label} · ${W}x${H} · 프로필 ${set.profile}${set.measured ? '' : ' (추정)'}`;
+
+  // 확대 조각 배치 계산
+  const unit = W / 1920;
+  const targetH = Math.round(150 * unit);
+  const gap = Math.round(16 * unit);
+  const labelH = Math.round(26 * unit);
+  const font = `${Math.round(16 * unit)}px Segoe UI, Malgun Gothic, sans-serif`;
+  const measure = roi.canvas.getContext('2d')!;
+  measure.font = font;
+  const caption = (name: string, box: number[]) => `${name} [${box.join(', ')}]`;
+  const tiles: { name: string; box: number[]; w: number; h: number; x: number; y: number }[] = [];
+  let x = gap;
+  let y = gap;
+  let rowH = 0;
+  for (const name of set.detect) {
+    const box = set.rois[name];
+    if (!box) continue;
+    const bw = box[2] - box[0];
+    const bh = box[3] - box[1];
+    const s = Math.min(targetH / bh, (W - gap * 2) / bw, 8);
+    const w = Math.round(bw * s);
+    const h = Math.round(bh * s);
+    const cellW = Math.max(w, measure.measureText(caption(name, box)).width);
+    if (x + cellW > W - gap) {
+      x = gap;
+      y += rowH + labelH + gap;
+      rowH = 0;
+    }
+    tiles.push({ name, box, w, h, x, y: y + labelH });
+    x += cellW + gap;
+    rowH = Math.max(rowH, h);
+  }
+  const stripH = tiles.length ? y + rowH + labelH + gap : 0;
+
+  const c = roi.canvas;
+  c.width = W;
+  c.height = H + stripH;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0);
+
+  ctx.font = font;
+  ctx.textBaseline = 'bottom';
+
+  const drawBox = (name: string, b: number[], color: string, lw: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.strokeRect(b[0] + lw / 2, b[1] + lw / 2, b[2] - b[0] - lw, b[3] - b[1] - lw);
+    const tw = ctx.measureText(name).width;
+    const ty = b[1] > 20 * unit ? b[1] : b[3] + 20 * unit;
+    ctx.fillStyle = 'rgba(0,0,0,.65)';
+    ctx.fillRect(b[0], ty - 19 * unit, tw + 8 * unit, 19 * unit);
+    ctx.fillStyle = color;
+    ctx.fillText(name, b[0] + 4 * unit, ty - 2 * unit);
+  };
+
+  if (roi.all.checked) {
+    for (const [name, b] of Object.entries(set.rois)) {
+      if (!set.detect.includes(name)) drawBox(name, b, 'rgba(200,200,200,.8)', Math.max(1, unit));
+    }
+  }
+  for (const name of set.detect) {
+    const b = set.rois[name];
+    if (b) drawBox(name, b, ROI_COLORS[name] ?? '#fff', Math.max(2, 2 * unit));
+  }
+
+  // 확대 조각
+  for (const t of tiles) {
+    const [x0, y0, x1, y1] = t.box;
+    ctx.drawImage(img, x0, y0, x1 - x0, y1 - y0, t.x, H + t.y, t.w, t.h);
+    ctx.strokeStyle = ROI_COLORS[t.name] ?? '#fff';
+    ctx.lineWidth = Math.max(2, 2 * unit);
+    ctx.strokeRect(t.x, H + t.y, t.w, t.h);
+    ctx.fillStyle = ROI_COLORS[t.name] ?? '#fff';
+    ctx.fillText(caption(t.name, t.box), t.x, H + t.y - 4 * unit);
+  }
+}
+
+$('btnRoi').addEventListener('click', () => {
+  roi.modal.hidden = false;
+  drawRoi();
+});
+$('roiClose').addEventListener('click', () => {
+  roi.modal.hidden = true;
+});
+roi.all.addEventListener('change', drawRoi);
+$('roiCapture').addEventListener('click', () => guard(async () => loadRoiFrame(await api.captureObsFrame())));
+$('roiFile').addEventListener('click', () =>
+  guard(async () => {
+    const f = await api.openImageFile();
+    if (f) await loadRoiFrame(f);
+  }),
+);
+roi.save.addEventListener('click', () =>
+  guard(async () => {
+    if (!roiFrame) return;
+    const raw = document.createElement('canvas');
+    raw.width = roiFrame.img.naturalWidth;
+    raw.height = roiFrame.img.naturalHeight;
+    raw.getContext('2d')!.drawImage(roiFrame.img, 0, 0);
+    const p = await api.saveRoiCheck(roi.canvas.toDataURL('image/png'), raw.toDataURL('image/png'));
+    toast({ level: 'success', message: `저장됨: ${p}` });
+  }),
+);
+
+// ---------- 교전 배지 보정 (녹화본) ----------
+const cal = {
+  modal: $('calibModal'),
+  name: $('calibName'),
+  current: $('calibCurrent'),
+  open: $<HTMLButtonElement>('calibOpen'),
+  analyze: $<HTMLButtonElement>('calibAnalyze'),
+  cancel: $<HTMLButtonElement>('calibCancel'),
+  apply: $<HTMLButtonElement>('calibApply'),
+  reset: $<HTMLButtonElement>('calibReset'),
+  video: $<HTMLVideoElement>('calibVideo'),
+  empty: $('calibEmpty'),
+  graph: $<HTMLCanvasElement>('calibGraph'),
+  marks: $('calibMarks'),
+  result: $('calibResult'),
+};
+const calState: {
+  video: CalibVideo | null;
+  marks: number[];
+  result: CalibResult | null;
+  /** 분석에 쓴 표시 (지금 표시와 다르면 '다시 분석' 안내) */
+  analyzedMarks: string;
+  busy: boolean;
+  progress: CalibProgress | null;
+} = { video: null, marks: [], result: null, analyzedMarks: '', busy: false, progress: null };
+const calHint = cal.result.innerHTML;
+
+const fmtSecFine = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+function renderCalibStatus(s: BadgeCalibStatus): void {
+  if (s.mode === 'calibrated') {
+    cal.current.className = 'pill ok';
+    cal.current.textContent = `현재: 보정됨 (${s.video ?? '녹화본'}${s.marks !== undefined ? ` · 표시 ${s.matched}/${s.marks}` : ''})`;
+    cal.current.title = s.createdAt ? `보정 시각 ${new Date(s.createdAt * 1000).toLocaleString()}` : '';
+  } else {
+    cal.current.className = 'pill';
+    cal.current.textContent = '현재: 기본 칼(X) 모양';
+    cal.current.title = '아직 녹화본으로 보정하지 않았습니다';
+  }
+  cal.reset.disabled = s.mode !== 'calibrated';
+}
+
+function calButtons(): void {
+  const v = calState.video;
+  cal.open.disabled = calState.busy;
+  cal.analyze.disabled = !v || calState.busy;
+  cal.analyze.textContent = calState.result && calState.analyzedMarks !== JSON.stringify(calState.marks) ? '다시 분석 (표시 바뀜)' : v?.scanned || calState.result ? '분석' : '분석 (2fps 스캔)';
+  cal.apply.disabled = !v || calState.busy || !calState.result || calState.result.verdict.level === 'bad';
+  cal.cancel.hidden = !calState.busy;
+}
+
+function setMarks(marks: number[]): void {
+  calState.marks = [...new Set(marks.map((m) => Math.round(m * 10) / 10))].sort((a, b) => a - b);
+  renderMarks();
+  drawCalibGraph();
+  calButtons();
+  if (calState.video) void api.calibSaveMarks(calState.video.path, calState.marks).catch(() => undefined);
+}
+
+function renderMarks(): void {
+  const evals = new Map((calState.result?.marks ?? []).map((m) => [m.t, m]));
+  if (!calState.marks.length) {
+    cal.marks.replaceChildren(h('span', 'muted', calState.video ? '아직 표시가 없습니다 — 교전이 끝나는 순간 M' : ''));
+    return;
+  }
+  cal.marks.replaceChildren(
+    ...calState.marks.map((m) => {
+      const ev = evals.get(m);
+      const chip = h('span', `mchip${ev ? (ev.matched ? ' ok' : ' miss') : ''}`, fmtSecFine(m));
+      chip.title = ev
+        ? ev.matched
+          ? `칼 구간 ${fmtSecFine(ev.start!)}~${fmtSecFine(ev.end!)} (표시와 ${ev.delta! >= 0 ? '+' : ''}${ev.delta!.toFixed(1)}초)`
+          : '근처에 칼 구간이 없습니다'
+        : '클릭: 5초 전으로 이동';
+      chip.addEventListener('click', () => seekCalib(m - 5));
+      const x = h('button', undefined, '×');
+      x.title = '표시 지우기';
+      x.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setMarks(calState.marks.filter((v) => v !== m));
+      });
+      chip.appendChild(x);
+      return chip;
+    }),
+  );
+}
+
+function seekCalib(t: number): void {
+  const v = cal.video;
+  if (!calState.video) return;
+  v.currentTime = Math.max(0, Math.min(t, (v.duration || t) - 0.05));
+}
+
+function calDuration(): number {
+  return cal.video.duration || calState.result?.duration || 0;
+}
+
+function drawCalibGraph(): void {
+  const c = cal.graph;
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.max(1, Math.round(c.clientWidth * dpr));
+  const H = Math.max(1, Math.round(c.clientHeight * dpr));
+  if (c.width !== W || c.height !== H) {
+    c.width = W;
+    c.height = H;
+  }
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, W, H);
+  const dur = calDuration();
+  if (!dur) return;
+  const x = (t: number) => (t / dur) * W;
+  const r = calState.result;
+  const top = 6 * dpr;
+  const bandH = 8 * dpr;
+  const plotH = H - top - bandH - 6 * dpr;
+  if (r) {
+    const s = r.series;
+    const maxY = Math.max(0.5, ...s.learned, ...s.prior) * 1.05;
+    const y = (v: number) => top + plotH - (Math.max(0, v) / maxY) * plotH;
+    const step = s.t.length > 1 ? s.t[1] - s.t[0] : 0.5;
+    // 배지 안 보임
+    ctx.fillStyle = 'rgba(120, 70, 120, .28)';
+    s.present.forEach((p, i) => {
+      if (!p) ctx.fillRect(x(s.t[i]), top, Math.max(1, x(step)), plotH);
+    });
+    const line = (vals: number[], color: string, w: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w * dpr;
+      ctx.beginPath();
+      vals.forEach((v, i) => (i ? ctx.lineTo(x(s.t[i]), y(v)) : ctx.moveTo(x(s.t[i]), y(v))));
+      ctx.stroke();
+    };
+    line(s.prior, 'rgba(139,146,160,.7)', 1);
+    line(s.learned, '#3ecf8e', 1.5);
+    ctx.setLineDash([4 * dpr, 4 * dpr]);
+    ctx.strokeStyle = '#ffc83d';
+    ctx.lineWidth = 1 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(0, y(r.threshold));
+    ctx.lineTo(W, y(r.threshold));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 아래 띠: 표시와 맞은 칼 구간(초록), 표시 없는 칼 구간(주황)
+    const by = H - bandH - 2 * dpr;
+    for (const m of r.marks) {
+      if (m.start === null || m.end === null) continue;
+      ctx.fillStyle = m.matched ? '#3ecf8e' : '#f0a63a';
+      ctx.fillRect(x(m.start), by, Math.max(2, x(m.end + step) - x(m.start)), bandH);
+    }
+    ctx.fillStyle = '#f0a63a';
+    for (const u of r.unmarked) ctx.fillRect(x(u.start), by, Math.max(2, x(u.end + step) - x(u.start)), bandH);
+  }
+  // M 표시
+  ctx.fillStyle = '#ff5a4e';
+  for (const m of calState.marks) ctx.fillRect(x(m) - 1 * dpr, 0, 2 * dpr, H);
+  // 재생 위치
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x(cal.video.currentTime) - 0.5 * dpr, 0, 1 * dpr, H);
+  // 진행 중인 스캔
+  const p = calState.progress;
+  if (calState.busy && p?.phase === 'scan' && p.duration) {
+    ctx.fillStyle = 'rgba(76,141,255,.18)';
+    ctx.fillRect(0, 0, x(p.t ?? 0), H);
+  }
+}
+
+function renderCalibResult(): void {
+  const r = calState.result;
+  const p = calState.progress;
+  if (calState.busy) {
+    const pct = p?.phase === 'scan' && p.duration ? Math.min(100, ((p.t ?? 0) / p.duration) * 100) : p?.phase === 'analyze' ? 100 : 0;
+    const msg =
+      p?.phase === 'analyze'
+        ? '표시 시점과 맞춰 칼 기준을 계산하는 중…'
+        : `녹화본 스캔 중 (2fps) — ${fmtSec(p?.t ?? 0)}${p?.duration ? ` / ${fmtSec(p.duration)}` : ''} · ${p?.frames ?? 0}프레임`;
+    const bar = h('div', 'progress');
+    const fill = h('i');
+    fill.style.width = `${pct}%`;
+    bar.appendChild(fill);
+    cal.result.replaceChildren(h('div', 'hint', msg), bar);
+    return;
+  }
+  if (!r) {
+    cal.result.innerHTML = calHint;
+    return;
+  }
+  const pctTxt = (v: number | null) => (v === null ? '-' : `${Math.round(v * 100)}%`);
+  const verdict = h('div', `verdict ${r.verdict.level}`, r.verdict.text);
+  const kv = h('dl', 'kv');
+  const add = (k: string, v: string) => kv.append(h('dt', undefined, k), h('dd', undefined, v));
+  add('녹화 길이', `${fmtSec(r.duration)} · ${r.frames}프레임 (배지 보임 ${pctTxt(r.presentRatio)})`);
+  add('칼 점수', `있음 평균 ${r.stats.posMean.toFixed(2)} / 없음 평균 ${r.stats.negMean.toFixed(2)}`);
+  add('문턱', `${r.threshold.toFixed(2)} (기본 ${r.defaultThreshold.toFixed(2)})`);
+  add('구분 정확도', `${(r.stats.balancedAccuracy * 100).toFixed(1)}% · 표본 ${r.stats.nPos}/${r.stats.nNeg}`);
+  add('표시 일치', `${r.matched}/${r.marks.length}`);
+  add('원본 색 규칙', `칼 있을 때 교전 판정 ${pctTxt(r.colorRule.onSwords)} · 없을 때 ${pctTxt(r.colorRule.onNormal)}`);
+  const stale = calState.analyzedMarks !== JSON.stringify(calState.marks) ? h('div', 'verdict warn', '분석 뒤에 표시가 바뀌었습니다. "다시 분석"을 누르세요.') : null;
+
+  const markCards = r.marks.map((m) => {
+    const card = h('div', `rcard ${m.matched ? 'ok' : 'miss'}`);
+    const head = m.matched
+      ? `표시 ${fmtSecFine(m.t)} · 칼 구간 ${fmtSecFine(m.start!)}~${fmtSecFine(m.end!)} (${m.delta! >= 0 ? '+' : ''}${m.delta!.toFixed(1)}초)`
+      : `표시 ${fmtSecFine(m.t)} · 근처에 칼 구간 없음${m.source === 'window' ? ' (표시 직전 8초로 학습)' : ''}`;
+    const imgs = h('div', 'imgs');
+    for (const [src, cap] of [
+      [m.before, `3초 전 · ${m.beforeScore.toFixed(2)}`],
+      [m.after, `6초 후 · ${m.afterScore.toFixed(2)}`],
+    ] as const) {
+      const f = h('figure');
+      const img = h('img');
+      img.src = src;
+      f.append(img, h('figcaption', undefined, cap));
+      imgs.appendChild(f);
+    }
+    card.append(h('div', undefined, head), imgs);
+    card.addEventListener('click', () => seekCalib((m.start ?? m.t - 8) - 2));
+    return card;
+  });
+  const unmarked = r.unmarked.map((u) => {
+    const card = h('div', 'rcard');
+    const row = h('div', 'imgs');
+    if (u.image) {
+      const img = h('img');
+      img.src = u.image;
+      row.appendChild(img);
+    }
+    row.appendChild(h('div', undefined, `${fmtSecFine(u.start)}~${fmtSecFine(u.end)} · 최고 ${u.peak.toFixed(2)}`));
+    card.appendChild(row);
+    card.title = '클릭해서 확인: 진짜 교전이면 끝나는 곳에서 M, 아니면 그대로 두세요';
+    card.addEventListener('click', () => seekCalib(u.start - 2));
+    return card;
+  });
+  cal.result.replaceChildren(
+    ...(stale ? [stale] : []),
+    verdict,
+    kv,
+    h('h2', undefined, `표시별 결과 (${r.matched}/${r.marks.length})`),
+    ...(markCards.length ? markCards : [h('div', 'empty-note', 'M 표시가 없습니다')]),
+    h('h2', undefined, `표시 안 한 칼 구간 ${r.unmarked.length}개`),
+    ...(unmarked.length ? unmarked : [h('div', 'empty-note', '없음')]),
+  );
+}
+
+function renderCalib(): void {
+  calButtons();
+  renderMarks();
+  renderCalibResult();
+  drawCalibGraph();
+}
+
+async function runCalib(apply: boolean): Promise<void> {
+  const v = calState.video;
+  if (!v || calState.busy) return;
+  calState.busy = true;
+  calState.progress = null;
+  renderCalib();
+  const marks = [...calState.marks];
+  try {
+    if (apply) {
+      const s = await api.calibApply(v.path, marks);
+      renderCalibStatus(s);
+      toast({ level: 'success', message: '배지 기준을 저장했습니다 — 실시간 감지가 이 기준을 씁니다' });
+    } else {
+      calState.result = await api.calibAnalyze(v.path, marks);
+      calState.analyzedMarks = JSON.stringify(marks);
+      v.scanned = true;
+    }
+  } catch (e) {
+    toast({ level: 'error', message: (e as Error).message });
+  } finally {
+    calState.busy = false;
+    calState.progress = null;
+    renderCalib();
+  }
+}
+
+$('btnCalib').addEventListener('click', () => {
+  cal.modal.hidden = false;
+  el.video.pause();
+  void guard(async () => renderCalibStatus(await api.calibStatus()));
+  renderCalib();
+});
+$('calibClose').addEventListener('click', () => {
+  cal.video.pause();
+  cal.modal.hidden = true;
+});
+cal.open.addEventListener('click', () =>
+  guard(async () => {
+    const v = await api.calibOpenVideo();
+    if (!v) return;
+    calState.video = v;
+    calState.result = null;
+    calState.analyzedMarks = '';
+    calState.marks = v.marks;
+    cal.name.textContent = v.name + (v.marks.length ? ` · 저장된 표시 ${v.marks.length}개` : '');
+    cal.empty.style.display = 'none';
+    cal.video.src = v.fileUrl;
+    cal.video.focus();
+    renderCalib();
+  }),
+);
+cal.analyze.addEventListener('click', () => void runCalib(false));
+cal.apply.addEventListener('click', () => {
+  const r = calState.result;
+  if (r && r.verdict.level !== 'ok' && !confirm(`${r.verdict.text}\n그래도 이 기준을 저장할까요?`)) return;
+  void runCalib(true);
+});
+cal.cancel.addEventListener('click', () => void api.calibCancel());
+cal.reset.addEventListener('click', () => {
+  if (!confirm('저장한 배지 보정을 지우고 기본 칼(X) 모양 기준으로 돌아갈까요?')) return;
+  void guard(async () => renderCalibStatus(await api.calibReset()));
+});
+cal.graph.addEventListener('click', (e) => {
+  const r = cal.graph.getBoundingClientRect();
+  seekCalib(((e.clientX - r.left) / r.width) * calDuration());
+});
+cal.video.addEventListener('timeupdate', drawCalibGraph);
+cal.video.addEventListener('seeked', drawCalibGraph);
+cal.video.addEventListener('loadedmetadata', drawCalibGraph);
+cal.video.addEventListener('error', () => {
+  if (!calState.video) return;
+  toast({
+    level: 'error',
+    message: '이 녹화본을 재생할 수 없습니다 (mkv·HEVC 등). OBS 파일 → 녹화 리먹스로 mp4로 바꾸거나 H.264로 녹화하세요. 분석은 그대로 할 수 있습니다.',
+  });
+});
+window.addEventListener('resize', () => !cal.modal.hidden && drawCalibGraph());
+api.onCalibProgress((p) => {
+  calState.progress = p;
+  renderCalibResult();
+  drawCalibGraph();
+});
+
+// 보정 창 단축키: 창이 열려 있을 때만 (전역 F9 와 별개)
+document.addEventListener('keydown', (e) => {
+  if (cal.modal.hidden || !calState.video) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.ctrlKey || e.altKey || e.metaKey) return;
+  const v = cal.video;
+  switch (e.code) {
+    case 'KeyM': {
+      if (e.repeat) return;
+      const t = v.currentTime;
+      setMarks([...calState.marks, t]);
+      toast({ level: 'info', message: `교전 끝 표시 ${fmtSecFine(t)}` });
+      break;
+    }
+    case 'Space':
+      if (v.paused) void v.play();
+      else v.pause();
+      break;
+    case 'ArrowLeft':
+      seekCalib(v.currentTime - 5);
+      break;
+    case 'ArrowRight':
+      seekCalib(v.currentTime + 5);
+      break;
+    case 'Comma':
+      seekCalib(v.currentTime - 0.5);
+      break;
+    case 'Period':
+      seekCalib(v.currentTime + 0.5);
+      break;
+    default:
+      return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+}, true); // 캡처 단계: 영상 컨트롤의 기본 단축키보다 먼저
+
+// 앱 창에 포커스가 있을 때: Space = 재생/일시정지, ←/→ = 5초, ,/. = 1프레임, Alt+←/→ = 이전/다음 교전, Esc = 설정 닫기
+// 캡처 단계: 영상에 포커스가 있을 때 브라우저 기본 화살표 동작과 겹치지 않게
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !el.settingsModal.hidden) {
+    el.settingsModal.hidden = true;
+    return;
+  }
+  if (document.querySelector('.modal:not([hidden])')) return; // 보정 창 등은 자기 단축키를 쓴다
+  if ((e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLSelectElement) return;
+  if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    setSpeed(speed + (e.code === 'BracketRight' ? 0.1 : -0.1));
+    return;
+  }
+  if (view !== 'player') return;
+  if (e.code === 'Space' && selectedClip()) {
+    e.preventDefault();
+    if (el.video.paused) void el.video.play();
+    else el.video.pause();
+  } else if (e.code === 'ArrowRight' && e.altKey) {
+    e.preventDefault();
+    stepEng(1);
+  } else if (e.code === 'ArrowLeft' && e.altKey) {
+    e.preventDefault();
+    stepEng(-1);
+  } else if ((e.code === 'ArrowRight' || e.code === 'ArrowLeft') && !e.ctrlKey && !e.metaKey && !e.shiftKey && selectedClip()) {
+    e.preventDefault();
+    e.stopPropagation();
+    seekBy(e.code === 'ArrowRight' ? 5 : -5);
+  } else if ((e.code === 'Period' || e.code === 'Comma') && !e.ctrlKey && !e.altKey && !e.metaKey && selectedClip()) {
+    e.preventDefault();
+    e.stopPropagation();
+    stepFrame(e.code === 'Period' ? 1 : -1);
+  }
+}, true);
+
+// ---------- 실험체 이름 직접 정하기 (판 제목 클릭) ----------
+el.clipTitle.addEventListener('click', () => {
+  const g = currentMatch()?.game;
+  if (!g || document.getElementById('charInput')) return;
+  const names = [...new Set([...Object.values(CHARACTER_NAMES), ...Object.values(state.settings.characterNames ?? {})])].sort((a, b) => a.localeCompare(b, 'ko'));
+  const list = h('datalist');
+  list.id = 'charNames';
+  for (const n of names) {
+    const o = document.createElement('option');
+    o.value = n;
+    list.append(o);
+  }
+  const input = document.createElement('input');
+  input.id = 'charInput';
+  input.className = 'char-input';
+  input.setAttribute('list', 'charNames');
+  input.placeholder = g.character != null ? `실험체 #${g.character} 이름` : '실험체 이름';
+  input.value = characterName(g, state.settings.characterNames) ?? '';
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    input.remove();
+    list.remove();
+    el.clipTitle.style.display = '';
+    if (save && input.value.trim() !== (characterName(g, state.settings.characterNames) ?? '')) void api.setGameCharacter(g.id, input.value.trim());
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // 재생 단축키(스페이스·화살표)와 겹치지 않게
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  el.clipTitle.style.display = 'none';
+  el.clipTitle.after(input, list);
+  input.focus();
+  input.select();
+});
+
+api.onObsStatus(renderObs);
+api.onDetector((s) => state && renderDetector(s));
+api.onAutoStatus((s) => state && renderAuto(s));
+api.onSettings((s) => {
+  if (!state) return;
+  state.settings = s;
+  renderSettings();
+});
+api.onGames((g) => {
+  if (!state) return;
+  const wasLive = state.games.find((x) => x.endAt === null)?.id;
+  state.games = g;
+  const live = g.find((x) => x.endAt === null);
+  if (live && live.id !== wasLive) selectedMatch = live.id; // 새 판이 시작되면 그 판을 보여 줌
+  renderAll();
+});
+api.onPending(renderPending);
+api.onNotice(toast);
+api.onClips((clips) => {
+  state.clips = clips;
+  if (selectedId && !clips.some((c) => c.id === selectedId)) unloadClip();
+  renderAll();
+});
+api.onClipAdded((c) => {
+  // 재생 중이 아니면 새 클립이 들어온 판을 보여 줌 (재생은 하지 않음)
+  if (!el.video.paused) return;
+  matches = buildMatches();
+  const m = matches.find((x) => x.clips.some((y) => y.id === c.id));
+  if (m) {
+    selectedMatch = m.key;
+    const clip = m.clips.find((y) => y.id === c.id)!;
+    loadClip(clip, 0, false);
+  }
+  renderAll();
+});
+
+// ---------- init ----------
+void (async () => {
+  state = await api.getState();
+  document.title = APP_NAME;
+  $('brandName').textContent = APP_NAME;
+  document.body.classList.toggle('dev', state.dev);
+  fillIcons();
+  el.obsUrl.value = state.settings.obsUrl;
+  el.obsPw.value = state.settings.obsPassword;
+  renderObs(state.obs);
+  renderPending(state.pending);
+  renderSettings();
+  renderDetector(state.detector);
+  renderAuto(state.auto);
+  renderAll();
+  if (selectedMatch) selectMatch(selectedMatch);
+})();

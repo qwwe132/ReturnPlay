@@ -1,0 +1,2 @@
+# 설치 파일 만들 때만 필요 (npm run build:detector)
+pyinstaller>=6.16

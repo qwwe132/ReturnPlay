@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src file:; img-src 'self' data: file:"
+    />
+    <title>ReturnPlay</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- 왼쪽 레일: 하이라이트 / (개발용 도구) / 설정 -->
+      <nav class="rail">
+        <div class="rail-logo"><img src="../../assets/icon.png" alt="" id="brandIcon" /></div>
+        <div class="rail-spacer"></div>
+        <button id="navPlayer" class="rail-btn active" title="영상 (판·교전 타임라인)" data-icon="film"></button>
+        <button id="navDays" class="rail-btn" title="일자별 판 목록" data-icon="calendar"></button>
+        <button id="btnCalib" class="rail-btn dev-only" title="배지 보정 (개발용)" data-icon="target"></button>
+        <button id="btnDigits" class="rail-btn dev-only" title="숫자 본보기 (개발용)" data-icon="hash"></button>
+        <button id="btnRoi" class="rail-btn dev-only" title="ROI 확인 (개발용)" data-icon="crop"></button>
+        <button id="btnSettings" class="rail-btn" title="설정" data-icon="gear"></button>
+      </nav>
+
+      <div class="main">
+        <!-- 위: 상태 + 마커 -->
+        <header class="topbar">
+          <div class="crumbs">
+            <b id="brandName"></b>
+            <span class="sep">›</span>
+            <span id="crumbView">하이라이트</span>
+            <span id="crumbSep2" class="sep">›</span>
+            <button id="dayLabel" class="day-label" title="일자별 목록 보기"></button>
+          </div>
+          <div id="pending" class="pending"></div>
+          <div class="status">
+            <span id="autoStatus" class="dot-chip">게임 감시 꺼짐</span>
+            <span id="obsStatus" class="dot-chip">OBS</span>
+            <span id="bufferStatus" class="dot-chip">버퍼</span>
+            <span id="detStatus" class="dot-chip">감지</span>
+          </div>
+          <button id="btnMark" class="btn accent mark" disabled title="지금 장면 저장 (전역 단축키)">◆ 마커 <kbd id="hotkeyLabel">F9</kbd></button>
+        </header>
+
+        <!-- 일자별 목록 (왼쪽 달력 아이콘) -->
+        <section id="daysView" class="days-view" hidden>
+          <div id="daysList" class="days-list"></div>
+        </section>
+
+        <div id="playerView" class="player-view">
+        <!-- 판 목록 -->
+        <section id="matchStrip" class="match-strip"></section>
+
+        <!-- 선택한 판 / 클립 -->
+        <div class="clip-head">
+          <b id="clipTitle">판을 선택하세요</b>
+          <span id="clipTime" class="muted"></span>
+          <div class="spacer"></div>
+          <div class="fb-group" title="감지 판정: 남긴 판정은 설정 → 감지 개선에서 리포트로 만들 수 있습니다">
+            <button id="btnFbYes" class="fb-btn yes" title="지금 보는 감지 교전이 실제 교전 맞음 (다시 누르면 취소)">✓ 교전 맞음</button>
+            <button id="btnFbNo" class="fb-btn no" title="지금 보는 감지 교전은 교전 아님 — 사냥 등 (다시 누르면 취소)">✗ 교전 아님</button>
+            <button id="btnFbMiss" class="fb-btn miss" title="감지가 놓쳤거나 사냥/불확실로 분류됐지만 지금 위치에 실제 교전이 있음 (같은 곳에서 다시 누르면 취소)">＋ 여기 교전 있음</button>
+          </div>
+          <button id="btnPrevEng" class="icon-btn" title="이전 교전 (Alt+←)" data-icon="prev"></button>
+          <button id="btnNextEng" class="icon-btn" title="다음 교전 (Alt+→)" data-icon="next"></button>
+          <button id="btnKeep" class="icon-btn" title="보관 (자동 정리에서 제외)" data-icon="star"></button>
+          <button id="btnReveal" class="icon-btn" title="폴더에서 보기" data-icon="folder"></button>
+          <button id="btnDelete" class="icon-btn" title="이 클립 삭제" data-icon="trash"></button>
+        </div>
+
+        <!-- 가운데: 큰 화면 -->
+        <section class="stage">
+          <video id="video" controls preload="metadata"></video>
+          <div id="emptyPlayer" class="empty">
+            <div class="empty-big" data-icon="swords"></div>
+            <div>게임을 켜면 교전이 자동으로 저장됩니다</div>
+            <div class="muted">위에서 판을 고르거나, 아래 타임라인의 칼 아이콘을 누르면 그 교전부터 재생됩니다</div>
+          </div>
+        </section>
+
+        <!-- 영상 아래 조작: 가운데 이동, 오른쪽 배속 -->
+        <div class="player-bar">
+          <div id="playTime" class="play-time muted"></div>
+          <div class="seek-group">
+            <button id="btnBack5" class="seek-btn" title="5초 뒤로 (←)">−5초</button>
+            <button id="btnBackFrame" class="seek-btn" title="1프레임 뒤로 (,)">−1F</button>
+            <button id="btnPlay" class="seek-btn play" title="재생/일시정지 (Space)">▶</button>
+            <button id="btnFwdFrame" class="seek-btn" title="1프레임 앞으로 (.)">+1F</button>
+            <button id="btnFwd5" class="seek-btn" title="5초 앞으로 (→)">+5초</button>
+          </div>
+          <div class="speed" title="배속 0.1~3배 ([ / ] 키로 0.1씩, 숫자를 누르면 1배)">
+            <span class="muted small">배속</span>
+            <input id="speedRange" type="range" min="0.1" max="3" step="0.1" value="1" />
+            <button id="speedValue" class="speed-value">1.0×</button>
+          </div>
+        </div>
+
+        <!-- 아래: 판 타임라인 -->
+        <section class="timeline">
+          <div class="tl-tools">
+            <span id="tlInfo" class="muted"></span>
+            <label id="tlUncertain" class="check small" hidden title="PvP 점수가 0인 클립(동물 사냥 등)은 기본으로 접어 둡니다"><input id="tlUncertainChk" type="checkbox" /> <span id="tlUncertainText">사냥/불확실 보기</span></label>
+            <button id="btnPickDelete" class="btn small" hidden title="이 판의 사냥/불확실 클립을 골라서 영구 삭제">삭제할 클립 고르기</button>
+            <div class="spacer"></div>
+            <span class="legend"><i class="lg-eng"></i>교전 <i class="lg-pvp"></i>PvP 신호 <i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>
+          </div>
+          <div id="tlIcons" class="tl-icons"></div>
+          <div id="tlTrack" class="tl-track" title="저장된 구간을 누르면 그 시점부터 재생">
+            <div id="tlSpans"></div>
+            <div id="tlPlayhead" class="tl-playhead"></div>
+          </div>
+          <div id="tlAxis" class="tl-axis"></div>
+          <!-- 사냥/불확실 골라서 삭제 -->
+          <div id="pickPanel" class="pick-panel" hidden>
+            <div class="pick-head">
+              <span id="pickInfo"></span>
+              <div class="spacer"></div>
+              <button id="pickAll" class="btn small">전체 선택</button>
+              <button id="pickNone" class="btn small">전체 해제</button>
+              <button id="pickDelete" class="btn small danger-fill">선택 삭제</button>
+              <button id="pickCancel" class="btn small">취소</button>
+            </div>
+            <div id="pickList" class="pick-list"></div>
+          </div>
+        </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- 설정 (톱니바퀴) -->
+    <div id="settingsModal" class="modal" hidden>
+      <div class="modal-box settings-box">
+        <div class="modal-head">
+          <b>설정</b>
+          <div class="spacer"></div>
+          <button id="btnSaveSettings" class="btn accent">저장</button>
+          <button id="settingsClose" class="btn">닫기</button>
+        </div>
+        <div class="settings-body">
+          <section>
+            <h3>OBS 연결</h3>
+            <div class="row">
+              <input id="obsUrl" class="inp" placeholder="ws://127.0.0.1:4455" spellcheck="false" />
+              <input id="obsPw" class="inp narrow" type="password" placeholder="비밀번호" />
+              <button id="btnConnect" class="btn">연결</button>
+              <span id="obsStatusText" class="muted"></span>
+            </div>
+            <div class="row">
+              <button id="btnBuffer" class="btn" disabled>리플레이 버퍼 시작</button>
+              <label class="check"><input id="setAuto" type="checkbox" /> 연결 시 리플레이 버퍼 자동 시작</label>
+            </div>
+            <label>OBS 실행 파일 <span id="setObsPath" class="path"></span> <button id="btnObsPath" class="btn small">지정</button> <button id="btnObsAuto" class="btn small">자동</button></label>
+            <p class="hint">OBS → 도구 → WebSocket 서버 설정에서 서버를 켜고, 설정 → 출력 → 리플레이 버퍼의 최대 리플레이 시간을 "최대 클립 길이" 이상(예: 120초)으로 두세요.</p>
+          </section>
+          <section>
+            <h3>게임</h3>
+            <label class="check"><input id="setAutoGame" type="checkbox" /> 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 이번 판 클립 알림</label>
+            <label>게임 프로세스 <input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></label>
+            <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
+          </section>
+          <section>
+            <h3>클립</h3>
+            <label>교전·마커 앞(초) <input id="setPre" class="inp tiny" type="number" min="1" /></label>
+            <label>교전·마커 뒤(초) <input id="setPost" class="inp tiny" type="number" min="1" /></label>
+            <label>최대 클립 길이(초) <input id="setMax" class="inp tiny" type="number" min="10" /></label>
+            <label>마커 단축키 <input id="setHotkey" class="inp narrow" placeholder="F9" /></label>
+            <label>저장 폴더 <span id="setDir" class="path"></span> <button id="btnDir" class="btn small">변경</button></label>
+            <label class="check"><input id="setKeepSource" type="checkbox" /> OBS 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
+            <label title="PvP 점수가 0이고 F9 마커도 없는 클립(동물 사냥 등). 판이 끝날 때 정리합니다">사냥/불확실 클립 최대 개수 <input id="setKeepCount" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한, 넘으면 오래된 것부터 휴지통</span></label>
+            <label>사냥/불확실 클립 보관 일수 <input id="setKeepDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한</span></label>
+          </section>
+          <section>
+            <h3>저장공간</h3>
+            <div id="storageInfo" class="storage-info muted small">사용량 확인 중…</div>
+            <label title="판이 끝날 때 정리합니다. 사냥/불확실 클립부터, 오래된 것부터 지웁니다">클립 용량 한도(GB) <input id="setLimitGB" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 넘으면 오래된 클립부터 <b class="warn-text">영구 삭제</b></span></label>
+            <label title="판이 끝날 때 정리합니다">클립 보관 일수 <input id="setClipDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 지나면 <b class="warn-text">영구 삭제</b></span></label>
+            <label>남은 공간 경고(GB) <input id="setWarnGB" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 끔, 판 끝에 알림만</span></label>
+            <p class="muted small">★ 보관 표시한 클립, 감지 판정을 남긴 클립, 최근 24시간 안의 클립은 자동으로 지우지 않습니다. 영구 삭제한 클립은 휴지통에도 남지 않습니다.</p>
+          </section>
+          <section>
+            <h3>감지 개선</h3>
+            <div id="fbCount" class="muted small"></div>
+            <label>영상 위 ✓ 교전 맞음 · ✗ 교전 아님 · ＋ 여기 교전 있음으로 남긴 판정을 리포트로 <button id="btnFbReport" class="btn small">피드백 리포트 만들기</button></label>
+            <p class="muted small">저장 폴더 아래 feedback 폴더에 .md(표)와 .json이 생깁니다. 그 경로를 Claude에게 알려 주면 해당 구간을 다시 분석해 감지를 고칩니다.</p>
+          </section>
+          <section>
+            <h3>교전 감지</h3>
+            <label class="check"><input id="setDetect" type="checkbox" /> 실시간 교전 감지 (교전이 끝나면 앞뒤를 자동 저장)</label>
+            <label>최소 PvP 점수 (0 = 교전 전부 저장) <input id="setMinScore" class="inp tiny" type="number" min="0" max="1" step="0.05" /></label>
+          </section>
+          <section class="dev-only">
+            <h3>개발용</h3>
+            <label>감지 프레임(초당) <input id="setFps" class="inp tiny" type="number" min="0.5" max="5" step="0.5" /></label>
+            <label>Python 경로 <input id="setPython" class="inp narrow" placeholder="detector/.venv" /></label>
+            <label class="check"><input id="setLog" type="checkbox" /> 감지 기록 (배지 조각·화면 축소본 저장)</label>
+          </section>
+        </div>
+      </div>
+    </div>
+    <div id="roiModal" class="modal" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <b>ROI 좌표 확인</b>
+          <span id="roiInfo" class="muted"></span>
+          <label class="check"><input id="roiAll" type="checkbox" /> 전체 ROI 표시</label>
+          <div class="spacer"></div>
+          <button id="roiCapture" class="btn">OBS에서 캡처</button>
+          <button id="roiFile" class="btn">이미지 파일</button>
+          <button id="roiSave" class="btn" disabled>PNG 저장</button>
+          <button id="roiClose" class="btn">닫기</button>
+        </div>
+        <div class="roi-stage">
+          <canvas id="roiCanvas"></canvas>
+          <div id="roiEmpty" class="empty">게임 화면(매치 진행 중)이 OBS에 나오는 상태에서 "OBS에서 캡처"를 누르세요</div>
+        </div>
+      </div>
+    </div>
+
+
+    <div id="calibModal" class="modal" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <b>교전 배지 보정 (녹화본)</b>
+          <span id="calibName" class="muted">녹화본을 열어 주세요</span>
+          <div class="spacer"></div>
+          <span id="calibCurrent" class="pill"></span>
+          <button id="calibOpen" class="btn">녹화본 열기</button>
+          <button id="calibAnalyze" class="btn" disabled>분석</button>
+          <button id="calibCancel" class="btn" hidden>중지</button>
+          <button id="calibApply" class="btn accent" disabled>이 기준 저장</button>
+          <button id="calibReset" class="btn danger">기본 칼 모양으로</button>
+          <button id="calibClose" class="btn">닫기</button>
+        </div>
+        <div class="calib-body">
+          <div class="calib-left">
+            <div class="calib-video">
+              <video id="calibVideo" controls preload="metadata" tabindex="0"></video>
+              <div id="calibEmpty" class="empty">OBS로 녹화한 한 판을 열고, 재생하면서 교전이 끝날 때마다 <kbd>M</kbd>을 누르세요</div>
+            </div>
+            <canvas id="calibGraph" class="calib-graph" title="클릭해서 이동"></canvas>
+            <div class="calib-legend muted">
+              <span><i class="lg mark"></i>M 교전 끝</span>
+              <span><i class="lg learned"></i>칼 점수 (보정)</span>
+              <span><i class="lg prior"></i>칼 점수 (기본 X)</span>
+              <span><i class="lg thr"></i>문턱</span>
+              <span><i class="lg absent"></i>배지 안 보임</span>
+              <span class="spacer"></span>
+              <span><kbd>M</kbd> 교전 끝 표시 · <kbd>Space</kbd> 재생/정지 · <kbd>←</kbd><kbd>→</kbd> 5초 · <kbd>,</kbd><kbd>.</kbd> 0.5초</span>
+            </div>
+            <div id="calibMarks" class="calib-marks"></div>
+          </div>
+          <div id="calibResult" class="calib-result">
+            <p class="hint">
+              <b>순서</b><br />
+              1. OBS 녹화로 한 판을 녹화합니다 (게임 1920x1080, mp4 권장 — mkv는 OBS 파일 → 녹화 리먹스로 mp4로 바꾸세요).<br />
+              2. "녹화본 열기" → 재생하면서 교전이 끝날 때마다 <kbd>M</kbd> (F9와 별개, 이 창 안에서만 동작).<br />
+              3. "분석" → 녹화본을 초당 2프레임으로 훑어 배지의 칼(X) 아이콘 점수를 기록하고, 표시 시점과 맞춰 봅니다.<br />
+              4. 결과가 맞으면 "이 기준 저장" → 실시간 감지가 이 기준을 씁니다. 배지를 바꾸면 다시 하면 됩니다.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="digitModal" class="modal" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <b>K/A 숫자 본보기</b>
+          <span id="digitInfo" class="muted"></span>
+          <div class="spacer"></div>
+          <button id="digitRefresh" class="btn">새로고침</button>
+          <button id="digitBuild" class="btn accent">본보기 만들기</button>
+          <button id="digitReset" class="btn danger">수집 초기화</button>
+          <button id="digitClose" class="btn">닫기</button>
+        </div>
+        <p class="hint pad">
+          감지가 켜진 채 게임을 하면 화면 오른쪽 위 K/A 칸의 숫자 조각이 모양별로 모입니다. 각 묶음에 보이는 숫자를 고르세요.
+          두 자리 숫자·빈 칸·잘못 잘린 조각은 <b>무시</b>로 두면 됩니다. 0~9가 모두 있어야 킬/어시 신호가 켜집니다.
+        </p>
+        <div id="digitGrid" class="digit-grid"></div>
+      </div>
+    </div>
+
+    <div id="toasts" class="toasts"></div>
+    <script src="renderer.js"></script>
+  </body>
+</html>

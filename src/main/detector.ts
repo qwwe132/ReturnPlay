@@ -1,0 +1,371 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import type {
+  DetectorStatus,
+  DigitCollection,
+  EngagementTag,
+  TemplateBuildResult,
+} from '../shared/types';
+import type { ObsController } from './obs';
+import { DETECT_CAPTURE, detectCaptureSize, detectorConfig } from './rois';
+
+interface Options {
+  appRoot: string;
+  dataDir: string;
+  settings: () => { detectEnabled: boolean; detectFps: number; pythonPath: string; detectLog: boolean };
+}
+
+type Waiter = { type: string; resolve: (msg: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+
+const FRAME_TIMEOUT_MS = 10_000;
+const RESTART_DELAYS_MS = [1_000, 3_000, 10_000, 30_000];
+
+/**
+ * Python 감지 사이드카(detector/main.py) 관리 + OBS 프레임 공급.
+ *
+ * OBS 연결·리플레이 버퍼·감지 설정이 모두 켜져 있을 때만 detectFps 로
+ * GetSourceScreenshot 을 찍어 넘긴다. 한 번에 한 프레임만 보내고
+ * frame_done 을 받은 뒤 다음 프레임을 찍는다 (느리면 fps 가 자연히 떨어짐).
+ *
+ * 이벤트: 'status' (DetectorStatus), 'engagement' (EngagementTag), 'match' ({event, t, reason}), 'log' (string)
+ */
+export class Detector extends EventEmitter {
+  private proc: ChildProcessWithoutNullStreams | null = null;
+  private waiters: Waiter[] = [];
+  private configuredFor: string | null = null;
+  private captureSize: { width: number; height: number } | null = null;
+  private inFlight = false;
+  private lastSentAt = 0;
+  private tickTimer: NodeJS.Timeout | null = null;
+  private frameTimes: number[] = [];
+  private restarts = 0;
+  private restartTimer: NodeJS.Timeout | null = null;
+  private stopping = false;
+  status: DetectorStatus = { running: false, feeding: false, fps: 0, countersAvailable: false };
+
+  constructor(
+    private readonly obs: ObsController,
+    private readonly opts: Options,
+  ) {
+    super();
+  }
+
+  start(): void {
+    this.stopping = false;
+    if (!this.proc) this.spawn();
+    if (!this.tickTimer) this.tickTimer = setInterval(() => void this.tick(), 100);
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true;
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    this.tickTimer = null;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    const p = this.proc;
+    this.proc = null;
+    if (p) {
+      p.stdin.end();
+      setTimeout(() => p.kill(), 2000);
+    }
+    this.setStatus({ ...this.status, running: false, feeding: false, fps: 0 });
+  }
+
+  /** 설정(감지 기록 등)이 바뀌었을 때 다음 프레임 전에 다시 config 를 보낸다 */
+  reconfigure(): void {
+    this.configuredFor = null;
+  }
+
+  /** 버퍼 정지 직전: 열려 있는 교전 구간을 지금까지 분량으로 닫는다 */
+  async flush(): Promise<void> {
+    if (!this.proc || !this.configuredFor) return;
+    await this.request({ type: 'flush' }, 'flushed', 5000).catch(() => undefined);
+  }
+
+  digitCollection(): Promise<DigitCollection> {
+    return this.request({ type: 'collect_list' }, 'collect_list');
+  }
+
+  buildTemplates(labels: Record<number, number | null>): Promise<TemplateBuildResult> {
+    return this.request({ type: 'build_templates', labels }, 'templates_built', 30_000).then((r) => {
+      this.setStatus({ ...this.status, countersAvailable: !!r.countersAvailable });
+      return r;
+    });
+  }
+
+  resetCollection(): Promise<DigitCollection> {
+    return this.request({ type: 'collect_reset' }, 'collect_list');
+  }
+
+  // ---------- 프로세스 ----------
+
+  private spawn(): void {
+    const { cmd, args } = detectorCommand(this.opts.appRoot, this.opts.settings().pythonPath, 'main.py');
+    let proc: ChildProcessWithoutNullStreams;
+    try {
+      proc = spawn(cmd, args, {
+        windowsHide: true,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' },
+      });
+    } catch (e) {
+      this.fail(`감지 프로세스 시작 실패: ${(e as Error).message}`);
+      return;
+    }
+    this.proc = proc;
+    this.configuredFor = null;
+    this.inFlight = false;
+    readline.createInterface({ input: proc.stdout }).on('line', (line) => this.onLine(line));
+    readline.createInterface({ input: proc.stderr }).on('line', (line) => {
+      console.error(`[detector] ${line}`);
+      this.emit('log', line);
+    });
+    proc.on('error', (e) => this.fail(`감지 프로세스 오류: ${e.message} (Python 경로: ${cmd})`));
+    proc.on('exit', (code) => {
+      if (this.proc !== proc) return;
+      this.proc = null;
+      this.rejectAll(new Error('감지 프로세스가 종료되었습니다'));
+      if (this.stopping) return;
+      this.fail(`감지 프로세스가 종료됨 (code ${code})`);
+    });
+  }
+
+  private fail(message: string): void {
+    this.proc = null;
+    this.configuredFor = null;
+    this.inFlight = false;
+    this.setStatus({ ...this.status, running: false, feeding: false, fps: 0, error: message });
+    if (this.stopping) return;
+    const delay = RESTART_DELAYS_MS[Math.min(this.restarts, RESTART_DELAYS_MS.length - 1)];
+    this.restarts++;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = setTimeout(() => {
+      if (!this.stopping && !this.proc) this.spawn();
+    }, delay);
+  }
+
+  private send(msg: object): void {
+    this.proc?.stdin.write(JSON.stringify(msg) + '\n');
+  }
+
+  private request(msg: object, replyType: string, timeoutMs = 10_000): Promise<any> {
+    if (!this.proc) return Promise.reject(new Error('감지 프로세스가 실행 중이 아닙니다'));
+    if (!this.configuredFor && (msg as { type: string }).type !== 'config') {
+      return Promise.reject(new Error('감지기가 아직 설정되지 않았습니다 (OBS 연결 후 잠시 기다려 주세요)'));
+    }
+    return new Promise((resolve, reject) => {
+      const w: Waiter = {
+        type: replyType,
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          this.waiters = this.waiters.filter((x) => x !== w);
+          reject(new Error(`감지 프로세스 응답 없음 (${replyType})`));
+        }, timeoutMs),
+      };
+      this.waiters.push(w);
+      this.send(msg);
+    });
+  }
+
+  private resolveWaiter(type: string, msg: any): boolean {
+    const w = this.waiters.find((x) => x.type === type);
+    if (!w) return false;
+    clearTimeout(w.timer);
+    this.waiters = this.waiters.filter((x) => x !== w);
+    w.resolve(msg);
+    return true;
+  }
+
+  private rejectAll(e: Error): void {
+    for (const w of this.waiters) {
+      clearTimeout(w.timer);
+      w.reject(e);
+    }
+    this.waiters = [];
+  }
+
+  private onLine(line: string): void {
+    let msg: any;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      console.log(`[detector] ${line}`);
+      return;
+    }
+    switch (msg.type) {
+      case 'ready':
+        this.restarts = 0;
+        this.setStatus({ ...this.status, running: true, error: undefined });
+        break;
+      case 'configured':
+        this.setStatus({ ...this.status, countersAvailable: !!msg.countersAvailable });
+        this.resolveWaiter('configured', msg);
+        break;
+      case 'frame_done': {
+        this.inFlight = false;
+        const now = Date.now();
+        this.frameTimes = [...this.frameTimes.filter((t) => now - t < 5000), now];
+        this.setStatus({ ...this.status, last: msg.state, fps: Math.round((this.frameTimes.length / 5) * 10) / 10 });
+        break;
+      }
+      case 'engagement':
+        this.emit('engagement', toTag(msg));
+        break;
+      case 'match':
+        // 화면 기준 판 시작/끝 (detector/match_state.py)
+        this.emit('match', { event: msg.event, t: Math.round(msg.t * 1000), reason: msg.reason, k: msg.k, tk: msg.tk });
+        break;
+      case 'error':
+        if (msg.for === 'frame') this.inFlight = false;
+        console.error(`[detector] ${msg.message}`);
+        if (!this.resolveWaiterError(msg)) this.setStatus({ ...this.status, error: msg.message });
+        break;
+      case 'log':
+        this.emit('log', msg.message);
+        break;
+      default:
+        this.resolveWaiter(msg.type, msg);
+    }
+  }
+
+  private resolveWaiterError(msg: { for?: string; message: string }): boolean {
+    const replyFor: Record<string, string> = {
+      config: 'configured',
+      flush: 'flushed',
+      collect_list: 'collect_list',
+      build_templates: 'templates_built',
+      collect_reset: 'collect_list',
+    };
+    const type = msg.for ? replyFor[msg.for] : undefined;
+    const w = type ? this.waiters.find((x) => x.type === type) : undefined;
+    if (!w) return false;
+    clearTimeout(w.timer);
+    this.waiters = this.waiters.filter((x) => x !== w);
+    w.reject(new Error(msg.message));
+    return true;
+  }
+
+  // ---------- 프레임 공급 ----------
+  private async tick(): Promise<void> {
+    const s = this.opts.settings();
+    const feeding = !!this.proc && this.status.running && s.detectEnabled && this.obs.status.connected && this.obs.status.bufferActive;
+    if (feeding !== this.status.feeding) {
+      this.setStatus({ ...this.status, feeding, fps: feeding ? this.status.fps : 0 });
+      if (!feeding) this.configuredFor = this.obs.status.connected ? this.configuredFor : null;
+    }
+    if (!feeding || this.inFlight) return;
+    const now = Date.now();
+    if (now - this.lastSentAt < 1000 / Math.max(0.2, s.detectFps)) return;
+
+    this.inFlight = true;
+    this.lastSentAt = now;
+    try {
+      if (!this.configuredFor) await this.configure();
+      const t = Date.now();
+      const { dataUrl } = await this.obs.captureProgram(DETECT_CAPTURE.format, DETECT_CAPTURE.quality, this.captureSize ?? undefined);
+      if (!this.proc) {
+        this.inFlight = false;
+        return;
+      }
+      this.send({ type: 'frame', t, image: dataUrl });
+      // frame_done 이 안 오면 막히지 않게
+      setTimeout(() => {
+        if (this.inFlight && Date.now() - t >= FRAME_TIMEOUT_MS) this.inFlight = false;
+      }, FRAME_TIMEOUT_MS + 50);
+    } catch (e) {
+      this.inFlight = false;
+      this.configuredFor = null;
+      this.setStatus({ ...this.status, error: `프레임 캡처 실패: ${(e as Error).message}` });
+    }
+  }
+
+  private async configure(): Promise<void> {
+    const base = await this.obs.baseSize();
+    const { width, height } = detectCaptureSize(base);
+    const cfg = detectorConfig(width, height);
+    const key = `${width}x${height}`;
+    this.configuredFor = key; // request() 가 config 이후 메시지만 허용하므로 먼저 표시
+    let reply: { logDir?: string | null; badgeMode?: 'calibrated' | 'default' };
+    try {
+      reply = await this.request(
+        {
+          type: 'config',
+          width,
+          height,
+          rois: cfg.rois,
+          reference: cfg.reference,
+          dataDir: this.opts.dataDir,
+          collect: true,
+          log: this.opts.settings().detectLog,
+        },
+        'configured',
+      );
+    } catch (e) {
+      this.configuredFor = null;
+      throw e;
+    }
+    this.captureSize = { width, height };
+    const scaled = base.width !== width || base.height !== height;
+    this.setStatus({
+      ...this.status,
+      frameSize: `${key} JPEG${scaled ? ` (캔버스 ${base.width}x${base.height}에서 축소)` : ''}`,
+      profile: cfg.set.profile + (cfg.set.measured ? '' : ' (추정)'),
+      logDir: reply.logDir ?? undefined,
+      badgeMode: reply.badgeMode,
+      error: undefined,
+    });
+  }
+
+  private setStatus(s: DetectorStatus): void {
+    this.status = s;
+    this.emit('status', s);
+  }
+}
+
+/** 설정의 Python 경로 → 없으면 detector/.venv → 없으면 PATH 의 python */
+export function pythonExecutable(appRoot: string, configured: string): string {
+  if (configured.trim()) return configured.trim();
+  const venv = path.join(appRoot, 'detector', '.venv', 'Scripts', 'python.exe');
+  return fs.existsSync(venv) ? venv : 'python';
+}
+
+/** 설치본에 같이 묶인 감지기 실행 파일 (PyInstaller, detector/detector.spec) */
+export function bundledDetector(): string | null {
+  const candidates = [
+    process.env.CLIP_ASSIST_DETECTOR_EXE,
+    process.resourcesPath ? path.join(process.resourcesPath, 'detector', 'detector.exe') : undefined,
+  ];
+  return candidates.find((p): p is string => !!p && fs.existsSync(p)) ?? null;
+}
+
+const BUNDLED_COMMANDS: Record<string, string> = { 'main.py': 'main', 'scan_video.py': 'scan', 'badge_calib.py': 'calib' };
+
+/**
+ * 감지기 스크립트 실행 명령.
+ * 설정에 Python 경로를 직접 넣었으면 그 Python 으로 스크립트를 돌리고,
+ * 아니면 설치본에 묶인 detector.exe, 그것도 없으면(개발 중) .venv 의 Python 을 쓴다.
+ */
+export function detectorCommand(appRoot: string, configuredPython: string, script: string, args: string[] = []): { cmd: string; args: string[] } {
+  const exe = configuredPython.trim() ? null : bundledDetector();
+  if (exe) return { cmd: exe, args: [BUNDLED_COMMANDS[script], ...args] };
+  return { cmd: pythonExecutable(appRoot, configuredPython), args: ['-u', path.join(appRoot, 'detector', script), ...args] };
+}
+
+function toTag(m: any): EngagementTag {
+  return {
+    start: Math.round(m.start * 1000),
+    end: Math.round(m.end * 1000),
+    badgeEnd: Math.round(m.badge_end * 1000),
+    score: m.score,
+    signals: m.signals,
+    kDelta: m.k_delta,
+    aDelta: m.a_delta,
+    tkDelta: m.tk_delta,
+    died: m.died,
+    teammateDeaths: m.teammate_deaths,
+    teamCombatRatio: m.team_combat_ratio,
+    countersAvailable: m.counters_available,
+  };
+}

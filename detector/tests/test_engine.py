@@ -1,0 +1,378 @@
+"""합성 1920x1080 프레임으로 실시간 엔진/수집기를 검증한다.
+실행: detector/.venv/Scripts/python -m unittest discover -s detector/tests -v
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "detector"))
+
+from collector import Collector  # noqa: E402
+from engine import SETTLE_SEC, Engine, Profile  # noqa: E402
+
+PROFILES = ROOT / "vendor" / "lumia-briefing-room" / "profiles" / "builtin"
+R1080 = json.loads((PROFILES / "1920x1080.json").read_text(encoding="utf-8"))["rois"]
+R1440 = json.loads((PROFILES / "2560x1440.json").read_text(encoding="utf-8"))["rois"]
+NAMES = ["badge", "face", "k_value", "a_value", "tk_value", "team_ring1", "team_ring2", "team_bar1", "team_bar2"]
+CLOCK1080 = [922, 14, 998, 36]  # src/main/rois.ts EXTRA_1080.clock
+EXIT1080 = [880, 930, 1040, 1040]  # src/main/rois.ts EXTRA_1080.exit_button
+R1080 = {**R1080, "clock": CLOCK1080, "exit_button": EXIT1080}
+PROFILE = Profile({n: R1080[n] for n in NAMES + ["clock", "exit_button"]}, {n: R1440[n] for n in NAMES})
+
+ORANGE, YELLOW = (255, 120, 0), (255, 230, 0)
+FACE_ALIVE, FACE_DEAD = (200, 100, 50), (60, 50, 45)
+BAR_GREEN, BAR_ORANGE = (60, 220, 60), (240, 150, 40)
+
+
+def fill(img, rois, name, color):
+    x0, y0, x1, y1 = rois[name]
+    img[y0:y1, x0:x1] = color
+
+
+def draw_digits(img, rois, name, text, scale, thick=1):
+    x0, y0, x1, y1 = rois[name]
+    img[y0:y1, x0:x1] = (20, 20, 25)
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+    org = (x0 + (x1 - x0 - tw) // 2, y0 + (y1 - y0 + th) // 2)
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), thick, cv2.LINE_AA)
+
+
+def draw_swords(img, rois, name):
+    """교전 배지 위 칼 두 개(X) — swords.X_LINES 를 ROI 크기에 맞춰 흰색으로 그린다."""
+    from swords import CANON_H, CANON_W, X_LINES
+    x0, y0, x1, y1 = rois[name]
+    sx, sy = (x1 - x0) / CANON_W, (y1 - y0) / CANON_H
+    for (ax, ay), (bx, by) in X_LINES:
+        cv2.line(img, (x0 + round(ax * sx), y0 + round(ay * sy)), (x0 + round(bx * sx), y0 + round(by * sy)),
+                 (235, 230, 225), max(2, round(3 * sx)), cv2.LINE_AA)
+
+
+def paste_exit(img):
+    """결과 화면의 흰 "나가기" 글자 (템플릿 잉크 마스크) 를 실제 위치 (926,964) 에 붙인다."""
+    from hud_signals import exit_template
+    m = exit_template() > 0.5
+    y, x = 964, 926
+    img[y:y + m.shape[0], x:x + m.shape[1]][m] = (240, 240, 240)
+
+
+def frame(*, combat=False, dead=False, mate_dead=False, k=None, a=None, res=1080, mate_fight=False, clock=None, exit=False, hud=True):
+    """res=1080 → 1920x1080 프레임, res=1440 → 2560x1440 프레임 (각 실측 프로필 좌표에 그림)"""
+    rois, (w, h), scale = (R1080, (1920, 1080), 0.5) if res == 1080 else (R1440, (2560, 1440), 0.65)
+    img = np.full((h, w, 3), 40, np.uint8)
+    if exit:
+        paste_exit(img)
+    if not hud:
+        return img
+    # face ROI 아래쪽이 badge ROI 와 겹친다(실제 HUD 배치) → badge 를 나중에 칠한다
+    fill(img, rois, "face", FACE_DEAD if dead else FACE_ALIVE)
+    # 커스텀 배지처럼 링 색은 평상시/교전이 같고, 교전 때만 칼 X 가 뜬다
+    fill(img, rois, "badge", YELLOW)
+    if combat:
+        draw_swords(img, rois, "badge")
+    fill(img, rois, "team_bar1", BAR_ORANGE if mate_dead else BAR_GREEN)
+    fill(img, rois, "team_bar2", BAR_GREEN)
+    if mate_fight:
+        fill(img, rois, "team_ring1", (220, 30, 30))  # 팀원 초상화 링이 빨개짐
+    if clock is not None and "clock" in rois:
+        # 실제 HUD 시계와 비슷한 굵기·크기 (글자 ~400픽셀, 10초 안 최대 변화 ~100픽셀)
+        draw_digits(img, rois, "clock", clock, 0.75, thick=2)
+    if k is not None:
+        draw_digits(img, rois, "k_value", str(k), scale)
+    if a is not None:
+        draw_digits(img, rois, "a_value", str(a), scale)
+    return img
+
+
+def run(engine, frames, t0=1000.0, step=0.5):
+    out = []
+    t = t0
+    for f in frames:
+        out += engine.push(engine.analyze(f, t))
+        t += step
+    return out, t
+
+
+class ClockStillTest(unittest.TestCase):
+    def test_background_bleed_is_still_lobby(self):
+        """대기로비: 시계 00:00 은 그대로인데 반투명 배경에 비친 바닥 때문에 프레임끼리 흰 점 ~40개가 달라져도 로비 (실측 최대 37)"""
+        from hud_signals import ClockStill
+        rng = np.random.default_rng(0)
+        base = np.zeros((22, 76, 3), np.uint8)
+        cv2.putText(base, "00:00", (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+        cs = ClockStill()
+        states = []
+        for i in range(30):
+            crop = base.copy()
+            ys, xs = rng.integers(0, 22, 20), rng.integers(0, 76, 20)  # 두 프레임 차이 최대 40
+            crop[ys, xs] = 255
+            states.append(cs.update(1000 + i * 0.5, crop))
+        self.assertNotIn(False, states)
+        self.assertEqual(states[-1], True)
+
+
+class EngineTest(unittest.TestCase):
+    def test_blinking_swords_make_one_interval(self):
+        """칼은 약 1초 주기로 깜빡인다: 2fps 에서 밝은/어두운 프레임이 번갈아 와도 한 구간,
+        애니메이션 재시작으로 어두운 프레임이 3개 연달아 와도 끊기지 않아야 한다."""
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)]
+        frames += [frame(combat=True), frame()] * 6  # 깜빡임 (1020~1025.5)
+        frames += [frame()] * 2 + [frame(combat=True)]  # 재시작: 어두운 프레임 3개 연속 → 1027 다시 밝음
+        frames += [frame(combat=True), frame()] * 4  # 마지막 밝은 칼 1030.5
+        frames += [frame() for _ in range(60)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1, [(g.start, g.end) for g in out])
+        self.assertAlmostEqual(out[0].start, 1020.0, delta=0.01)
+        self.assertAlmostEqual(out[0].badge_end, 1030.5, delta=0.01)  # 유지 꼬리는 잘림
+
+
+    def test_badge_interval_closes_after_settle_and_scores_death(self):
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)]  # 20초 평상시 (사망 기준선)
+        frames += [frame(combat=True) for _ in range(10)]  # 5초 교전
+        frames += [frame(combat=True, dead=True) for _ in range(2)]  # 교전 끝에 사망
+        frames += [frame(dead=True) for _ in range(20)]  # 부활 대기 (실제는 25초 이상)
+        frames += [frame() for _ in range(40)]  # 20초 뒤
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        g = out[0]
+        self.assertAlmostEqual(g.start, 1000.0 + 20.0)
+        self.assertAlmostEqual(g.badge_end, 1000.0 + 25.5)
+        self.assertTrue(g.died)
+        self.assertEqual(g.score, 0.9)
+        self.assertIn("death", g.signals)
+
+    def test_not_emitted_before_settle(self):
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(20)] + [frame(combat=True) for _ in range(6)]
+        frames += [frame() for _ in range(int(SETTLE_SEC / 0.5) - 2)]
+        out, _ = run(e, frames)
+        self.assertEqual(out, [])
+        self.assertEqual(len(e.flush()), 1)
+
+    def test_death_screen_after_badge_end_is_linked(self):
+        """실제 녹화본: 배지가 꺼지고 2~3초 뒤에 초상화가 어두워진다 → 그 교전의 사망"""
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)] + [frame(combat=True) for _ in range(10)]
+        frames += [frame() for _ in range(5)] + [frame(dead=True) for _ in range(20)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].died)
+        self.assertEqual(out[0].score, 0.9)
+
+    def test_ka_shape_change_scores_without_templates(self):
+        """숫자 본보기가 없어도 K 칸 글자 모양이 바뀌면 킬 (1.0)"""
+        e = Engine(PROFILE)
+        self.assertFalse(e.counters_available)
+        frames = [frame(k=0) for _ in range(40)] + [frame(combat=True, k=0) for _ in range(6)]
+        frames += [frame(combat=True, k=1) for _ in range(4)] + [frame(k=1) for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].k_delta, 1)
+        self.assertEqual(out[0].score, 1.0)
+        self.assertIn("kill_delta", out[0].signals)
+        self.assertEqual(out[0].extra.get("ka_source"), "shape")
+
+    def test_ka_shape_unchanged_scores_nothing(self):
+        e = Engine(PROFILE)
+        frames = [frame(k=2, a=1) for _ in range(40)] + [frame(combat=True, k=2, a=1) for _ in range(10)]
+        frames += [frame(k=2, a=1) for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual((out[0].k_delta, out[0].a_delta, out[0].score), (0, 0, 0.0))
+
+    def test_team_fight_is_signal_only(self):
+        """팀원 교전 링은 팀원이 사냥할 때도 빨개지므로 신호로만 남기고 점수는 주지 않는다"""
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)] + [frame(combat=True, mate_fight=True) for _ in range(6)]
+        frames += [frame(combat=True) for _ in range(4)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(out[0].score, 0.0)
+        self.assertIn("team_fight", out[0].signals)
+
+    def test_lobby_fight_is_dropped(self):
+        """대기로비(시계 00:00 멈춤)에서 손 푸는 싸움은 교전으로 내보내지 않는다"""
+        e = Engine(PROFILE)
+        frames = [frame(clock="00:00") for _ in range(40)] + [frame(combat=True, clock="00:00") for _ in range(10)]
+        frames += [frame(clock="00:00") for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(out, [])
+        self.assertEqual(len(e.lobby_skipped), 1)
+
+    def test_running_clock_is_not_lobby(self):
+        e = Engine(PROFILE)
+        clock = lambda i: f"01:{59 - (i // 2) % 60:02d}"  # 1초마다 줄어드는 본게임 시계  # noqa: E731
+        frames = [frame(clock=clock(i)) for i in range(40)]
+        frames += [frame(combat=True, clock=clock(40 + i)) for i in range(10)]
+        frames += [frame(clock=clock(50 + i)) for i in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+
+    def test_result_screen_ends_match(self):
+        """본게임 시계가 움직이면 판 시작, 결과 화면 "나가기" 가 뜨면 판 끝"""
+        e = Engine(PROFILE)
+        clock = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+        frames = [frame(clock="00:00") for _ in range(40)]
+        frames += [frame(clock=clock(i)) for i in range(80)]
+        frames += [frame(hud=False, exit=True) for _ in range(6)]
+        run(e, frames)
+        got = [(m.kind, m.reason) for m in e.match_events]
+        self.assertEqual(got, [("start", "hud"), ("end", "result")])
+        self.assertAlmostEqual(e.match_events[0].t, 1020.0, delta=1.0)
+        self.assertAlmostEqual(e.match_events[1].t, 1059.5, delta=1.0)
+        # 숫자 본보기가 없으면 판 끝에 킬 수를 붙이지 않는다
+        self.assertIsNone(e.match_events[1].k)
+        self.assertNotIn("k", e.match_events[1].to_json())
+
+    def test_short_dark_flash_is_not_death(self):
+        """화면 전환·스킬 연출로 2~3초 어두워지는 건 사망이 아니다 (실제 녹화본 오탐 3건)"""
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)] + [frame(combat=True) for _ in range(10)]
+        frames += [frame(dead=True) for _ in range(5)] + [frame() for _ in range(50)]
+        out, _ = run(e, frames)
+        self.assertFalse(out[0].died)
+
+    def test_death_long_after_badge_end_is_not_linked(self):
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)] + [frame(combat=True) for _ in range(10)]
+        frames += [frame() for _ in range(30)] + [frame(dead=True) for _ in range(20)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertFalse(out[0].died)
+
+    def test_short_blip_ignored_and_gap_filled(self):
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(10)]
+        frames += [frame(combat=True)]  # 1샘플 → 버림 (MIN_COMBAT_SAMPLES=2)
+        frames += [frame() for _ in range(10)]
+        frames += [frame(combat=True)] * 4 + [frame()] * 2 + [frame(combat=True)] * 4  # 2샘플 끊김 → 메움
+        frames += [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertAlmostEqual(out[0].badge_end - out[0].start, 4.5)
+
+    def test_teammate_death_scores(self):
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(20)] + [frame(combat=True) for _ in range(6)]
+        frames += [frame(combat=True, mate_dead=True) for _ in range(2)] + [frame(mate_dead=True) for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].teammate_deaths, 1)
+        self.assertEqual(out[0].score, 0.8)
+        self.assertFalse(out[0].died)
+
+    def test_no_evidence_scores_zero(self):
+        e = Engine(PROFILE)
+        out, _ = run(e, [frame() for _ in range(20)] + [frame(combat=True)] * 6 + [frame()] * 40)
+        self.assertEqual(out[0].score, 0.0)
+        self.assertEqual(out[0].signals, [])
+
+
+class Native1440Test(unittest.TestCase):
+    """2560x1440 프레임 (4K 캔버스를 OBS 가 축소해 준 경우) — reference 없이 실측 좌표 그대로"""
+
+    def test_badge_interval_at_1440(self):
+        p = Profile({n: R1440[n] for n in NAMES}, None)
+        e = Engine(p)
+        frames = [frame(res=1440) for _ in range(20)] + [frame(combat=True, res=1440)] * 6
+        frames += [frame(combat=True, dead=True, res=1440)] * 2 + [frame(dead=True, res=1440)] * 20 + [frame(res=1440)] * 40
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].died)
+        self.assertEqual(out[0].score, 0.9)
+
+
+class CollectorTest(unittest.TestCase):
+    def test_collect_label_build_then_kill_delta(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, h = PROFILE.crop_size("k_value")
+            col = Collector(Path(d), (h, w))
+            truth: dict[int, int] = {}
+            for digit in range(10):
+                for _ in range(5):
+                    img = frame(k=digit)
+                    before = {c.id for c in col.clusters}
+                    col.add(PROFILE.crop(img, "k_value"))
+                    for c in col.clusters:
+                        if c.id not in before:
+                            truth[c.id] = digit
+            self.assertEqual(len(col.clusters), 10, "숫자마다 묶음 하나")
+            listing = col.listing()
+            self.assertTrue(listing["clusters"][0]["preview"].startswith("data:image/png;base64,"))
+            res = col.build(truth)
+            self.assertTrue(res["complete"])
+
+            # 다시 불러와도 그대로
+            col2 = Collector(Path(d), (h, w))
+            self.assertEqual(len(col2.clusters), 10)
+
+            e = Engine(PROFILE, col2.load_templates())
+            self.assertTrue(e.counters_available)
+            s = e.analyze(frame(k=7, a=3), 0.0)
+            self.assertEqual((s.k, s.a), (7, 3))
+
+            frames = [frame(k=2, a=1) for _ in range(20)]
+            frames += [frame(combat=True, k=2, a=1) for _ in range(6)]
+            frames += [frame(combat=True, k=3, a=1) for _ in range(2)]
+            frames += [frame(k=3, a=1) for _ in range(40)]
+            out, _ = run(e, frames)
+            self.assertEqual(len(out), 1)
+            self.assertEqual(out[0].k_delta, 1)
+            self.assertEqual(out[0].score, 1.0)
+            self.assertIn("kill_delta", out[0].signals)
+
+    def test_match_end_carries_final_kill_count(self):
+        """판 끝 이벤트에 그 판에서 마지막으로 확정된 HUD K 값을 붙인다 (판 제목 "실험체 TK n K n")"""
+        with tempfile.TemporaryDirectory() as d:
+            w, h = PROFILE.crop_size("k_value")
+            col = Collector(Path(d), (h, w))
+            truth = {}
+            for digit in range(10):
+                img = frame(k=digit)
+                before = {c.id for c in col.clusters}
+                col.add(PROFILE.crop(img, "k_value"))
+                truth.update({c.id: digit for c in col.clusters if c.id not in before})
+            col.build(truth)
+            e = Engine(PROFILE, col.load_templates())
+            clock = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+            frames = [frame(clock="00:00", k=9) for _ in range(40)]  # 대기로비(이전 판 숫자가 남아 있어도 안 셈)
+            frames += [frame(clock=clock(i), k=0) for i in range(40)]
+            frames += [frame(clock=clock(40 + i), k=2) for i in range(20)]
+            frames += [frame(clock=clock(60 + i), k=4) for i in range(20)]
+            frames += [frame(hud=False, exit=True) for _ in range(6)]
+            run(e, frames)
+            got = [(m.kind, m.reason) for m in e.match_events]
+            self.assertEqual(got, [("start", "hud"), ("end", "result")])
+            self.assertEqual(e.match_events[1].k, 4)
+            self.assertIsNone(e.match_events[1].tk)  # TK 본보기는 이 테스트에서 안 만듦
+            self.assertEqual(e.match_events[1].to_json()["k"], 4)
+
+    def test_trailing_kill_extends_end(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, h = PROFILE.crop_size("k_value")
+            col = Collector(Path(d), (h, w))
+            truth = {}
+            for digit in range(10):
+                img = frame(k=digit)
+                before = {c.id for c in col.clusters}
+                col.add(PROFILE.crop(img, "k_value"))
+                truth.update({c.id: digit for c in col.clusters if c.id not in before})
+            col.build(truth)
+            e = Engine(PROFILE, col.load_templates())
+            frames = [frame(k=0) for _ in range(20)] + [frame(combat=True, k=0) for _ in range(6)]
+            frames += [frame(k=0) for _ in range(8)]  # 배지 꺼지고 4초 뒤 킬
+            frames += [frame(k=1) for _ in range(50)]
+            out, _ = run(e, frames)
+            self.assertEqual(len(out), 1)
+            self.assertEqual(out[0].k_delta, 1)
+            self.assertGreater(out[0].end, out[0].badge_end + 3.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

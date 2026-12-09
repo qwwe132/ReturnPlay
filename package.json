@@ -1,0 +1,87 @@
+{
+  "name": "game-clip-assistant",
+  "version": "0.1.0",
+  "description": "ReturnPlay — OBS 리플레이 버퍼로 게임 교전을 자동 저장하는 하이라이트 앱",
+  "main": "dist/main/main.js",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "build": "npm run typecheck && node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "dev": "node scripts/build.mjs && electron .",
+    "test:storage": "node scripts/test-storage.mjs",
+    "test:gamelog": "node scripts/test-gamelog.mjs",
+    "test:detector": "detector\\.venv\\Scripts\\python -m unittest discover -s detector/tests",
+    "test:e2e": "npm run build && node scripts/e2e-detect.mjs --canvas 1080 && node scripts/e2e-detect.mjs --canvas 4k && node scripts/e2e-calib.mjs && node scripts/e2e-auto.mjs",
+    "build:detector": "detector\\.venv\\Scripts\\python -m PyInstaller detector/detector.spec --noconfirm --distpath build/detector-dist --workpath build/pyi",
+    "dist": "npm run build && npm run build:detector && electron-builder --win --x64",
+    "icon": "electron scripts/make-icon.cjs"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "obs-websocket-js": "^5.0.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.2"
+  },
+  "build": {
+    "appId": "com.timetrail.app",
+    "productName": "ReturnPlay",
+    "executableName": "ReturnPlay",
+    "artifactName": "ReturnPlay-Setup-${version}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "files": [
+      "dist/**",
+      "!dist/**/*.map",
+      "assets/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/detector-dist/detector",
+        "to": "detector"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      },
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ReturnPlay",
+      "runAfterFinish": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
+  }
+}
