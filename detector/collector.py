@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import random
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -94,7 +95,7 @@ class Collector:
     # ---------- 앱과 주고받는 형태 ----------
     def listing(self) -> dict:
         clusters = sorted(self.clusters, key=lambda c: -c.count)
-        present = sorted(load_templates(self.templates_path)) if self.templates_path.exists() else []
+        present = sorted(self.load_templates() or {})  # 기본 본보기 포함
         return {
             "clusters": [
                 {"id": c.id, "count": c.count, "samples": len(c.samples), "label": c.label, "preview": _preview(c)}
@@ -121,9 +122,11 @@ class Collector:
         return {"digits": sorted(templates), "missing": missing, "complete": not missing, "path": str(self.templates_path)}
 
     def load_templates(self) -> dict[int, np.ndarray] | None:
-        if not self.templates_path.exists():
-            return None
-        return load_templates(self.templates_path)
+        """사용자가 만든 본보기 + 빠진 숫자는 앱 기본 본보기로 채움 (기본 본보기만 있어도 K·A·TK 판독)"""
+        user = load_templates(self.templates_path) if self.templates_path.exists() else {}
+        default = default_templates(self.shape)
+        merged = {**default, **user}
+        return merged or None
 
     def reset(self) -> None:
         self.clusters = []
@@ -159,6 +162,18 @@ class Collector:
                 self.clusters.append(Cluster(id=m["id"], rep=rep, samples=samples, count=m["count"], label=m["label"]))
         except Exception:  # 손상된 수집 파일은 새로 시작
             self.clusters = []
+
+
+def default_templates(shape: tuple[int, int]) -> dict[int, np.ndarray]:
+    """앱에 들어 있는 기본 숫자 본보기 detector/templates/default_digits_<w>x<h>.npz (설치본은 PyInstaller 압축 해제 폴더).
+
+    실제 게임 화면에서 모은 조각으로 만든 것 — 0~8 은 K/A 칸, 9 는 TK 칸 조각을 K 글자 크기로 맞춘 것.
+    조각은 기준 해상도로 정규화되므로 화면 해상도와 상관없이 같은 크기다.
+    """
+    h, w = shape
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    path = base / "templates" / f"default_digits_{w}x{h}.npz"
+    return load_templates(path) if path.exists() else {}
 
 
 def _preview(c: Cluster) -> str:
