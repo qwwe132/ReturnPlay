@@ -27,6 +27,8 @@ export interface Settings {
   launchAtLogin: boolean;
   /** 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 클립 알림 */
   autoGame: boolean;
+  /** 게임이 꺼지면 앱이 켠 리플레이 버퍼를 끈다 (클립 저장이 끝난 뒤) */
+  stopBufferOnGameExit: boolean;
   /** 감시할 게임 프로세스 이름 (쉼표로 여러 개) */
   gameProcess: string;
   /** OBS 실행 파일 (비우면 자동으로 찾음) */
@@ -123,6 +125,10 @@ export interface EngagementTag {
   teamCombatRatio: number;
   /** K/A 숫자 본보기가 있어서 킬/어시를 읽을 수 있었는지 */
   countersAvailable: boolean;
+  /** 화면에 적 플레이어 체력바가 보인 감지 샘플 수 (detector/enemy_bars.py) */
+  enemySamples?: number;
+  /** 보인 적 팀 색 (게임 기본 색 기준 t1~t8) */
+  enemyTeams?: string[];
 }
 
 export interface DetectorStatus {

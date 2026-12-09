@@ -32,14 +32,15 @@ export const OBS_ARGS = ['--startreplaybuffer', '--disable-shutdown-check'];
  *
  * 게임 프로세스가 뜨면: OBS 가 안 켜져 있으면 OBS_ARGS 로 실행(창은 보이게) →
  * obs-websocket 연결될 때까지 재시도 → 리플레이 버퍼 확인 → 감지 시작.
- * 게임이 꺼지면: 열린 교전 닫기 → 대기 중 클립 저장 → 감지 중지 → 'session-end' (이번 판 클립 목록).
+ * 게임이 꺼지면: 열린 교전 닫기 → 대기 중 클립 저장 → 감지 중지 → (설정이 켜져 있고 앱이 켠 버퍼면) 리플레이 버퍼 끄기
+ * → 'session-end' (이번 판 클립 목록). 사용자가 직접 켜 둔 버퍼는 그대로 둔다.
  *
  * 이벤트: 'status' (AutoStatus), 'notice' ({level, message}), 'session-end' ({startedAt, endedAt}: 게임 프로그램 종료)
  * 판 기록(시작·끝)은 게임 프로그램이 아니라 화면 기준 — main.ts 가 감지기의 'match' 이벤트로 한다.
  */
 export class AutoSession extends EventEmitter {
   private readonly watcher: ProcessWatcher;
-  private session: { startedAt: number; token: number } | null = null;
+  private session: { startedAt: number; token: number; launchedObs: boolean } | null = null;
   private token = 0;
   status: AutoStatus = { phase: 'off', game: null, obsPath: null };
 
@@ -89,7 +90,7 @@ export class AutoSession extends EventEmitter {
   // ---------- 게임 시작 ----------
   private async onGameStart(game: string): Promise<void> {
     const token = ++this.token;
-    this.session = { startedAt: Date.now(), token };
+    this.session = { startedAt: Date.now(), token, launchedObs: false };
     const alive = () => this.session?.token === token;
     this.setStatus({ ...this.status, phase: 'connecting', game, message: '게임 감지 — OBS 연결 중' });
 
@@ -98,6 +99,8 @@ export class AutoSession extends EventEmitter {
     if (!st.connected && alive()) {
       const launched = await this.launchObs();
       if (!alive()) return;
+      // 앱이 --startreplaybuffer 로 OBS 를 띄웠으면 그 버퍼도 앱이 켠 것
+      if (launched === 'launched' && this.session) this.session.launchedObs = true;
       if (launched === 'missing') {
         this.fail('OBS 실행 파일을 찾지 못했습니다. 설정 → OBS 실행 파일에서 지정해 주세요. (직접 켜면 계속 연결을 시도합니다)');
       }
@@ -179,8 +182,21 @@ export class AutoSession extends EventEmitter {
     await this.d.detector.flush().catch(() => undefined); // 열린 교전 구간을 닫아 클립 대기열로
     await this.d.clips.flushAll().catch(() => undefined); // 대기 중인 클립을 지금까지 분량으로 저장
     await this.d.detector.stop();
+    await this.stopOwnBuffer(s.launchedObs); // 클립 저장이 끝난 뒤에 (먼저 끄면 마지막 클립이 날아감)
     this.setStatus({ ...this.status, phase: this.settings.autoGame ? 'waiting' : 'off', inMatch: false, message: '게임 종료' });
     this.emit('session-end', { startedAt: s.startedAt, endedAt: Date.now() });
+  }
+
+  private async stopOwnBuffer(launchedObs: boolean): Promise<void> {
+    const obs = this.d.obs;
+    if (!this.settings.stopBufferOnGameExit || !obs.status.connected || !obs.status.bufferActive) return;
+    if (!obs.bufferStartedByApp && !launchedObs) return; // 사용자가 직접 켠 버퍼
+    try {
+      await obs.stopBuffer();
+      this.emit('notice', { level: 'info', message: '게임 종료 — 리플레이 버퍼를 껐습니다' });
+    } catch (e) {
+      this.emit('notice', { level: 'error', message: `리플레이 버퍼 끄기 실패: ${(e as Error).message}` });
+    }
   }
 
   /** 화면 기준 판 진행 여부 (main.ts 가 감지기 이벤트로 알려 줌) */

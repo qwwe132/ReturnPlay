@@ -27,11 +27,14 @@ export class ObsController extends EventEmitter {
   private readonly obs = new OBSWebSocket();
   private waiters: SaveWaiter[] = [];
   status: ObsStatus = { connected: false, connecting: false, bufferActive: false };
+  /** 지금 켜진 리플레이 버퍼를 앱이 켰는지 (사용자가 OBS 나 버퍼 버튼으로 켠 건 false) — 게임 종료 때 앱이 켠 것만 끈다 */
+  bufferStartedByApp = false;
 
   constructor() {
     super();
     this.obs.on('ConnectionClosed', (err) => {
       const wasConnected = this.status.connected;
+      this.bufferStartedByApp = false;
       this.setStatus({
         connected: false,
         connecting: false,
@@ -41,6 +44,7 @@ export class ObsController extends EventEmitter {
       this.rejectAllWaiters(new Error('OBS 연결이 끊어졌습니다'));
     });
     this.obs.on('ReplayBufferStateChanged', ({ outputActive }) => {
+      if (!outputActive) this.bufferStartedByApp = false;
       this.setStatus({ ...this.status, bufferActive: outputActive });
     });
     this.obs.on('ReplayBufferSaved', ({ savedReplayPath }) => {
@@ -55,6 +59,7 @@ export class ObsController extends EventEmitter {
     if (this.status.connected || this.status.connecting) {
       await this.disconnect();
     }
+    this.bufferStartedByApp = false;
     this.setStatus({ connected: false, connecting: true, bufferActive: false });
     try {
       await this.obs.connect(url, password || undefined);
@@ -92,15 +97,18 @@ export class ObsController extends EventEmitter {
     this.setStatus({ connected: false, connecting: false, bufferActive: false });
   }
 
-  async startBuffer(): Promise<void> {
+  /** byApp = 앱이 알아서 켬(게임 감시·연결 시 자동 시작). 화면의 버퍼 버튼은 false */
+  async startBuffer(byApp = true): Promise<void> {
     if (this.status.bufferActive) return;
     await this.obs.call('StartReplayBuffer');
+    this.bufferStartedByApp = byApp;
     this.setStatus({ ...this.status, bufferActive: true });
   }
 
   async stopBuffer(): Promise<void> {
     if (!this.status.bufferActive) return;
     await this.obs.call('StopReplayBuffer');
+    this.bufferStartedByApp = false;
     this.setStatus({ ...this.status, bufferActive: false });
   }
 

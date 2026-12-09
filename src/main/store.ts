@@ -28,6 +28,7 @@ function defaultSettings(): Settings {
     detectLog: false,
     launchAtLogin: true,
     autoGame: true,
+    stopBufferOnGameExit: true,
     gameProcess: 'EternalReturn.exe',
     obsPath: '',
     uncertainKeepCount: 0,

@@ -367,5 +367,7 @@ function toTag(m: any): EngagementTag {
     teammateDeaths: m.teammate_deaths,
     teamCombatRatio: m.team_combat_ratio,
     countersAvailable: m.counters_available,
+    enemySamples: m.extra?.enemy_samples,
+    enemyTeams: m.extra?.enemy_teams,
   };
 }

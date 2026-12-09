@@ -264,7 +264,9 @@ class EngineTest(unittest.TestCase):
         out, _ = run(e, frames)
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0].teammate_deaths, 1)
-        self.assertEqual(out[0].score, 0.8)
+        # 내 화면에 적이 안 보이면 팀원이 다른 곳에서 죽은 것 → 기록만 (적이 보이는 경우는 test_enemy_bars)
+        self.assertEqual(out[0].score, 0.0)
+        self.assertIn("teammate_death_far", out[0].signals)
         self.assertFalse(out[0].died)
 
     def test_no_evidence_scores_zero(self):
