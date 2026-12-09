@@ -37,18 +37,27 @@ export function gameTitle(name: string | null, kills?: number, teamKills?: numbe
     .join(' ');
 }
 
-/** HUD 판 끝 값이 없을 때: 교전마다 늘어난 K·TK 를 더한 근사값 (같은 교전이 여러 클립에 있어도 한 번) */
+/**
+ * HUD 판 끝 값이 없을 때: 교전마다 늘어난 K·TK 를 더한 근사값 (같은 교전이 여러 클립에 있어도 한 번)
+ * - K 는 숫자 본보기가 없어도 글자 모양 변화로 셀 수 있다
+ * - TK 는 숫자 본보기가 있어야만 읽힌다 → 판독 가능했던 교전(countersAvailable)이 하나도 없으면 모름(undefined).
+ *   예전엔 이때도 0 을 더해 제목에 "TK 0" 이 붙었다
+ */
 export function countsFromEngagements(
-  clips: { engagements?: { start: number; kDelta?: number; tkDelta?: number }[] }[],
+  clips: { engagements?: { start: number; kDelta?: number; tkDelta?: number; countersAvailable?: boolean }[] }[],
 ): { kills?: number; teamKills?: number } {
-  const seen = new Map<number, { kDelta?: number; tkDelta?: number }>();
+  const seen = new Map<number, { kDelta?: number; tkDelta?: number; countersAvailable?: boolean }>();
   for (const c of clips) for (const e of c.engagements ?? []) if (!seen.has(e.start)) seen.set(e.start, e);
   if (!seen.size) return {};
   let k = 0;
   let tk = 0;
+  let tkKnown = false;
   for (const e of seen.values()) {
     k += Math.max(0, e.kDelta ?? 0);
-    tk += Math.max(0, e.tkDelta ?? 0);
+    if (e.countersAvailable !== false) {
+      tkKnown = true;
+      tk += Math.max(0, e.tkDelta ?? 0);
+    }
   }
-  return { kills: k, teamKills: tk };
+  return tkKnown ? { kills: k, teamKills: tk } : { kills: k };
 }
