@@ -30,6 +30,8 @@ interface EngSummary {
   teammateDeaths: number;
   teamCombatRatio: number;
   countersAvailable: boolean;
+  enemySamples?: number;
+  enemyTeams?: string[];
 }
 
 export interface ReportEntry {
@@ -67,6 +69,9 @@ const SIGNAL_TEXT: Record<string, string> = {
   death: '사망',
   teammate_death: '팀원 사망',
   team_fight: '팀원 교전',
+  enemy_visible: '적 보임',
+  teammate_only: '나 없이 팀원 교전',
+  teammate_death_far: '팀원 사망(화면 밖)',
 };
 
 const p2 = (n: number) => String(n).padStart(2, '0');
@@ -91,6 +96,8 @@ function summarize(t: EngagementTag, clip: Clip): EngSummary {
     teammateDeaths: t.teammateDeaths,
     teamCombatRatio: t.teamCombatRatio,
     countersAvailable: t.countersAvailable,
+    enemySamples: t.enemySamples,
+    enemyTeams: t.enemyTeams,
   };
 }
 

@@ -302,17 +302,17 @@ await stage('게임을 끄지 않고 다음 판 시작 → 판이 따로 열림'
 );
 log('가짜 게임 종료 (두 번째 판 도중)');
 killPid(game.pid);
-await stage('게임 종료 → 열린 판 닫힘 + 감지 중지', 40_000, (s) =>
-  s.auto.phase === 'waiting' && !s.detector.running && s.games.every((g) => g.endAt) ? `${s.auto.message}, 두 번째 판 끝 이유 ${s.games[1].endReason}` : null,
+await stage('게임 종료 → 열린 판 닫힘 + 감지 중지 + 앱이 켠 리플레이 버퍼 끔', 40_000, (s) =>
+  s.auto.phase === 'waiting' && !s.detector.running && !s.obs.bufferActive && s.games.every((g) => g.endAt) ? `${s.auto.message}, 두 번째 판 끝 이유 ${s.games[1].endReason}` : null,
 );
 
 log('가짜 게임 다시 실행 (OBS 는 켜져 있음)');
 game = startGame();
-await stage('게임 다시 켬 — OBS 재실행 없이 감지 시작', 40_000, (s) =>
-  s.auto.phase === 'detecting' && s.detector.running ? `OBS 실행 횟수 ${launches().length}` : null,
+await stage('게임 다시 켬 — OBS 재실행 없이 버퍼 다시 켜고 감지 시작', 40_000, (s) =>
+  s.auto.phase === 'detecting' && s.detector.running && s.obs.bufferActive ? `OBS 실행 횟수 ${launches().length}` : null,
 );
 killPid(game.pid);
-await stage('게임 다시 끔', 40_000, (s) => (s.auto.phase === 'waiting' && !s.detector.running ? s.auto.message : null));
+await stage('게임 다시 끔 — 버퍼도 꺼짐', 40_000, (s) => (s.auto.phase === 'waiting' && !s.detector.running && !s.obs.bufferActive ? s.auto.message : null));
 
 // ---------- 결과 검증 ----------
 const problems = [];
@@ -321,6 +321,16 @@ if (ls.length !== 1) problems.push(`OBS 실행 ${ls.length}번 (기대 1번)`);
 for (const opt of ['--startreplaybuffer', '--disable-shutdown-check']) if (!ls[0]?.args.split(' ').includes(opt)) problems.push(`OBS 실행 옵션 "${ls[0]?.args}"에 ${opt} 없음`);
 if (ls[0] && path.resolve(ls[0].cwd).toLowerCase() !== path.resolve(obsDir).toLowerCase()) problems.push(`OBS 작업 폴더 ${ls[0].cwd}`);
 if (!obsEvents().find((e) => e.ev === 'listening' && e.bufferActive)) problems.push('가짜 OBS 가 리플레이 버퍼 켠 채로 시작하지 않음');
+{
+  // 게임 종료 때 버퍼 끄기: 두 번 꺼야 하고, 첫 번째는 그 전에 요청된 클립 저장이 다 끝난(저장 이벤트) 뒤여야 함
+  const ev = obsEvents();
+  const stops = ev.map((e, i) => (e.ev === 'buffer_stopped' ? i : -1)).filter((i) => i >= 0);
+  if (stops.length !== 2) problems.push(`리플레이 버퍼 끄기 ${stops.length}번 (기대 2번)`);
+  const before = ev.slice(0, stops[0] ?? 0);
+  const saves = before.filter((e) => e.ev === 'save_requested').length;
+  const saved = before.filter((e) => e.ev === 'replay_saved_event').length;
+  if (stops.length && saves !== saved) problems.push(`버퍼를 클립 저장 전에 끔 (저장 요청 ${saves}, 완료 ${saved})`);
+}
 const fight = ended.clips.find((c) => c.engagements > 0);
 if (!/^쇼이치 TK \d+ K \d+ — 이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
 if (!noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망')) problems.push(`알림 내용 "${noti.body}"`);

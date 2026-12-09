@@ -194,6 +194,9 @@ const SIGNAL_TEXT: Record<string, string> = {
   death: '사망',
   teammate_death: '팀원 사망',
   team_fight: '팀원 교전',
+  enemy_visible: '적 보임',
+  teammate_only: '나 없이 팀원 교전',
+  teammate_death_far: '팀원 사망(화면 밖)',
 };
 
 function clipLine(c: Clip): string {
@@ -486,7 +489,7 @@ function setupIpc(): void {
   ipcMain.handle(Invoke.getState, () => state());
   ipcMain.handle(Invoke.connectObs, (_e, url: string, password: string) => connectObs(url, password));
   ipcMain.handle(Invoke.disconnectObs, () => obs.disconnect());
-  ipcMain.handle(Invoke.startBuffer, () => obs.startBuffer());
+  ipcMain.handle(Invoke.startBuffer, () => obs.startBuffer(false));
   ipcMain.handle(Invoke.stopBuffer, async () => {
     // 열린 교전 구간을 먼저 닫고, 대기 중인 클립은 버퍼가 꺼지기 전에 지금까지 분량으로 저장
     await detector.flush();

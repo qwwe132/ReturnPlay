@@ -6,7 +6,8 @@ lumia_detect(= lumia-briefing-room detect, MIT)의 판정 함수를 그대로 �
 
 원본과 다른 점 (실시간이라 생략/단순화):
 - 관전·대기방·코발트 모드·궁극기·미니맵·일차 판독 없음
-- 교전 구간 = 내 배지(badge) 구간만. 팀원 전투 링은 신호로만 기록
+- 교전 구간 = 내 배지(badge) 구간. 내 배지가 꺼져 있어도 팀원 전투 링이 빨갛고 내 화면에 적 체력바가
+  보이면(enemy_bars.py) '팀원 교전' 구간으로 잡는다 (내가 근처에서 쫓아가거나 빠진 장면 — 피드백용)
 - 배지 없이 킬만 난 경우 새 구간을 만들지 않음
 - 교전 배지 판정: 원본은 배지 링 색(주황)으로 보지만, 링 색은 게임에서 바꿀 수 있어
   교전 중 배지 위에 뜨는 칼 두 개(X) 아이콘으로 본다 (swords.py). 원본 색 규칙은 '배지가 보이는지'만 판단.
@@ -30,6 +31,7 @@ from lumia_detect.pvp import DEFAULT_WEIGHTS, score_interval
 from lumia_detect.teammate import combat_slots, dead_slots, new_deaths
 from lumia_detect.types import CombatInterval
 from hud_signals import EXIT_ROI_1080, MIN_INK, ClockStill, ShapeChange, exit_button_score, ink_mask
+from enemy_bars import enemy_teams, read_bars
 from match_state import MatchEvent, MatchTracker
 from swords import HOLD_SEC, SwordModel, badge_patch
 
@@ -46,7 +48,11 @@ DEATH_MIN_SEC = 5.0  # 이보다 짧으면 사망으로 보지 않음
 # 점수는 0: 팀원이 같이 사냥(변이 멧돼지·곰 등)할 때도 링이 빨개진다. 2026-12-08 녹화에서 이 신호만으로 빨강이 된 4건이
 # 모두 사냥이었고, video.mp4 에선 이 신호만으로 잡힌 진짜 교전이 1건뿐이었다 → 신호로만 남겨 클립 정보에 보인다
 TEAM_FIGHT_RATIO = 0.3
-EXTRA_WEIGHTS = {"team_fight": 0.0}
+# 화면에 적 플레이어 체력바(enemy_bars.py)가 이만큼 이상의 샘플에서 보이면 '적 보임' 신호.
+# 2026-12-09 실측: 킬·어시 교전 25/25 에서 보였고 증거 없는 교전(대부분 사냥)은 3/25.
+# 가중치는 사망(0.9)·팀원 사망(0.8)보다 낮게 — 적이 지나가기만 한 사냥도 있을 수 있다
+ENEMY_MIN_SAMPLES = 2
+EXTRA_WEIGHTS = {"team_fight": 0.0, "enemyVisible": 0.7}
 # 구간 샘플 중 이 비율 이상이 대기로비(상단 시계 멈춤)면 그 교전은 내보내지 않는다 (본게임 아님)
 LOBBY_RATIO = 0.5
 CLOCK_SIZE = (76, 22)  # 1080p 시계 ROI 크기 — 다른 해상도면 이 크기로 맞춰 픽셀 수 기준을 유지
@@ -102,6 +108,8 @@ class Sample:
     tk: int | None = None
     dead_teammates: tuple[int, ...] | None = None
     team_combat: bool | None = None
+    enemy_teams: frozenset[str] | None = None  # 내 캐릭터와 같은 화면에 체력바가 보인 적 팀 색 (enemy_bars.PALETTE 키)
+    team_trigger: bool = False  # 내 배지는 꺼져 있지만 팀원 전투 + 적이 보임
     # 숫자 본보기가 없을 때: K/A 칸 글자 모양이 바뀐 시각 (이 샘플에서 확정된 변화)
     k_shape_event: float | None = None
     a_shape_event: float | None = None
@@ -209,6 +217,13 @@ class Engine:
         rings = [p.crop(frame, "team_ring1"), p.crop(frame, "team_ring2")]
         s.dead_teammates = tuple(dead_slots(bars))
         s.team_combat = bool(combat_slots(rings, bars))
+        bars_on_screen = read_bars(frame)
+        # 내 체력바(자신 색)가 같은 화면에 있을 때만 적을 센다 — 카메라만 옮겨 멀리 있는 팀원 교전을 구경하는 장면은
+        # 내가 갈 수 없는 싸움이라 내 교전이 아님 (2026-12-09 사용자 판정 #4). 킬 교전 25개에서 이 조건으로 잃은 것 없음
+        me_on_screen = any(b.team == "self" for b in bars_on_screen)
+        s.enemy_teams = enemy_teams(bars_on_screen) if me_on_screen else frozenset()
+        # 내 배지는 꺼져 있는데 팀원이 싸우고 내 화면에 적이 보임 = 내가 근처에 있는 팀원 교전
+        s.team_trigger = not combat and s.team_combat and bool(s.enemy_teams)
         if self.ka_templates:
             s.k = read_field(text_score(p.crop(frame, "k_value")), self.ka_templates).value
             s.a = read_field(text_score(p.crop(frame, "a_value")), self.ka_templates).value
@@ -264,7 +279,11 @@ class Engine:
 
     def _finalize_ready(self, now: float) -> list[Engagement]:
         samples = list(self.samples)
-        window = [(s.t, s.combat) for s in samples if s.t > self.closed_until]
+        window = [
+            (s.t, None if s.combat is None else (s.combat or s.team_trigger))
+            for s in samples
+            if s.t > self.closed_until
+        ]
         if not window:
             return []
         out: list[Engagement] = []
@@ -275,13 +294,15 @@ class Engine:
             if not closed or now < end + SETTLE_SEC:
                 break
             # 유지로 늘어난 꼬리는 잘라 '마지막으로 칼이 보인 시점'을 구간 끝으로 (원본 의미 유지)
-            seen = [s.t for s in samples if start <= s.t <= end and s.swords]
+            seen = [s.t for s in samples if start <= s.t <= end and (s.swords or s.team_trigger)]
             g = self._score(samples, start, seen[-1] if seen else end)
             # 처리 완료 지점은 자르기 전 끝 (꼬리 샘플이 새 구간으로 다시 잡히지 않게)
             self.closed_until = max(g.end, end)
             if self._is_lobby(samples, start, end):
                 self.lobby_skipped.append(g)  # 대기로비에서 손 푸는 싸움 — 본게임 아님
                 continue
+            if "teammate_only" in g.signals and "enemy_visible" not in g.signals:
+                continue  # 팀원 교전은 적이 충분히 보였을 때만 (한 프레임 잡음 방지)
             out.append(g)
         return out
 
@@ -334,6 +355,11 @@ class Engine:
         in_range = [s for s in samples if start <= s.t <= ext_end and s.team_combat is not None]
         team_ratio = sum(1 for s in in_range if s.team_combat) / len(in_range) if in_range else 0.0
 
+        seen_enemy = [s for s in samples if start <= s.t <= ext_end and s.enemy_teams]
+        enemy_visible = len(seen_enemy) >= ENEMY_MIN_SAMPLES
+        # 팀원 사망은 내 화면에 적이 보였을 때만 점수로 — 적이 안 보이면 팀원이 다른 곳(동물·다른 교전)에서 죽은 것.
+        # 2026-12-09 사용자 판정: '교전 아님' 6개 중 팀원 사망 5개 모두 적 0~1샘플, '교전 맞음'은 적이 보임
+        scored_team_deaths = team_deaths if enemy_visible else 0
         interval = CombatInterval(
             start=start,
             end=ext_end,
@@ -343,7 +369,7 @@ class Engine:
             died=died,
             day_night=None,
             confidence=1.0,
-            teammate_deaths=team_deaths,
+            teammate_deaths=scored_team_deaths,
         )
         pvp = score_interval(interval, self.weights)
         signals = list(pvp.signals)
@@ -355,6 +381,17 @@ class Engine:
         if team_ratio >= TEAM_FIGHT_RATIO:
             signals.append("team_fight")
             score = max(score, self.weights["team_fight"])
+        if team_deaths and not enemy_visible:
+            signals.append("teammate_death_far")  # 기록만 (점수 없음)
+        teams = sorted(frozenset().union(*(s.enemy_teams for s in seen_enemy))) if seen_enemy else []
+        if enemy_visible:
+            signals.append("enemy_visible")
+            score = max(score, self.weights["enemyVisible"])
+        if not any(s.swords for s in samples if start <= s.t <= end):
+            signals.append("teammate_only")  # 내 배지 없이 팀원만 싸운 구간
+        extra: dict = {"enemy_samples": len(seen_enemy), "enemy_teams": teams}
+        if ka_source:
+            extra["ka_source"] = ka_source
         return Engagement(
             start=start,
             end=ext_end,
@@ -368,5 +405,5 @@ class Engine:
             teammate_deaths=team_deaths,
             team_combat_ratio=round(team_ratio, 3),
             counters_available=self.counters_available,
-            extra={"ka_source": ka_source} if ka_source else {},
+            extra=extra,
         )

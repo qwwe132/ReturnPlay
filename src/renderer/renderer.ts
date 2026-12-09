@@ -117,6 +117,7 @@ const el = {
   btnObsPath: $<HTMLButtonElement>('btnObsPath'),
   btnObsAuto: $<HTMLButtonElement>('btnObsAuto'),
   setLogin: $<HTMLInputElement>('setLogin'),
+  setStopBuffer: $<HTMLInputElement>('setStopBuffer'),
   setDir: $('setDir'),
   btnDir: $<HTMLButtonElement>('btnDir'),
   btnSaveSettings: $<HTMLButtonElement>('btnSaveSettings'),
@@ -871,6 +872,7 @@ function renderSettings(): void {
   el.setAutoGame.checked = s.autoGame;
   el.setGame.value = s.gameProcess;
   el.setLogin.checked = s.launchAtLogin;
+  el.setStopBuffer.checked = s.stopBufferOnGameExit;
   renderObsPath();
   el.setDir.textContent = s.outputDir;
   el.setDir.title = s.outputDir;
@@ -1073,6 +1075,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       autoGame: el.setAutoGame.checked,
       gameProcess: el.setGame.value.trim(),
       launchAtLogin: el.setLogin.checked,
+      stopBufferOnGameExit: el.setStopBuffer.checked,
       // 개발용 항목은 개발 버전에서만 바꾼다
       ...(state.dev ? { detectFps: Number(el.setFps.value), pythonPath: el.setPython.value.trim(), detectLog: el.setLog.checked } : {}),
     });
@@ -1090,6 +1093,9 @@ const SIGNAL_LABELS: Record<string, string> = {
   team_kill_delta: '팀 킬',
   teammate_in_combat: '팀원 전투',
   team_fight: '팀원 교전',
+  enemy_visible: '적 보임',
+  teammate_only: '나 없이 팀원 교전',
+  teammate_death_far: '팀원 사망(화면 밖)',
   enemy_rings: '적 표시',
   ultimate_used: '궁극기',
 };

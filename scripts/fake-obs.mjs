@@ -56,6 +56,7 @@ const handlers = {
   },
   StopReplayBuffer: (_d, ws) => {
     bufferActive = false;
+    trace('buffer_stopped');
     event(ws, 'ReplayBufferStateChanged', { outputActive: false, outputState: 'OBS_WEBSOCKET_OUTPUT_STOPPED' });
     return {};
   },
