@@ -12,6 +12,11 @@ export interface ReportMeta {
   profile?: string;
 }
 
+/** 리포트를 남에게 보내도 윈도우 사용자명 등이 드러나지 않게 클립은 파일 이름만 남긴다 */
+export function clipFileName(p: string): string {
+  return p.split(/[\\/]/).pop() ?? p;
+}
+
 interface EngSummary {
   startOffsetSec: number;
   endOffsetSec: number;
@@ -106,7 +111,7 @@ export function buildFeedbackReport(clips: Clip[], games: GameRecord[], meta: Re
       at: local(fb.at),
       atMs: fb.at,
       game: g ? { id: g.id, start: local(g.startAt), endReason: g.endReason } : null,
-      clip: { id: clip.id, file: clip.filePath, start: local(clip.startAt), durationSec: r1(clip.duration), uncertain: isUncertainClip(clip) },
+      clip: { id: clip.id, file: clipFileName(clip.filePath), start: local(clip.startAt), durationSec: r1(clip.duration), uncertain: isUncertainClip(clip) },
       offsetSec: r1((fb.at - clip.startAt) / 1000),
       engagement: tag ? summarize(tag, clip) : null,
       nearby,
