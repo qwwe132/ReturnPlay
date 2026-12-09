@@ -9,3 +9,5 @@ __pycache__/
 review/
 build/
 release/
+# 작업 인계 메모 (로컬 전용)
+HANDOFF.md
