@@ -9,6 +9,8 @@ export interface Settings {
   maxClipSeconds: number;
   hotkey: string;
   outputDir: string;
+  /** 클립 내보내기 때 마지막으로 고른 폴더 (다음 저장 대화 상자의 시작 위치) */
+  lastExportDir?: string;
   /** OBS 연결 시 리플레이 버퍼 자동 시작 */
   autoStartBuffer: boolean;
   /** 트림 성공 후에도 OBS 원본 리플레이 파일을 남길지 (기본: false = 삭제) */
@@ -382,6 +384,8 @@ export interface RendererApi {
   chooseOutputDir(): Promise<string | null>;
   deleteClip(id: string, deleteFile: boolean): Promise<void>;
   revealClip(id: string): Promise<void>;
+  /** 클립 파일을 원본 그대로 다른 곳에 복사. 저장 위치를 묻고, 취소하면 null */
+  exportClip(id: string): Promise<string | null>;
   setClipKept(id: string, kept: boolean): Promise<void>;
   storageInfo(): Promise<StorageInfo>;
   setClipFeedback(id: string, feedback: ClipFeedback[]): Promise<void>;
@@ -427,6 +431,7 @@ export const Invoke = {
   chooseOutputDir: 'settings:choose-dir',
   deleteClip: 'clip:delete',
   revealClip: 'clip:reveal',
+  exportClip: 'clip:export',
   setClipKept: 'clip:set-kept',
   storageInfo: 'storage:info',
   setClipFeedback: 'clip:set-feedback',
