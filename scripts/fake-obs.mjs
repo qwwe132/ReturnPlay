@@ -103,8 +103,9 @@ function send(ws, msg) {
   ws.send(ws.protocol === 'obswebsocket.msgpack' ? encode(msg) : JSON.stringify(msg));
 }
 
-function event(ws, eventType, eventData) {
-  send(ws, { op: 5, d: { eventType, eventIntent: 64, eventData } });
+// 실제 OBS 처럼 이벤트는 연결된 모든 클라이언트에 (e2e 가 따로 붙어 '사용자 조작'을 흉내 낼 때 앱도 받아야 함)
+function event(_ws, eventType, eventData) {
+  for (const c of wss.clients) if (c.readyState === 1) send(c, { op: 5, d: { eventType, eventIntent: 64, eventData } });
 }
 
 const wss = new WebSocketServer({

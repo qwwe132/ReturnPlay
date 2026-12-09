@@ -44,7 +44,10 @@ export class ObsController extends EventEmitter {
       this.rejectAllWaiters(new Error('OBS 연결이 끊어졌습니다'));
     });
     this.obs.on('ReplayBufferStateChanged', ({ outputActive }) => {
-      if (!outputActive) this.bufferStartedByApp = false;
+      if (!outputActive) {
+        this.bufferStartedByApp = false;
+        this.emit('buffer-stopped'); // 누가 껐든 지금까지의 버퍼는 끝 — 다시 켠 버퍼는 새 것
+      }
       this.setStatus({ ...this.status, bufferActive: outputActive });
     });
     this.obs.on('ReplayBufferSaved', ({ savedReplayPath }) => {
@@ -109,6 +112,7 @@ export class ObsController extends EventEmitter {
     if (!this.status.bufferActive) return;
     await this.obs.call('StopReplayBuffer');
     this.bufferStartedByApp = false;
+    this.emit('buffer-stopped');
     this.setStatus({ ...this.status, bufferActive: false });
   }
 

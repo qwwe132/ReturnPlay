@@ -6,6 +6,7 @@
 // 4) 교전 클립이 저장 대기 중일 때 결과 화면("나가기")이 뜨면 → 판 끝 + 대기 클립 즉시 저장 + 이번 판 클립 알림
 // 5) 게임을 끄지 않아도 다음 판이 따로 열린다 (가짜 OBS 가 로비→판→결과 화면을 반복)
 // 6) 게임을 끄면 열린 판은 'exit' 로 닫히고, 다시 켜면 이미 켜진 OBS 에 연결만 한다
+// 7) OBS 를 끄고 게임을 켜면 다시 띄우는데, 사용자가 버퍼를 껐다 켰으면 게임 종료 때 그 버퍼는 안 끈다
 // 사용자 설정·시작 프로그램은 건드리지 않는다 (임시 CLIP_ASSIST_USER_DATA). 프로세스는 PID 로만 종료.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -68,6 +69,30 @@ function obsEvents() {
     .filter(Boolean)
     .map((l) => JSON.parse(l));
 }
+/** 사용자가 OBS 를 직접 조작한 것처럼: 앱과 별개의 WebSocket 클라이언트로 요청을 차례로 보낸다 */
+function obsUserRequests(types) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${OBS_PORT}`, 'obswebsocket.json');
+    const timer = setTimeout(() => (ws.terminate(), reject(new Error('OBS 사용자 요청 시간 초과'))), 10_000);
+    let i = 0;
+    const next = () => {
+      if (i >= types.length) return clearTimeout(timer), ws.close(), resolve();
+      ws.send(JSON.stringify({ op: 6, d: { requestType: types[i], requestId: `user-${i}` } }));
+    };
+    ws.on('error', (e) => (clearTimeout(timer), reject(e)));
+    ws.on('message', (raw) => {
+      const m = JSON.parse(raw.toString());
+      if (m.op === 0) ws.send(JSON.stringify({ op: 1, d: { rpcVersion: 1 } }));
+      else if (m.op === 2) next();
+      else if (m.op === 7) {
+        if (!m.d.requestStatus.result) return clearTimeout(timer), ws.close(), reject(new Error(m.d.requestStatus.comment));
+        i++;
+        setTimeout(next, 500);
+      }
+    });
+  });
+}
+
 const has = (ev) => obsEvents().find((e) => e.ev === ev);
 
 function killAll() {
@@ -314,16 +339,38 @@ await stage('게임 다시 켬 — OBS 재실행 없이 버퍼 다시 켜고 감
 killPid(game.pid);
 await stage('게임 다시 끔 — 버퍼도 꺼짐', 40_000, (s) => (s.auto.phase === 'waiting' && !s.detector.running && !s.obs.bufferActive ? s.auto.message : null));
 
+// 7) 앱이 띄운 OBS 라도 사용자가 버퍼를 껐다 다시 켰으면 그 버퍼는 사용자 것 → 게임 종료 때 끄지 않음
+const cycle3From = obsEvents().length;
+log('가짜 OBS 종료 → 게임 다시 실행 (앱이 OBS 를 새로 띄워야 함)');
+for (const l of launches()) killPid(l.pid);
+await stage('OBS 종료를 앱이 알아챔', 20_000, (s) => (!s.obs.connected ? 'OBS 연결 끊김' : null));
+game = startGame();
+await stage('게임 켬 — 앱이 OBS 를 다시 띄우고 감지 시작', 60_000, (s) =>
+  s.auto.phase === 'detecting' && s.obs.bufferActive && launches().length === 2 ? `OBS 실행 횟수 ${launches().length}` : null,
+);
+log('사용자가 OBS 에서 리플레이 버퍼를 껐다 다시 켬 (다른 WebSocket 클라이언트로)');
+await obsUserRequests(['StopReplayBuffer', 'StartReplayBuffer']);
+await stage('앱이 버퍼 다시 켜짐을 앎', 10_000, (s) => (s.obs.bufferActive ? '버퍼 켜짐' : null));
+killPid(game.pid);
+await stage('게임 끔 — 감지는 멈추지만 사용자가 켠 버퍼는 그대로', 40_000, (s) =>
+  s.auto.phase === 'waiting' && !s.detector.running ? s.auto.message : null,
+);
+await new Promise((r) => setTimeout(r, 3000)); // 버퍼 끄기가 늦게 오는지 잠깐 더 본다
+const cycle3 = obsEvents().slice(cycle3From);
+const cycle3Stops = cycle3.filter((e) => e.ev === 'buffer_stopped').length;
+const after3 = await poll();
+
 // ---------- 결과 검증 ----------
 const problems = [];
 const ls = launches();
-if (ls.length !== 1) problems.push(`OBS 실행 ${ls.length}번 (기대 1번)`);
+if (ls.length !== 2) problems.push(`OBS 실행 ${ls.length}번 (기대 2번: 처음 + 강제 종료 뒤)`);
+if (cycle3Stops !== 1 || !after3.obs.bufferActive) problems.push(`사용자가 다시 켠 버퍼를 게임 종료 때 끔 (버퍼 끄기 ${cycle3Stops}번 — 사용자 1번만 기대, 지금 켜짐 ${after3.obs.bufferActive})`);
 for (const opt of ['--startreplaybuffer', '--disable-shutdown-check']) if (!ls[0]?.args.split(' ').includes(opt)) problems.push(`OBS 실행 옵션 "${ls[0]?.args}"에 ${opt} 없음`);
 if (ls[0] && path.resolve(ls[0].cwd).toLowerCase() !== path.resolve(obsDir).toLowerCase()) problems.push(`OBS 작업 폴더 ${ls[0].cwd}`);
 if (!obsEvents().find((e) => e.ev === 'listening' && e.bufferActive)) problems.push('가짜 OBS 가 리플레이 버퍼 켠 채로 시작하지 않음');
 {
   // 게임 종료 때 버퍼 끄기: 두 번 꺼야 하고, 첫 번째는 그 전에 요청된 클립 저장이 다 끝난(저장 이벤트) 뒤여야 함
-  const ev = obsEvents();
+  const ev = obsEvents().slice(0, cycle3From);
   const stops = ev.map((e, i) => (e.ev === 'buffer_stopped' ? i : -1)).filter((i) => i >= 0);
   if (stops.length !== 2) problems.push(`리플레이 버퍼 끄기 ${stops.length}번 (기대 2번)`);
   const before = ev.slice(0, stops[0] ?? 0);
@@ -351,4 +398,4 @@ if (fin.dev !== !PACKAGED || fin.devMenuVisible !== !PACKAGED) problems.push(`�
 const run = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'], { encoding: 'utf8' });
 if (/electron\.exe/i.test(run.stdout ?? '')) problems.push('시작 프로그램에 electron.exe 가 등록됨');
 if (problems.length) finish(false, problems.join('; '));
-finish(true, `통과${PACKAGED ? ' [설치본]' : ''} — OBS 1번 실행("${ls[0].args}"), 알림 "${noti.title}" / ${noti.body.split('\n')[0]}`);
+finish(true, `통과${PACKAGED ? ' [설치본]' : ''} — OBS 2번 실행("${ls[0].args}"), 알림 "${noti.title}" / ${noti.body.split('\n')[0]}`);
