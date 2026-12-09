@@ -71,7 +71,29 @@
 
         <!-- 가운데: 큰 화면 -->
         <section class="stage">
-          <video id="video" controls preload="metadata"></video>
+          <video id="video" preload="metadata"></video>
+          <!-- 영상 위 조작 (크롬 기본 컨트롤 대신): 재생 막대에 교전·마커 표시 -->
+          <div id="vc" class="vc" hidden>
+            <div id="vcSeek" class="vc-seek">
+              <div class="vc-track">
+                <div id="vcBuffered" class="vc-buffered"></div>
+                <div id="vcFill" class="vc-fill"></div>
+                <div id="vcEngs" class="vc-engs"></div>
+              </div>
+              <div id="vcMarks" class="vc-marks"></div>
+              <div id="vcThumb" class="vc-thumb"></div>
+              <div id="vcHover" class="vc-hover" hidden></div>
+            </div>
+            <div class="vc-row">
+              <button id="vcPlay" class="vc-btn" title="재생/일시정지 (Space)" data-icon="vcPlay"></button>
+              <button id="vcMute" class="vc-btn" title="소리 끄기/켜기 (M)" data-icon="vcVol"></button>
+              <input id="vcVolume" class="vc-volume" type="range" min="0" max="1" step="0.05" value="1" title="음량" />
+              <span id="vcTime" class="vc-time"></span>
+              <span id="vcEngLabel" class="vc-eng-label"></span>
+              <div class="spacer"></div>
+              <button id="vcFull" class="vc-btn" title="전체 화면 (F, 더블클릭)" data-icon="vcFull"></button>
+            </div>
+          </div>
           <div id="emptyPlayer" class="empty">
             <div class="empty-big" data-icon="swords"></div>
             <div>게임을 켜면 교전이 자동으로 저장됩니다</div>
