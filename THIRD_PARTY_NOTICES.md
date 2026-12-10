@@ -1,8 +1,9 @@
 # Third-Party Notices
 
-ReturnPlay itself is released under the MIT License (see [LICENSE](LICENSE)).
+ReturnPlay itself is released under the MIT License (see [LICENSE](LICENSE)),
+except the built-in recorder in `recorder/`, which is GPL-2.0-or-later (see [recorder/LICENSE](recorder/LICENSE)).
 The ReturnPlay **installer** also contains the programs and libraries below. Each one keeps its own license.
-The versions are the ones used for `ReturnPlay-Setup-0.1.0.exe`.
+The versions are the ones used for `ReturnPlay-Setup-0.2.0.exe`.
 
 설치 파일(ReturnPlay-Setup)에 함께 들어가는 프로그램과 라이브러리입니다. 각자의 라이선스를 따릅니다.
 
@@ -57,7 +58,9 @@ GPL-3.0 전문과 빌드 정보는 설치 폴더의 `ffmpeg.exe.LICENSE`, `ffmpe
 
 ## Not bundled
 
-- **OBS Studio** is not included. ReturnPlay talks to the OBS you installed yourself through obs-websocket.
+- The **OBS Studio application** (its UI, `obs64.exe`) is not included — only the libobs parts listed above, for the built-in recorder.
+  In OBS mode, ReturnPlay talks to the OBS you installed yourself through obs-websocket.
+  OBS Studio 프로그램 자체는 들어 있지 않고, 내장 녹화에 필요한 libobs 부분만 위 표처럼 들어 있습니다. OBS 모드에서는 직접 설치한 OBS 를 obs-websocket 으로 씁니다.
 - **Eternal Return** names, character names, game screens, logos and trademarks belong to Nimble Neuron.
   ReturnPlay is an unofficial fan tool and is not affiliated with Nimble Neuron.
   `detector/templates/exit_button.png` is a small mask taken from a game screen (see [LICENSE](LICENSE)).
