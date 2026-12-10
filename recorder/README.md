@@ -22,13 +22,14 @@ powershell -ExecutionPolicy Bypass -File recorder\scripts\build.ps1
 
 | 값 | 동작 |
 |---|---|
-| `auto` (기본) | 게임 캡처 → 창 캡처(WGC) → 모니터 캡처 순. 게임 창이 맨 앞인데 `hook_timeout_sec`(20초) 동안 후킹이 안 되거나, `black_timeout_sec`(10초) 동안 화면이 검으면 다음 방식으로 |
-| `game` | 게임 캡처만 (OBS 기본 설정 그대로, 안티치트 호환 후킹 켬) |
+| `auto` (기본) | 창 캡처(WGC) → 모니터 캡처 순. 게임 창이 맨 앞인데 `black_timeout_sec`(10초) 동안 화면이 검으면 모니터 캡처로. 게임 캡처는 넣지 않음 (아래) |
+| `game` | 게임 캡처만 (OBS 기본 설정 그대로, 안티치트 호환 후킹 켬). `hook_timeout_sec` 는 auto 에 game 을 다시 넣을 때만 쓰임 |
 | `window` | 창 캡처(Windows Graphics Capture)만 — 윈도우 11 은 노란 테두리 없음 |
 | `monitor` | 게임 창이 있는 모니터 캡처만 |
 
-기본값을 창 캡처로 바꾸려면 `src/recorder.h` 의 `capture` 기본값을 `"window"` 로 바꾸거나,
-`src/recorder.cpp` 의 `kAutoCaptureChain` 에서 `"game"` 을 빼면 된다 (창 → 모니터 자동 전환 유지).
+자동에서 게임 캡처를 뺀 이유: 게임 하나에 게임 캡처 후킹은 한 프로그램만 연결된다. 헬퍼가 먼저 후킹하면
+사용자가 같이 켠 OBS 의 게임 캡처가 `init_pipe: failed to start pipe` 로 계속 실패해 OBS 화면이 안 나온다.
+클립 앱은 후킹을 양보하는 쪽이 맞고, 안티치트 걱정도 덜하다. 되돌리려면 `src/recorder.cpp` 의 `kAutoCaptureChain` 앞에 `"game"` 을 넣는다.
 
 ## 오디오 트랙
 

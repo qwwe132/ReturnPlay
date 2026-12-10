@@ -24,8 +24,7 @@
 
 struct RecorderConfig {
 	std::string game_exe = "EternalReturn.exe";
-	// 기본 캡처 방식. 게임사 답변에 따라 창 캡처를 기본으로 바꾸려면 여기를 "window" 로 바꾸거나
-	// recorder.cpp 의 kAutoCaptureChain 에서 "game" 을 빼면 된다.
+	// 기본 캡처 방식. auto 는 창 → 모니터 (recorder.cpp 의 kAutoCaptureChain), 게임 캡처는 "game" 으로 직접 고를 때만.
 	std::string capture = "auto"; // auto | game | window | monitor
 	int hook_timeout_sec = 20;  // auto: 게임 창이 앞에 있는데 이 시간 동안 후킹이 안 되면 다음 방식으로
 	int black_timeout_sec = 10; // auto: 게임 창이 앞에 있는데 이 시간 동안 화면이 검으면 다음 방식으로
