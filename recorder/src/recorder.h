@@ -75,6 +75,8 @@ public:
 	// 메인 스레드에서 0.5초쯤마다 부른다: 게임 창 확인, 후킹 실패·검은 화면이면 캡처 방식 자동 전환
 	void tick();
 	const std::string &capture_active() const { return capture_active_; }
+	// 게임 창이 최소화돼 있음 (전체화면 게임을 알트탭하면 최소화된다). 이때 창·게임 캡처 화면은 마지막 장면에서 멈춰 있다
+	bool game_minimized() const { return game_minimized_; }
 
 	// 0 ~ 1초마다 메인 스레드에서 부른다: 소스별 최대 음량(dB) 을 돌려주고 초기화
 	void take_meters(obs_data_t *d);
@@ -141,6 +143,7 @@ private:
 	// 자동 전환 판단
 	bool game_window_ = false;    // 게임 창이 있음
 	bool game_foreground_ = false; // 게임 창이 맨 앞이고 최소화 안 됨
+	bool game_minimized_ = false;  // 게임 창이 최소화됨 (감지기에 알려 얼어 있는 화면으로 판단하지 않게)
 	std::chrono::steady_clock::time_point fg_since_;     // 게임 창이 앞에 온 뒤로 (이 캡처 방식에서)
 	std::chrono::steady_clock::time_point bright_since_; // 마지막으로 화면이 안 검었던 때
 	bool black_ = false;

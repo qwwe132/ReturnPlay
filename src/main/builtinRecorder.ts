@@ -253,12 +253,17 @@ export class BuiltinRecorder extends EventEmitter {
     _format: 'png' | 'jpg' = 'png',
     quality = -1,
     size?: { width: number; height: number },
-  ): Promise<{ dataUrl: string; sceneName: string }> {
+  ): Promise<{ dataUrl: string; sceneName: string; gameMinimized?: boolean }> {
     if (!this.status.connected) throw new Error('녹화 프로그램이 실행 중이 아닙니다');
     const target = size ?? this.base;
     const r = await this.request('screenshot', { width: target.width, height: target.height, quality: quality < 0 ? 92 : quality });
     const active = this.status.capture?.active;
-    return { dataUrl: String(r.data_url), sceneName: `내장 녹화 (${active ? (CAPTURE_LABEL[active] ?? active) : '캡처'})` };
+    return {
+      dataUrl: String(r.data_url),
+      sceneName: `내장 녹화 (${active ? (CAPTURE_LABEL[active] ?? active) : '캡처'})`,
+      // 게임 창 최소화(전체화면 알트탭) — 이 화면은 마지막 장면에서 멈춰 있다
+      gameMinimized: !!r.game_minimized,
+    };
   }
 
   async saveReplay(): Promise<SavedReplay> {

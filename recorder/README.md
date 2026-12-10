@@ -50,8 +50,8 @@ build\recorder-dist\bin\64bit\returnplay-recorder-console.exe --dir D:\ReplayHel
 
 - 요청 `{"id":1,"cmd":"..."}` → 응답 `{"id":1,"ok":true,...}` 또는 `{"id":1,"ok":false,"error":"..."}`
 - 명령: `configure {config:{...}}` · `start_buffer` · `stop_buffer` · `save`(저장이 끝나면 `path` 와 함께 응답) ·
-  `screenshot {width,height,quality}`(`data_url` = JPEG base64) · `stop_frames` · `meters {interval_ms}` · `status` · `encoders` · `quit`
+  `screenshot {width,height,quality}`(`data_url` = JPEG base64, `game_minimized` = 게임 창 최소화 — 이때 화면은 마지막 장면에서 멈춰 있음) · `stop_frames` · `meters {interval_ms}` · `status` · `encoders` · `quit`
 - 알림: `ready` · `status` · `saved {path}` · `buffer_stopped {code,error}` · `capture {hooked,exe}` ·
   `capture_changed {active,reason}` · `meters {sources}` · `error` · `exit`
-- `status` 의 `capture_mode`(설정값) / `capture_active`(지금 쓰는 방식) / `capture_reason` / `game_window` / `black`
+- `status` 의 `capture_mode`(설정값) / `capture_active`(지금 쓰는 방식) / `capture_reason` / `game_window` / `game_minimized` / `black`
 - stdin 이 닫히면(앱 종료) 정리하고 끝난다.

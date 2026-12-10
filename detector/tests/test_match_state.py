@@ -113,6 +113,41 @@ class MatchTrackerTest(unittest.TestCase):
         self.assertEqual([(e.kind, e.reason) for e in out], [("end", "flush")])
         self.assertFalse(mt.in_match)
 
+    def test_hold_keeps_match_while_minimized(self):
+        """게임 창 최소화(알트탭) 동안 hold: HUD 가 안 보이는 시간이 GONE_SEC 를 넘어도 판이 안 끝난다"""
+        mt = MatchTracker()
+        _, t = feed(mt, 0.0, 60, clock=False)
+        end = t + GONE_SEC * 2
+        while t < end:
+            mt.hold(t)
+            t += STEP
+        # 다시 게임 화면 — 판이 이어진다
+        out, t = feed(mt, t, 10, clock=False)
+        self.assertEqual(out, [])
+        self.assertTrue(mt.in_match)
+
+    def test_hold_does_not_start_match(self):
+        """판 밖에서 hold 는 시작 판단을 이어 세지 않는다 (멈춘 화면으로 판이 시작되지 않게)"""
+        mt = MatchTracker()
+        _, t = feed(mt, 0.0, START_SEC - 5, clock=False)
+        mt.hold(t)
+        out, _ = feed(mt, t + 60, 5, clock=False)
+        self.assertEqual(out, [])
+        self.assertFalse(mt.in_match)
+
+    def test_end_now_from_game_log(self):
+        """게임 로그 로비 복귀: 끝 시각은 마지막 본게임 화면, 열린 판이 없으면 빈 목록"""
+        mt = MatchTracker()
+        self.assertEqual(mt.end_now("game_log"), [])
+        _, t = feed(mt, 0.0, 120, clock=False)
+        last_live = t - STEP
+        mt.hold(t + 30)
+        out = mt.end_now("game_log")
+        self.assertEqual([(e.kind, e.reason) for e in out], [("end", "game_log")])
+        self.assertAlmostEqual(out[0].t, last_live)
+        self.assertFalse(mt.in_match)
+        self.assertEqual(mt.end_now("game_log"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

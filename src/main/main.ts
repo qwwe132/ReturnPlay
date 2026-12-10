@@ -16,7 +16,7 @@ import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
 import { GB, pickStorageVictims } from './storagePolicy';
 import { buildFeedbackReport } from './feedbackReport';
-import { characterFor, readGameLog } from './gameLog';
+import { characterFor, GameLogTail, lobbyReturnAfter, readGameLog, type LogEvent } from './gameLog';
 import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 
@@ -280,6 +280,34 @@ async function endMatch(id: string, endAt: number, reason: string, counts?: { k?
   await cleanupStorage();
   warnLowSpace();
   void ensurePortraits();
+}
+
+/** 판이 열려 있는 동안 게임 로그(Player.log)를 이어 읽어, 판 시작 뒤 로비 복귀가 찍히면 판을 닫는다.
+ *  전체화면 게임을 알트탭해 결과 화면을 안 보면 화면 신호(나가기 버튼·로비 시계·HUD 사라짐)가 하나도 안 와서
+ *  판이 게임을 끌 때까지 열려 있었다 (2026-12-10). 감지기가 닫으면 끝 시각·K·TK 는 평소처럼 마지막 본게임 화면 기준 */
+let logTail: GameLogTail | null = null;
+let logLobby: LogEvent[] = [];
+let logEnding = false;
+async function endMatchFromGameLog(): Promise<void> {
+  const open = store.openGame();
+  if (!open) {
+    logTail = null;
+    logLobby = [];
+    return;
+  }
+  if (logEnding) return;
+  logTail ??= new GameLogTail();
+  logLobby.push(...logTail.read().filter((e) => e.kind === 'lobby'));
+  const at = lobbyReturnAfter(logLobby, open.startAt);
+  if (at == null) return;
+  logEnding = true;
+  try {
+    const ended = await detector.endMatch('game_log');
+    // 감지기가 판을 몰랐거나(재시작 등) 응답하지 않으면 로그 시각으로 직접 닫는다
+    if (!ended && store.openGame()?.id === open.id) await endMatch(open.id, at, 'game_log');
+  } finally {
+    logEnding = false;
+  }
 }
 
 /** 끝난 판마다 실험체 얼굴을 클립에서 잘라 둔다 (앱 시작·판 끝 뒤). 한 번 실패한 판은 이번 실행 동안 다시 안 함 */
@@ -799,6 +827,7 @@ app.whenReady().then(() => {
       void endMatch(open.id, m.t, m.reason, { k: m.k, tk: m.tk });
     }
   });
+  setInterval(() => void endMatchFromGameLog().catch((e) => console.error('[gameLog]', e)), 3000);
   if (shouldDetect()) detector.start();
 
   obs.on('status', (s) => send(Events.obsStatus, s));

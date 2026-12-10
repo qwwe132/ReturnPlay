@@ -6,6 +6,9 @@
   1) 결과 화면·순위표의 "나가기" 버튼 (EXIT_SCORE 이상이 EXIT_CONFIRM 샘플 연속)
   2) 대기로비처럼 시계가 멈춤 (다음 판 대기로비로 바로 들어간 경우)
   3) HUD(배지·시계)가 GONE_SEC 동안 전혀 안 보임 (결과 화면을 놓쳤거나 게임 밖 화면)
+  4) 앱이 게임 로그에서 로비 복귀([LOADING][LOBBY])를 보고 end_now("game_log") 를 부름
+     — 전체화면 게임을 알트탭해 결과 화면을 안 본 경우 화면 신호가 하나도 안 온다
+게임 창이 최소화된 동안은 화면이 마지막 장면에서 멈춰 있어 hold() 로 판을 그대로 둔다 (판 끝은 4나 게임 종료로).
 끝 시각은 마지막으로 본게임 HUD 를 본 때 (결과 화면이 뜬 시각이 아니라 실제 플레이가 끝난 때).
 
 값은 실제 녹화본(video.mp4 한 판, 다른 사람 방송 녹화 여러 판)에서 맞췄다 — README 참고.
@@ -29,7 +32,7 @@ GONE_SEC = 90.0  # 사망 후 부활 대기(25~30초)·관전 전환보다 충�
 class MatchEvent:
     kind: str  # "start" | "end"
     t: float
-    reason: str  # start: "hud" / end: "result" | "lobby" | "hud_gone" | "flush"
+    reason: str  # start: "hud" / end: "result" | "lobby" | "hud_gone" | "game_log" | "flush"
     # end 만: 이 판에서 마지막으로 확정된 HUD K(내 킬)·TK(팀 킬). 숫자 본보기가 없거나 못 읽었으면 None
     k: int | None = None
     tk: int | None = None
@@ -81,6 +84,17 @@ class MatchTracker:
         if self.last_hud is not None and t - self.last_hud >= GONE_SEC:
             return [self._end("hud_gone")]
         return []
+
+    def hold(self, t: float) -> None:
+        """게임 창이 최소화돼 화면을 못 보는 동안: 판을 그대로 둔다 (HUD 사라짐으로 끝내지 않고, 판 시작도 이어 세지 않음)."""
+        if self.in_match:
+            self.last_hud = t
+        self.exit_run = 0
+        self.recent.clear()
+
+    def end_now(self, reason: str) -> list[MatchEvent]:
+        """화면 밖 신호(게임 로그의 로비 복귀)로 열린 판을 닫는다. 열린 판이 없으면 빈 목록."""
+        return [self._end(reason)] if self.in_match else []
 
     def flush(self) -> list[MatchEvent]:
         """감지 중지(게임 종료) 시 열린 판을 닫는다."""

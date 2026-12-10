@@ -14,7 +14,7 @@ const load = async (entry, name) => {
   await build({ entryPoints: [entry], outfile: out, bundle: true, format: 'esm', platform: 'node', logLevel: 'silent' });
   return import(pathToFileURL(out).href);
 };
-const { parseGameLog, characterFor, readGameLog } = await load('src/main/gameLog.ts', 'gamelog.mjs');
+const { parseGameLog, characterFor, readGameLog, lobbyReturnAfter, GameLogTail } = await load('src/main/gameLog.ts', 'gamelog.mjs');
 const { characterName, gameTitle, countsFromEngagements, CHARACTER_NAMES } = await load('src/shared/characters.ts', 'chars.mjs');
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 
@@ -81,6 +81,51 @@ test('로그 폴더에서 Player-prev.log + Player.log 를 함께 읽는다', ()
   writeFileSync(path.join(logDir, 'Player.log'), lines.slice(5).join('\n'));
   assert.equal(readGameLog(logDir).length, events.length);
   assert.deepEqual(readGameLog(path.join(dir, 'none')), []);
+});
+
+// 2026-12-10 연습 모드 판의 실제 줄 (판 시작 접속 → 로비 복귀)
+const PRACTICE = [
+  L('2026-12-10 23:01:40,321', 'LobbyClient:Start:73', '[PROFILE TIME][LOBBY]'),
+  L('2026-12-10 23:03:34,227', 'LoadingView:Show:195', '[PROFILE TIME][LOADING][GAME]'),
+  L('2026-12-10 23:03:40,727', 'GameClient:InitTester:265', '[GameClient] standalone: True, host: localhost:36947, userId: 1, nickname: x'),
+  L('2026-12-10 23:03:44,215', 'ItemGuide:UpdateGuide:54', '[InitGuide] Start Load Guide. CharacterCode(35))'),
+  L('2026-12-10 23:07:50,633', 'LoadingView:Show:136', '[PROFILE TIME][LOADING][LOBBY]'),
+  L('2026-12-10 23:07:59,068', 'LobbyClient:Start:73', '[PROFILE TIME][LOBBY]'),
+].join('\r\n');
+
+test('로비 복귀 로딩([LOADING][LOBBY])만 lobby 로 읽고, 게임 시작 시 로비 진입은 무시', () => {
+  const ev = parseGameLog(PRACTICE);
+  assert.deepEqual(ev.map((e) => e.kind), ['practice', 'pick', 'lobby']);
+  assert.equal(ev[2].t, at('2026-12-10 23:07:50.633'));
+});
+
+test('판 시작 뒤 첫 로비 복귀를 판 끝으로 (판 전 로비 복귀는 무시)', () => {
+  const ev = parseGameLog([L('2026-12-10 22:48:32,596', 'LoadingView:Show:136', '[PROFILE TIME][LOADING][LOBBY]'), PRACTICE].join('\n'));
+  assert.equal(lobbyReturnAfter(ev, at('2026-12-10 23:04:00')), at('2026-12-10 23:07:50.633'));
+  assert.equal(lobbyReturnAfter(ev, at('2026-12-10 23:08:00')), null);
+  // 로비 복귀 기록이 실험체 판단의 접속 기록으로 섞이지 않는다
+  assert.deepEqual(characterFor(ev, at('2026-12-10 23:04:00'), at('2026-12-10 23:07:00')), { code: 35, practice: true });
+});
+
+test('GameLogTail: 새로 붙은 줄만, 줄 중간은 다음 번에, 파일이 줄면 처음부터', () => {
+  const logDir = path.join(dir, 'tail');
+  mkdirSync(logDir, { recursive: true });
+  const file = path.join(logDir, 'Player.log');
+  const lines = PRACTICE.split('\r\n');
+  writeFileSync(file, lines.slice(0, 4).join('\r\n') + '\r\n');
+  const tail = new GameLogTail(file);
+  assert.deepEqual(tail.read().map((e) => e.kind), ['practice', 'pick']);
+  assert.deepEqual(tail.read(), []);
+  // 로비 줄이 반쯤만 써진 상태 → 아직 없음, 마저 써지면 나옴
+  const half = Math.floor(lines[4].length / 2);
+  writeFileSync(file, lines.slice(0, 4).join('\r\n') + '\r\n' + lines[4].slice(0, half));
+  assert.deepEqual(tail.read(), []);
+  writeFileSync(file, lines.join('\r\n') + '\r\n');
+  assert.deepEqual(tail.read().map((e) => e.kind), ['lobby']);
+  // 게임을 다시 켬 → 새 로그(더 작음)
+  writeFileSync(file, lines[4] + '\r\n');
+  assert.deepEqual(tail.read().map((e) => e.kind), ['lobby']);
+  assert.deepEqual(new GameLogTail(path.join(dir, 'none', 'Player.log')).read(), []);
 });
 
 test('실험체 이름: 직접 정한 이름 > 번호별 이름 > 표 > 실험체 #번호', () => {

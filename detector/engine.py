@@ -201,16 +201,7 @@ class Engine:
         s.lobby = self.clock.update(t, clock_crop)
         s.clock_ink = int(ink_mask(clock_crop).sum()) if clock_crop is not None else 0
         s.exit_score = exit_button_score(self.native_crop(frame, "exit_button", EXIT_SIZE))
-        for ev in self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score):
-            if ev.kind == "start":
-                self.match_k, self.match_tk = [], []
-            else:
-                ev.k = final_confirmed_value(self.match_k)
-                ev.tk = final_confirmed_value(self.match_tk)
-                # 판 끝(전멸·우승 결과 화면)은 마지막 교전 몇 초 뒤라 보통 SETTLE_SEC 대기가 안 끝났다.
-                # 다음 push 에서 열린 구간을 바로 닫아, 앱이 판 끝 즉시 저장할 때 마지막 교전도 함께 저장되게 한다
-                self.close_on_match_end = True
-            self.match_events.append(ev)
+        self._apply_match_events(self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score))
         if combat is None:
             # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다
             return s
@@ -243,6 +234,32 @@ class Engine:
             if self.tk_templates:
                 self.match_tk.append((t, s.tk))
         return s
+
+    def _apply_match_events(self, events: list[MatchEvent]) -> None:
+        for ev in events:
+            if ev.kind == "start":
+                self.match_k, self.match_tk = [], []
+            else:
+                ev.k = final_confirmed_value(self.match_k)
+                ev.tk = final_confirmed_value(self.match_tk)
+                # 판 끝(전멸·우승 결과 화면)은 마지막 교전 몇 초 뒤라 보통 SETTLE_SEC 대기가 안 끝났다.
+                # 다음 push 에서 열린 구간을 바로 닫아, 앱이 판 끝 즉시 저장할 때 마지막 교전도 함께 저장되게 한다
+                self.close_on_match_end = True
+            self.match_events.append(ev)
+
+    def hold(self, t: float) -> None:
+        """게임 창이 최소화돼 화면을 못 보는 동안 (main.py 의 idle 메시지)."""
+        self.match.hold(t)
+
+    def end_match(self, reason: str) -> list[Engagement]:
+        """화면 밖 신호로 판 끝 (게임 로그의 로비 복귀). 판 끝 이벤트를 match_events 에 넣고,
+        열린 교전 구간은 지금까지 분량으로 바로 닫아 돌려준다 — 다음 프레임이 언제 올지 모르므로."""
+        events = self.match.end_now(reason)
+        if not events:
+            return []
+        self._apply_match_events(events)
+        self.close_on_match_end = False
+        return self._finalize_ready(now=math.inf) if self.samples else []
 
     def native_crop(self, frame: np.ndarray, name: str, size: tuple[int, int] | None = None) -> np.ndarray | None:
         """기준 크기로 키우지 않은 원래 크기 조각 (없는 ROI 면 None)."""

@@ -5,6 +5,7 @@
 // 3) 화면 기준 판: 대기로비(시계 멈춤)에선 판이 안 열리고, 본게임 시계가 움직이면 판 시작
 // 4) 교전 클립이 저장 대기 중일 때 결과 화면("나가기")이 뜨면 → 판 끝 + 대기 클립 즉시 저장 + 이번 판 클립 알림
 // 5) 게임을 끄지 않아도 다음 판이 따로 열린다 (가짜 OBS 가 로비→판→결과 화면을 반복)
+// 8) 결과 화면을 안 봐도 게임 로그(Player.log)의 로비 복귀 줄로 판이 끝난다
 // 6) 게임을 끄면 열린 판은 'exit' 로 닫히고, 다시 켜면 이미 켜진 OBS 에 연결만 한다
 // 7) OBS 를 끄고 게임을 켜면 다시 띄우는데, 사용자가 버퍼를 껐다 켰으면 게임 종료 때 그 버퍼는 안 끈다
 // 사용자 설정·시작 프로그램은 건드리지 않는다 (임시 CLIP_ASSIST_USER_DATA). 프로세스는 PID 로만 종료.
@@ -349,6 +350,16 @@ game = startGame();
 await stage('게임 켬 — 앱이 OBS 를 다시 띄우고 감지 시작', 60_000, (s) =>
   s.auto.phase === 'detecting' && s.obs.bufferActive && launches().length === 2 ? `OBS 실행 횟수 ${launches().length}` : null,
 );
+// 8) 결과 화면 없이 게임 로그의 로비 복귀만으로 판 끝 (전체화면 알트탭으로 결과 화면을 못 본 경우)
+const logMatchIdx = (await poll()).games.length;
+await stage('판 시작 (게임 로그 판 끝 확인용)', 120_000, (s) =>
+  s.games.length === logMatchIdx + 1 && s.games[logMatchIdx].endAt === null && s.auto.inMatch ? `판 ${s.games.length}개` : null,
+);
+log('가짜 게임 로그에 로비 복귀 줄 추가 (결과 화면은 아직)');
+fs.appendFileSync(path.join(erLogDir, 'Player.log'), `\r\n[INFO][PC][${logTime(Date.now())}][1][LoadingView:Show:136] [PROFILE TIME][LOADING][LOBBY]\r\n`);
+await stage('게임 로그 로비 복귀 → 판 끝', 20_000, (s) =>
+  s.games[logMatchIdx]?.endAt && !s.auto.inMatch ? `끝난 이유 ${s.games[logMatchIdx].endReason}` : null,
+);
 log('사용자가 OBS 에서 리플레이 버퍼를 껐다 다시 켬 (다른 WebSocket 클라이언트로)');
 await obsUserRequests(['StopReplayBuffer', 'StartReplayBuffer']);
 await stage('앱이 버퍼 다시 켜짐을 앎', 10_000, (s) => (s.obs.bufferActive ? '버퍼 켜짐' : null));
@@ -388,6 +399,7 @@ if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 판
 const fin = await poll();
 const reasons = (fin.games ?? []).map((g) => g.endReason);
 if ((fin.games?.length ?? 0) < 2 || fin.games.some((g) => !g.endAt) || reasons[0] !== 'result' || reasons[1] !== 'exit') problems.push(`판 기록 ${JSON.stringify(fin.games)}`);
+if (reasons[logMatchIdx] !== 'game_log') problems.push(`게임 로그로 끝나야 할 판의 끝 이유 ${reasons[logMatchIdx]} (기대 game_log)`);
 if (fin.games?.[0] && fin.games[0].endAt - fin.games[0].startAt > 90_000) problems.push(`첫 판 길이 ${(fin.games[0].endAt - fin.games[0].startAt) / 1000}s — 대기로비까지 판에 들어감`);
 if (!fin.matchCards?.some((t) => /PvP [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
 // 판 제목: 게임 로그의 실험체 + TK/K, "판 01" 같은 번호는 없음

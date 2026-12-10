@@ -73,7 +73,12 @@ export class Recorder extends EventEmitter {
     return this.impl.baseSize();
   }
 
-  captureProgram(format: 'png' | 'jpg' = 'png', quality = -1, size?: { width: number; height: number }): Promise<{ dataUrl: string; sceneName: string }> {
+  /** gameMinimized: 내장 녹화만 — 게임 창이 최소화돼 화면이 마지막 장면에서 멈춰 있음 (OBS 연동은 알 수 없어 없음) */
+  captureProgram(
+    format: 'png' | 'jpg' = 'png',
+    quality = -1,
+    size?: { width: number; height: number },
+  ): Promise<{ dataUrl: string; sceneName: string; gameMinimized?: boolean }> {
     return this.impl.captureProgram(format, quality, size);
   }
 
