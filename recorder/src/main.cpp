@@ -502,7 +502,9 @@ int wmain(int argc, wchar_t **wargv)
 		obs_data_release(d);
 	}
 
-	if (!g_rec.configure(cfg, err)) {
+	// 앱이 띄운 경우(파이프)는 ready 직후 앱이 configure 를 보내므로 여기서 캡처를 미리 만들지 않는다
+	if (!pipe_name.empty()) {
+	} else if (!g_rec.configure(cfg, err)) {
 		ipc::reply_error(-1, "설정 실패: " + err);
 	} else if (autostart) {
 		if (!g_rec.start_buffer(err))

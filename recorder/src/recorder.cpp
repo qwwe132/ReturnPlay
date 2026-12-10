@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <type_traits>
 
 // ---------------------------------------------------------------- 설정
@@ -311,6 +312,18 @@ bool Recorder::configure(const RecorderConfig &cfg, std::string &err)
 	if (buffer_active()) {
 		err = "리플레이 버퍼가 켜져 있는 동안에는 설정을 바꿀 수 없습니다";
 		return false;
+	}
+	// 같은 설정이 다시 오면 (앱이 연결·버퍼 시작 때마다 보냄) 캡처를 다시 만들지 않는다
+	if (scene_) {
+		obs_data_t *a = obs_data_create();
+		obs_data_t *b = obs_data_create();
+		cfg.save(a);
+		cfg_.save(b);
+		bool same = strcmp(obs_data_get_json(a), obs_data_get_json(b)) == 0;
+		obs_data_release(a);
+		obs_data_release(b);
+		if (same)
+			return true;
 	}
 	bool video_changed = cfg.fps != cfg_.fps || cfg.out_width != cfg_.out_width || cfg.out_height != cfg_.out_height;
 	release_pipeline();
