@@ -17,6 +17,7 @@ function defaultSettings(): Settings {
     recorderAdmin: true,
     videoBitrateKbps: 20000,
     recordMic: true,
+    micMono: false,
     recordDiscord: true,
     obsUrl: 'ws://127.0.0.1:4455',
     obsPassword: '',

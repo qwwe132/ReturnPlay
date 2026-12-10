@@ -12,6 +12,8 @@ export interface Settings {
   videoBitrateKbps: number;
   /** 내장 녹화: 마이크·디스코드 트랙 */
   recordMic: boolean;
+  /** 내장 녹화: 마이크를 모노로 (한쪽 입력에만 꽂힌 마이크를 양쪽에서 들리게) */
+  micMono: boolean;
   recordDiscord: boolean;
   obsUrl: string;
   obsPassword: string;

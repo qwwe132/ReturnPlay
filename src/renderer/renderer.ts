@@ -42,6 +42,7 @@ const el = {
   setBitrate: $<HTMLInputElement>('setBitrate'),
   setRecMic: $<HTMLInputElement>('setRecMic'),
   setRecDiscord: $<HTMLInputElement>('setRecDiscord'),
+  setMicMono: $<HTMLInputElement>('setMicMono'),
   btnRecStart: $<HTMLButtonElement>('btnRecStart'),
   recStatusText: $('recStatusText'),
   recMeters: $('recMeters'),
@@ -969,6 +970,7 @@ function renderSettings(): void {
   el.setBitrate.value = String(s.videoBitrateKbps);
   el.setRecMic.checked = s.recordMic;
   el.setRecDiscord.checked = s.recordDiscord;
+  el.setMicMono.checked = s.micMono;
   showRecorderBoxes(s.recorder);
   el.setPre.value = String(s.preSeconds);
   el.setPost.value = String(s.postSeconds);
@@ -1387,6 +1389,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       videoBitrateKbps: Number(el.setBitrate.value),
       recordMic: el.setRecMic.checked,
       recordDiscord: el.setRecDiscord.checked,
+      micMono: el.setMicMono.checked,
       preSeconds: Number(el.setPre.value),
       postSeconds: Number(el.setPost.value),
       maxClipSeconds: Number(el.setMax.value),

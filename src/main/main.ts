@@ -524,6 +524,7 @@ function applySettings(patch: Partial<Settings>): void {
   } else if (
     s.captureMode !== prev.captureMode ||
     s.recordMic !== prev.recordMic ||
+    s.micMono !== prev.micMono ||
     s.recordDiscord !== prev.recordDiscord ||
     s.videoBitrateKbps !== prev.videoBitrateKbps ||
     s.maxClipSeconds !== prev.maxClipSeconds ||

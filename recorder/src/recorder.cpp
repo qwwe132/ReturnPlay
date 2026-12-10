@@ -46,6 +46,7 @@ void RecorderConfig::load(obs_data_t *d)
 	str("desktop_device", desktop_device);
 	flag("mic_audio", mic_audio);
 	str("mic_device", mic_device);
+	flag("mic_mono", mic_mono);
 	flag("game_audio", game_audio);
 	flag("discord_audio", discord_audio);
 	str("discord_exe", discord_exe);
@@ -73,6 +74,7 @@ void RecorderConfig::save(obs_data_t *d) const
 	obs_data_set_string(d, "desktop_device", desktop_device.c_str());
 	obs_data_set_bool(d, "mic_audio", mic_audio);
 	obs_data_set_string(d, "mic_device", mic_device.c_str());
+	obs_data_set_bool(d, "mic_mono", mic_mono);
 	obs_data_set_bool(d, "game_audio", game_audio);
 	obs_data_set_bool(d, "discord_audio", discord_audio);
 	obs_data_set_string(d, "discord_exe", discord_exe.c_str());
@@ -400,8 +402,11 @@ bool Recorder::build_sources(std::string &err)
 		obs_data_t *s = obs_data_create();
 		mic_device_id_ = resolve_mic(cfg_.mic_device, mic_device_name_);
 		obs_data_set_string(s, "device_id", mic_device_id_.c_str());
-		blog(LOG_INFO, "[recorder] 마이크: %s (%s)", mic_device_name_.c_str(), mic_device_id_.c_str());
+		blog(LOG_INFO, "[recorder] 마이크: %s (%s)%s", mic_device_name_.c_str(), mic_device_id_.c_str(), cfg_.mic_mono ? ", 모노" : "");
 		add_audio(2, "wasapi_input_capture", s, (1 << 0) | (1 << 2), 3);
+		// OBS 고급 오디오 속성의 "모노"와 같다: 채널을 섞어 양쪽에 똑같이
+		if (cfg_.mic_mono && audio_[2].source)
+			obs_source_set_flags(audio_[2].source, obs_source_get_flags(audio_[2].source) | OBS_SOURCE_FLAG_FORCE_MONO);
 		obs_data_release(s);
 	}
 	if (cfg_.discord_audio) {

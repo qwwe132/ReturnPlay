@@ -182,6 +182,7 @@
               <label class="check" title="이터널 리턴이 관리자 권한으로 실행되면 녹화 프로그램도 관리자 권한이어야 게임 캡처가 됩니다. 처음 한 번 윈도우 확인 창이 뜨고(작업 스케줄러에 등록), 그 뒤로는 뜨지 않습니다"><input id="setRecAdmin" type="checkbox" /> 관리자 권한으로 녹화 (관리자 권한 게임 캡처에 필요)</label>
               <label>영상 비트레이트 <input id="setBitrate" class="inp tiny" type="number" min="2000" max="100000" step="1000" /> <span class="muted small">kbps (1080p60 권장 20000)</span></label>
               <label class="check"><input id="setRecMic" type="checkbox" /> 마이크 트랙 (윈도우 기본 녹음 장치)</label>
+              <label class="check" title="오디오 인터페이스의 한쪽 입력(예: 1번)에만 마이크를 꽂으면 왼쪽에서만 들립니다. 켜면 양쪽에서 똑같이 들립니다"><input id="setMicMono" type="checkbox" /> 마이크를 모노로 받기</label>
               <label class="check"><input id="setRecDiscord" type="checkbox" /> 디스코드 트랙</label>
               <div class="row">
                 <button id="btnRecStart" class="btn">녹화 프로그램 시작</button>

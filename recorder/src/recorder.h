@@ -45,6 +45,7 @@ struct RecorderConfig {
 	std::string desktop_device = "default";
 	bool mic_audio = true;
 	std::string mic_device = "default";
+	bool mic_mono = false; // 마이크를 모노로 (인터페이스 한쪽 입력에만 꽂힌 마이크가 한쪽에서만 들리는 것 방지)
 	bool game_audio = true;
 	bool discord_audio = true;
 	std::string discord_exe = "Discord.exe";

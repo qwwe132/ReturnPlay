@@ -213,6 +213,7 @@ export class BuiltinRecorder extends EventEmitter {
       buffer_sec: s.maxClipSeconds + 30,
       bitrate_kbps: s.videoBitrateKbps,
       mic_audio: s.recordMic,
+      mic_mono: s.micMono,
       discord_audio: s.recordDiscord,
     };
   }
