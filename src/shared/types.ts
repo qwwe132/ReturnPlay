@@ -400,6 +400,9 @@ export interface RendererApi {
   onClips(cb: (c: ClipView[]) => void): () => void;
   onNotice(cb: (n: Notice) => void): () => void;
   onClipAdded(cb: (c: ClipView) => void): () => void;
+  /** 창의 X 를 눌렀을 때 — 앱 화면에 종료 확인 창을 띄운다 */
+  onConfirmQuit(cb: () => void): () => void;
+  quitApp(): Promise<void>;
   onDetector(cb: (s: DetectorStatus) => void): () => void;
   digitCollection(): Promise<DigitCollection>;
   buildDigitTemplates(labels: Record<number, number | null>): Promise<TemplateBuildResult>;
@@ -418,11 +421,13 @@ export const Events = {
   autoStatus: 'evt:auto-status',
   settings: 'evt:settings',
   games: 'evt:games',
+  confirmQuit: 'evt:confirm-quit',
 } as const;
 
 /** renderer → main invoke 채널 */
 export const Invoke = {
   getState: 'state:get',
+  quitApp: 'app:quit',
   chooseObsPath: 'settings:choose-obs',
   connectObs: 'obs:connect',
   disconnectObs: 'obs:disconnect',

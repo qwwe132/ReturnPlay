@@ -236,6 +236,14 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.7); z-index: 20; display: flex; padding: 24px; }
 .modal[hidden] { display: none; }
 .modal-box { flex: 1; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; min-height: 0; }
+/* 작은 확인 창 (종료 확인 등) — 가운데 */
+.modal.confirm { align-items: center; justify-content: center; z-index: 40; }
+.confirm-box { flex: 0 0 auto; width: 360px; max-width: 100%; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+.confirm-body { padding: 20px 20px 6px; display: flex; flex-direction: column; gap: 8px; }
+.confirm-body b { font-size: 15px; }
+.confirm-body p { margin: 0; font-size: 13px; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 16px 16px; }
+.confirm-actions .btn { min-width: 72px; }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .modal-head .check { display: flex; align-items: center; gap: 4px; font-size: 13px; }
 .roi-stage { position: relative; flex: 1; overflow: auto; padding: 12px; display: flex; justify-content: center; align-items: flex-start; }

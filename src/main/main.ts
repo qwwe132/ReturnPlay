@@ -113,8 +113,14 @@ function showWindow(): void {
 }
 
 let confirmingQuit = false;
+/** 창의 X: 앱 화면(같은 스타일)에 종료 확인 창을 띄운다. 화면이 죽어 있으면 윈도우 기본 확인 창 */
 async function confirmQuit(): Promise<void> {
   if (confirmingQuit || !win) return;
+  if (!win.webContents.isDestroyed() && !win.webContents.isCrashed()) {
+    showWindow();
+    send(Events.confirmQuit, null);
+    return;
+  }
   confirmingQuit = true;
   try {
     const { response } = await dialog.showMessageBox(win, {
@@ -524,6 +530,7 @@ function shouldDetect(): boolean {
 
 function setupIpc(): void {
   ipcMain.handle(Invoke.getState, () => state());
+  ipcMain.handle(Invoke.quitApp, () => quitApp());
   ipcMain.handle(Invoke.connectObs, (_e, url: string, password: string) => connectObs(url, password));
   ipcMain.handle(Invoke.disconnectObs, () => obs.disconnect());
   ipcMain.handle(Invoke.startBuffer, () => obs.startBuffer(false));

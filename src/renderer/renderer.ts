@@ -2057,6 +2057,29 @@ el.clipTitle.addEventListener('click', () => {
   input.select();
 });
 
+// ---------- 종료 확인 (창의 X) ----------
+const quitModal = $('quitModal');
+const quitYes = $<HTMLButtonElement>('quitYes');
+function closeQuitModal(): void {
+  quitModal.hidden = true;
+}
+api.onConfirmQuit(() => {
+  quitModal.hidden = false;
+  quitYes.focus();
+});
+quitYes.addEventListener('click', () => void api.quitApp());
+$('quitNo').addEventListener('click', closeQuitModal);
+quitModal.addEventListener('click', (e) => {
+  if (e.target === quitModal) closeQuitModal(); // 바깥 누르면 취소
+});
+quitModal.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeQuitModal();
+  }
+});
+
 api.onObsStatus(renderObs);
 api.onDetector((s) => state && renderDetector(s));
 api.onAutoStatus((s) => state && renderAuto(s));
