@@ -388,7 +388,7 @@ const fin = await poll();
 const reasons = (fin.games ?? []).map((g) => g.endReason);
 if ((fin.games?.length ?? 0) < 2 || fin.games.some((g) => !g.endAt) || reasons[0] !== 'result' || reasons[1] !== 'exit') problems.push(`판 기록 ${JSON.stringify(fin.games)}`);
 if (fin.games?.[0] && fin.games[0].endAt - fin.games[0].startAt > 90_000) problems.push(`첫 판 길이 ${(fin.games[0].endAt - fin.games[0].startAt) / 1000}s — 대기로비까지 판에 들어감`);
-if (!fin.matchCards?.some((t) => /PvP 교전 [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
+if (!fin.matchCards?.some((t) => /PvP [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
 // 판 제목: 게임 로그의 실험체 + TK/K, "판 01" 같은 번호는 없음
 if (fin.games?.[0]?.character !== 18) problems.push(`실험체 번호 ${fin.games?.[0]?.character} (기대 18)`);
 if (!fin.matchCards?.some((t) => /쇼이치 TK \d+ K \d+/.test(t)) || fin.matchCards.some((t) => /판 \d/.test(t))) problems.push(`판 카드 제목 ${JSON.stringify(fin.matchCards)}`);

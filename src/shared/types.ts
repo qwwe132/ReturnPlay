@@ -79,6 +79,8 @@ export interface GameRecord {
   /** 판 끝 HUD 에서 읽은 내 킬(K)·팀 킬(TK) */
   kills?: number;
   teamKills?: number;
+  /** 판 클립에서 잘라 둔 실험체 얼굴(HUD 초상화) jpg 경로 (portrait.ts) */
+  portrait?: string;
 }
 
 export type AutoPhase = 'off' | 'waiting' | 'launching' | 'connecting' | 'detecting' | 'finishing' | 'error';

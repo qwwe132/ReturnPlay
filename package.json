@@ -15,7 +15,8 @@
     "test:e2e": "npm run build && node scripts/e2e-detect.mjs --canvas 1080 && node scripts/e2e-detect.mjs --canvas 4k && node scripts/e2e-calib.mjs && node scripts/e2e-auto.mjs",
     "build:detector": "detector\\.venv\\Scripts\\python -m PyInstaller detector/detector.spec --noconfirm --distpath build/detector-dist --workpath build/pyi",
     "dist": "npm run build && npm run build:detector && electron-builder --win --x64",
-    "icon": "electron scripts/make-icon.cjs"
+    "icon": "electron scripts/make-icon.cjs",
+    "test:portrait": "node scripts/test-portrait.mjs"
   },
   "dependencies": {
     "ffmpeg-static": "^5.2.0",

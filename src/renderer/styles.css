@@ -110,6 +110,12 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .mcard-ico .ico { width: 24px; height: 24px; }
 .mcard-ico b { font-size: 12px; color: var(--text); }
 .mcard-ico.none { color: #4b4e56; }
+.mcard-ico.face { position: relative; background: none; border-radius: 50%; }
+.mcard-ico.face img { width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--panel-3); box-sizing: border-box; display: block; }
+.mcard-ico.face .mcard-pvp { position: absolute; right: -4px; bottom: -3px; min-width: 12px; text-align: center; font-size: 11px; line-height: 16px; padding: 0 4px; border-radius: 9px; color: #fff; background: var(--accent); border: 2px solid var(--panel-2); }
+.mcard:hover .mcard-ico.face .mcard-pvp { border-color: var(--panel-3); }
+.mcard.sel .mcard-ico.face .mcard-pvp { border-color: #4a4b52; }
+.mcard-ico.face.none .mcard-pvp { background: #4b4e56; }
 .mcard-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12px; }
 .mcard-title { display: flex; align-items: center; gap: 6px; font-size: 15px; }
 .mcard-stat { color: #c3c6cd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -201,6 +207,8 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .icon-btn.on { color: #e8b931; }
 .storage-info { margin-bottom: 6px; }
 .warn-text { color: #e8805a; font-weight: 600; }
+.tl-after { position: absolute; top: 0; bottom: 0; right: 0; background: rgba(23, 24, 27, 0.6); border-left: 2px solid var(--text); pointer-events: none; display: flex; align-items: center; overflow: hidden; }
+.tl-after span { font-size: 11px; color: var(--muted); padding-left: 6px; white-space: nowrap; }
 .tl-eng { position: absolute; top: 3px; height: 8px; background: #8a8d96; border-radius: 1px; pointer-events: none; min-width: 3px; }
 .tl-eng.pvp { background: var(--accent); box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent); }
 .tl-playhead { position: absolute; top: -56px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; display: none; }

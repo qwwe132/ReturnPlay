@@ -57,3 +57,19 @@ export async function trimTail(src: string, dest: string, seconds: number): Prom
     throw new Error(`ffmpeg 트림 실패 (code ${code}): ${tail}`);
   }
 }
+
+/** ffmpeg 를 돌려 stdout 을 통째로 받는다 (작은 이미지 한 장 뽑기용) */
+export function runToBuffer(args: string[]): Promise<{ code: number; stdout: Buffer; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(ffmpegPath(), args, { windowsHide: true });
+    const out: Buffer[] = [];
+    let stderr = '';
+    proc.stdout.on('data', (d: Buffer) => out.push(d));
+    proc.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString();
+      if (stderr.length > 20_000) stderr = stderr.slice(-10_000);
+    });
+    proc.on('error', reject);
+    proc.on('close', (code) => resolve({ code: code ?? -1, stdout: Buffer.concat(out), stderr }));
+  });
+}

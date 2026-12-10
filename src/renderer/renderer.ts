@@ -499,6 +499,28 @@ function openDay(d: string): void {
   else renderAll();
 }
 
+/** "20:07~20:19 (12분)" — 시작 시각과 길이를 헷갈리지 않게 (진행 중이면 "20:07~ 진행 중 (5분)") */
+function matchSpan(m: Match): string {
+  return `${fmtHm(m.startAt)}~${m.live ? '' : fmtHm(m.endAt)} (${m.live ? '진행 중 ' : ''}${fmtMin(m.endAt - m.startAt)})`;
+}
+
+/** 로컬 파일 경로 → file:// URL (드라이브 문자는 그대로, 나머지 조각만 인코딩) */
+function fileUrl(p: string): string {
+  const parts = p.replace(/\\/g, '/').split('/');
+  return 'file:///' + parts.map((x, i) => (i === 0 && /^[A-Za-z]:$/.test(x) ? x : encodeURIComponent(x))).join('/');
+}
+
+/** 판 카드 얼굴: 이 판에서 잘라 둔 초상화, 없으면 같은 실험체의 가장 최근 판 것 */
+function portraitUrl(m: Match): string | null {
+  const g = m.game;
+  if (!g) return null;
+  if (g.portrait) return fileUrl(g.portrait);
+  const same = (x: GameRecord) =>
+    !!x.portrait && (g.characterName ? x.characterName === g.characterName : g.character != null && x.character === g.character && !x.characterName);
+  const other = state.games.filter(same).sort((a, b) => b.startAt - a.startAt)[0];
+  return other?.portrait ? fileUrl(other.portrait) : null;
+}
+
 function renderMatchStrip(): void {
   const list = matches.filter((m) => dayKey(m.startAt) === selectedDay).reverse(); // 최근 판이 왼쪽
   if (!selectedMatch || !matches.some((m) => m.key === selectedMatch)) {
@@ -515,8 +537,21 @@ function renderMatchStrip(): void {
       const unc = uncertainCount(m);
       const pvpClips = m.clips.length - unc;
       const card = h('button', `mcard${m.key === selectedMatch ? ' sel' : ''}${m.live ? ' live' : ''}`);
-      const ico = h('div', `mcard-ico${pvp ? '' : ' none'}`);
-      ico.append(icon('swords'), h('b', undefined, String(pvp)));
+      const face = portraitUrl(m);
+      const ico = h('div', `mcard-ico${pvp ? '' : ' none'}${face ? ' face' : ''}`);
+      if (face) {
+        const img = document.createElement('img');
+        img.src = face;
+        img.alt = '';
+        // 파일이 사라졌으면 칼 아이콘으로
+        img.addEventListener('error', () => {
+          ico.classList.remove('face');
+          img.remove();
+          ico.prepend(icon('swords'));
+        });
+        ico.append(img, h('b', 'mcard-pvp', String(pvp)));
+      } else ico.append(icon('swords'), h('b', undefined, String(pvp)));
+      ico.title = `PvP 교전 ${pvp}`;
       const body = h('div', 'mcard-body');
       const title = h('div', 'mcard-title');
       title.append(h('b', undefined, matchTitle(m)));
@@ -524,9 +559,10 @@ function renderMatchStrip(): void {
       else if (!m.recorded) title.append(h('span', 'muted small', '기록 없음'));
       body.append(
         title,
-        h('span', 'muted', `${fmtHm(m.startAt)} · ${fmtMin(m.endAt - m.startAt)}`),
-        h('span', 'mcard-stat', [pvp ? `PvP 교전 ${pvp}` : 'PvP 교전 없음', `클립 ${pvpClips}`, unc ? `사냥/불확실 ${unc}` : ''].filter(Boolean).join(' · ')),
+        h('span', 'muted', matchSpan(m)),
+        h('span', 'mcard-stat', [pvp ? `PvP ${pvp}` : 'PvP 없음', unc ? `사냥 ${unc}` : ''].filter(Boolean).join(' · ')),
       );
+      body.title = `PvP 교전 ${pvp} · 클립 ${pvpClips}${unc ? ` · 사냥/불확실 클립 ${unc}` : ''}`;
       card.append(ico, body);
       card.title = m.recorded ? '게임 감시로 기록한 판' : '게임 기록 없이 클립 시간으로 묶은 구간';
       card.addEventListener('click', () => selectMatch(m.key));
@@ -600,7 +636,8 @@ function renderTimeline(): void {
   const engs = shownEngs(m);
   const [t0, t1] = tlRange(m);
   const x = (t: number) => Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100));
-  el.tlInfo.textContent = `${fmtHm(t0)} ~ ${m.live ? '진행 중' : fmtHm(m.endAt)} · ${showUncertain ? `교전 ${engs.length}개` : `PvP 교전 ${engs.length}개`}`;
+  const pvpCount = engs.filter((e) => e.tag.score > 0).length;
+  el.tlInfo.textContent = `${matchSpan(m)} · ${showUncertain ? `교전 ${engs.length}개 (PvP ${pvpCount})` : `PvP 교전 ${engs.length}개`}`;
 
   for (const c of clips) {
     const picking = !!pickSel && isUncertainClip(c);
@@ -615,6 +652,15 @@ function renderTimeline(): void {
       loadClip(c, ((e.clientX - r.left) / r.width) * c.duration);
     });
     el.tlSpans.appendChild(b);
+  }
+
+  // 판 끝 뒤(결과 화면·로비)까지 이어진 마지막 클립: 판 끝에 선을 긋고 그 뒤를 흐리게
+  if (m.recorded && !m.live && t1 - m.endAt > 5_000) {
+    const after = h('div', 'tl-after');
+    after.style.left = `${x(m.endAt)}%`;
+    after.title = `판 끝 ${fmtClock(m.endAt)} — 이 뒤는 결과 화면·로비`;
+    if (x(t1) - x(m.endAt) >= 8) after.append(h('span', undefined, '판 끝 뒤'));
+    el.tlSpans.appendChild(after);
   }
 
   // 아이콘은 겹치지 않게 최대 2줄로
