@@ -165,6 +165,7 @@ class Engine:
         # 진행 중인 판의 K·TK 판독값 — 판 끝 이벤트에 마지막 확정값(판 전체 킬 수)을 붙인다
         self.match_k: list[tuple[float, int | None]] = []
         self.match_tk: list[tuple[float, int | None]] = []
+        self.close_on_match_end = False
         self.samples: deque[Sample] = deque()
         self.closed_until = -math.inf
         self.swords_times: deque[float] = deque()
@@ -206,6 +207,9 @@ class Engine:
             else:
                 ev.k = final_confirmed_value(self.match_k)
                 ev.tk = final_confirmed_value(self.match_tk)
+                # 판 끝(전멸·우승 결과 화면)은 마지막 교전 몇 초 뒤라 보통 SETTLE_SEC 대기가 안 끝났다.
+                # 다음 push 에서 열린 구간을 바로 닫아, 앱이 판 끝 즉시 저장할 때 마지막 교전도 함께 저장되게 한다
+                self.close_on_match_end = True
             self.match_events.append(ev)
         if combat is None:
             # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다
@@ -269,6 +273,9 @@ class Engine:
         self.samples.append(sample)
         while self.samples and self.samples[0].t < sample.t - HISTORY_SEC:
             self.samples.popleft()
+        if self.close_on_match_end:
+            self.close_on_match_end = False
+            return self._finalize_ready(now=math.inf)  # 판 끝: 열린 교전을 지금까지 분량으로 닫음 (판 끝 이벤트보다 먼저 나감)
         return self._finalize_ready(now=sample.t)
 
     def flush(self) -> list[Engagement]:

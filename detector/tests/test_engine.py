@@ -232,6 +232,26 @@ class EngineTest(unittest.TestCase):
         self.assertIsNone(e.match_events[1].k)
         self.assertNotIn("k", e.match_events[1].to_json())
 
+    def test_match_end_closes_last_engagement_right_away(self):
+        """전멸·우승: 마지막 교전 몇 초 뒤 결과 화면이 뜨면, 13.5초 대기를 기다리지 않고 판 끝과 같은 프레임에 교전을 내보낸다
+        (앱은 판 끝에 대기 클립을 바로 저장하므로, 교전이 늦게 오면 그 판 클립에 안 들어감)"""
+        e = Engine(PROFILE)
+        clock = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+        frames = [frame(clock=clock(i)) for i in range(60)]
+        frames += [frame(clock=clock(60 + i), combat=True) for i in range(8)]
+        frames += [frame(clock=clock(68 + i), dead=True) for i in range(6)]  # 전멸 3초 뒤
+        frames += [frame(hud=False, exit=True) for _ in range(6)]  # 결과 화면
+        t, seen_end_at, eng_at = 1000.0, None, None
+        for i, f in enumerate(frames):
+            out = e.push(e.analyze(f, t))
+            if out and eng_at is None:
+                eng_at = i
+            if seen_end_at is None and any(m.kind == "end" for m in e.match_events):
+                seen_end_at = i
+            t += 0.5
+        self.assertIsNotNone(seen_end_at)
+        self.assertEqual(eng_at, seen_end_at, "교전이 판 끝 프레임에 같이 나와야 함")
+
     def test_short_dark_flash_is_not_death(self):
         """화면 전환·스킬 연출로 2~3초 어두워지는 건 사망이 아니다 (실제 녹화본 오탐 3건)"""
         e = Engine(PROFILE)
