@@ -84,6 +84,14 @@ export class Detector extends EventEmitter {
     await this.request({ type: 'flush' }, 'flushed', 5000).catch(() => undefined);
   }
 
+  /** 화면 밖 신호(게임 로그의 로비 복귀)로 열린 판을 닫게 한다. 판 끝은 평소처럼 'match' 이벤트로 온다.
+   *  감지기가 판을 닫았으면 true, 열린 판이 없었거나 감지기가 응답할 수 없으면 false */
+  async endMatch(reason: string): Promise<boolean> {
+    if (!this.proc || !this.configuredFor) return false;
+    const r = await this.request({ type: 'end_match', reason }, 'match_ended', 5000).catch(() => null);
+    return !!r?.ended;
+  }
+
   digitCollection(): Promise<DigitCollection> {
     return this.request({ type: 'collect_list' }, 'collect_list');
   }
@@ -264,11 +272,19 @@ export class Detector extends EventEmitter {
     try {
       if (!this.configuredFor) await this.configure();
       const t = Date.now();
-      const { dataUrl } = await this.obs.captureProgram(DETECT_CAPTURE.format, DETECT_CAPTURE.quality, this.captureSize ?? undefined);
+      const { dataUrl, gameMinimized } = await this.obs.captureProgram(DETECT_CAPTURE.format, DETECT_CAPTURE.quality, this.captureSize ?? undefined);
       if (!this.proc) {
         this.inFlight = false;
         return;
       }
+      if (gameMinimized) {
+        // 전체화면 게임을 알트탭해 최소화됨: 화면이 멈춰 있어 판정에 쓰지 않고 판만 유지 (판 끝은 게임 로그·게임 종료로)
+        this.send({ type: 'idle', t });
+        this.inFlight = false;
+        if (!this.status.idle) this.setStatus({ ...this.status, idle: true, fps: 0 });
+        return;
+      }
+      if (this.status.idle) this.setStatus({ ...this.status, idle: false });
       this.send({ type: 'frame', t, image: dataUrl });
       // frame_done 이 안 오면 막히지 않게
       setTimeout(() => {

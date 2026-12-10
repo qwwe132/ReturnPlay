@@ -81,7 +81,7 @@ export interface GameRecord {
   id: string;
   /** 게임 프로세스 이름 (게임 감시 없이 감지만 켰으면 'screen') */
   process: string;
-  /** 판이 끝난 이유: result(결과 화면) / lobby(대기로비 시계) / hud_gone(HUD 사라짐) / exit(게임 종료) */
+  /** 판이 끝난 이유: result(결과 화면) / lobby(대기로비 시계) / hud_gone(HUD 사라짐) / game_log(게임 로그의 로비 복귀) / exit(게임 종료) */
   endReason?: string;
   startAt: number;
   /** 진행 중이면 null */
@@ -155,6 +155,8 @@ export interface DetectorStatus {
   running: boolean;
   /** 프레임을 실제로 넣고 있는지 (OBS 연결 + 버퍼 + 감지 켜짐) */
   feeding: boolean;
+  /** 게임 창이 최소화돼(전체화면 알트탭) 화면 판정을 쉬는 중 */
+  idle?: boolean;
   fps: number;
   countersAvailable: boolean;
   frameSize?: string;

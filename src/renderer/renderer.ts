@@ -1454,6 +1454,7 @@ function renderDetector(s: DetectorStatus): void {
   else if (!s.running && state.settings.autoGame && state.auto?.phase !== 'detecting') chip(el.detStatus, '', '감지 대기', `게임이 켜지면 감지를 시작합니다\n${title}`);
   else if (!s.running) chip(el.detStatus, s.error ? 'err' : 'warn', s.error ? '감지 오류' : '감지 시작 중', title);
   else if (!s.feeding) chip(el.detStatus, '', '감지 대기', `리플레이 버퍼가 꺼져 있습니다\n${title}`);
+  else if (s.idle) chip(el.detStatus, '', '게임 창 내려감', `게임 창이 최소화돼 화면 감지를 쉬는 중입니다. 판 끝은 게임 로그(로비 복귀)로 알아챕니다\n${title}`);
   else {
     const c = s.last?.combat;
     const what = c === true ? '교전 중' : c === false ? '감지 중' : 'HUD 없음';

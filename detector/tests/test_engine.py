@@ -252,6 +252,24 @@ class EngineTest(unittest.TestCase):
         self.assertIsNotNone(seen_end_at)
         self.assertEqual(eng_at, seen_end_at, "교전이 판 끝 프레임에 같이 나와야 함")
 
+    def test_game_log_end_while_minimized_closes_open_engagement(self):
+        """전체화면 알트탭: 교전 직후 게임 창이 최소화(hold)되고 게임 로그로 판 끝 → 열린 교전을 바로 내보내고 판 끝"""
+        e = Engine(PROFILE)
+        clock = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+        frames = [frame(clock=clock(i)) for i in range(60)]
+        frames += [frame(clock=clock(60 + i), combat=True) for i in range(8)]
+        out, t = run(e, frames)
+        self.assertEqual(out, [])  # 아직 SETTLE 대기 중
+        self.assertEqual([m.kind for m in e.match_events], ["start"])
+        e.match_events.clear()
+        for i in range(400):  # 200초 최소화 — HUD 사라짐(90초)으로 끝나면 안 됨
+            e.hold(t + i * 0.5)
+        self.assertTrue(e.match.in_match)
+        engs = e.end_match("game_log")
+        self.assertEqual(len(engs), 1)
+        self.assertEqual([(m.kind, m.reason) for m in e.match_events], [("end", "game_log")])
+        self.assertEqual(e.end_match("game_log"), [])  # 두 번째는 아무것도 안 함
+
     def test_short_dark_flash_is_not_death(self):
         """화면 전환·스킬 연출로 2~3초 어두워지는 건 사망이 아니다 (실제 녹화본 오탐 3건)"""
         e = Engine(PROFILE)

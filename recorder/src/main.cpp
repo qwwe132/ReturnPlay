@@ -249,6 +249,8 @@ static void service_shots()
 				obs_data_t *d = obs_data_create();
 				obs_data_set_int(d, "width", s.w);
 				obs_data_set_int(d, "height", s.h);
+				// 최소화된 게임 창의 화면은 마지막 장면에서 멈춰 있다 — 앱이 이 프레임을 감지에 쓰지 않게 알린다
+				obs_data_set_bool(d, "game_minimized", g_rec.game_minimized());
 				if (s.cli) {
 					// 명령줄: 파일로 저장하고 경로만 보여 준다
 					std::string path = g_rec.config().output_dir + "/screenshot.jpg";

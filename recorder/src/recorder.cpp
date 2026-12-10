@@ -679,6 +679,7 @@ void Recorder::fill_status(obs_data_t *d) const
 	obs_data_set_string(d, "capture_active", capture_active_.c_str()); // 지금 쓰는 방식 game|window|monitor
 	obs_data_set_string(d, "capture_reason", capture_reason_.c_str());
 	obs_data_set_bool(d, "game_window", game_window_);
+	obs_data_set_bool(d, "game_minimized", game_minimized_);
 	obs_data_set_bool(d, "black", black_);
 	obs_data_set_string(d, "mic_device_name", mic_device_name_.c_str());
 	obs_data_set_string(d, "hooked_exe", hooked_exe_.c_str());
@@ -926,6 +927,10 @@ void Recorder::tick()
 	HWND hwnd = find_window_by_exe(cfg_.game_exe);
 	bool fg = hwnd && !IsIconic(hwnd) && (!cfg_.require_foreground || GetForegroundWindow() == hwnd);
 	game_window_ = hwnd != nullptr;
+	bool minimized = hwnd && IsIconic(hwnd);
+	if (minimized != game_minimized_)
+		blog(LOG_INFO, "[recorder] 게임 창 최소화: %s", minimized ? "예" : "아니오");
+	game_minimized_ = minimized;
 	if (hwnd != last_hwnd_) {
 		wchar_t cls[128] = {};
 		if (hwnd)

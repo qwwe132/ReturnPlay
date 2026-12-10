@@ -4,6 +4,8 @@ Electron 이 stdin 으로 JSON 한 줄씩 보낸다:
   {"type":"config","rois":{...},"reference":{...}|null,"dataDir":"...","collect":true}
   {"type":"frame","t":<epoch ms>,"image":"<base64 png/jpg>"}
   {"type":"flush"}                                  # 감지 중지: 열린 교전 구간 마감
+  {"type":"idle","t":<epoch ms>}                    # 게임 창 최소화: 화면 없이 시각만 (판 유지)
+  {"type":"end_match","reason":"game_log"}          # 게임 로그 로비 복귀: 열린 판 끝 → match_ended {ended}
   {"type":"collect_list"}
   {"type":"build_templates","labels":{"<clusterId>": 0~9 | -1 | null}}
   {"type":"collect_reset"}
@@ -193,6 +195,16 @@ class Sidecar:
             if self.collector:
                 self.collector.save()
             emit({"type": "flushed"})
+        elif kind == "idle":
+            if self.engine:
+                self.engine.hold(float(msg["t"]) / 1000.0)
+        elif kind == "end_match":
+            engagements = self.engine.end_match(str(msg.get("reason") or "game_log")) if self.engine else []
+            for e in engagements:  # 교전을 판 끝 이벤트보다 먼저 보내 앱이 이 판 클립으로 저장하게
+                emit({"type": "engagement", **e.to_json()})
+            ended = bool(self.engine and self.engine.match_events)
+            self.report_match()
+            emit({"type": "match_ended", "ended": ended})
         elif kind == "collect_list":
             emit({"type": "collect_list", **(self.collector.listing() if self.collector else {"clusters": [], "templates": {"digits": [], "complete": False}})})
         elif kind == "build_templates":
