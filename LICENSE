@@ -21,6 +21,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
+Exception: recorder/ (GPL-2.0-or-later)
+================================================================================
+
+The MIT License above does not cover the recorder/ folder. The built-in
+recorder (returnplay-recorder.exe) links to libobs from OBS Studio and is
+licensed under the GNU General Public License v2 or later — full text in
+recorder/LICENSE. The ReturnPlay app (MIT) only starts it as a separate
+process and talks to it over a pipe.
+
+================================================================================
 Third-party code included in this repository
 ================================================================================
 
@@ -81,13 +91,16 @@ in-game "나가기" (Exit) button text, taken from an Eternal Return game screen
 so the detector can recognise the result screen. It is Nimble Neuron's work and
 is not covered by the licenses above.
 
-Software bundled with the ReturnPlay installer (Electron, FFmpeg, OpenCV, NumPy,
-Python and others) is listed with its licenses in THIRD_PARTY_NOTICES.md.
+Software bundled with the ReturnPlay installer (OBS Studio libobs, Electron,
+FFmpeg, OpenCV, NumPy, Python and others) is listed with its licenses in
+THIRD_PARTY_NOTICES.md.
 
-이 라이선스는 이 저장소의 소스 코드에만 적용됩니다. ReturnPlay 는 비공식 팬 도구이며
+이 라이선스는 이 저장소의 소스 코드에만 적용됩니다. 단, recorder/ 폴더(내장 녹화 프로그램,
+OBS Studio 의 libobs 사용)는 MIT 가 아니라 GPL-2.0 이상이며 전문은 recorder/LICENSE 에 있습니다.
+ReturnPlay 는 비공식 팬 도구이며
 님블뉴런과 관계가 없습니다. 이터널 리턴의 이름·실험체·게임 화면·로고·상표 등은
 님블뉴런의 저작물로 이 라이선스의 대상이 아닙니다.
 detector/templates/exit_button.png 는 결과 화면을 알아보려고 게임 화면의 "나가기" 글자를
 흑백으로 따 온 작은 이미지로, 님블뉴런의 저작물이며 위 라이선스의 대상이 아닙니다.
-설치 파일에 함께 들어가는 프로그램(Electron, FFmpeg, OpenCV, NumPy, Python 등)의
+설치 파일에 함께 들어가는 프로그램(OBS Studio 의 libobs, Electron, FFmpeg, OpenCV, NumPy, Python 등)의
 라이선스는 THIRD_PARTY_NOTICES.md 에 있습니다.
