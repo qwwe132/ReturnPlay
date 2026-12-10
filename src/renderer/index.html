@@ -174,6 +174,41 @@
         </div>
         <div class="settings-body">
           <section>
+            <h3>녹화</h3>
+            <label>녹화 방식
+              <select id="setRecorder" class="inp narrow">
+                <option value="builtin">내장 녹화</option>
+                <option value="obs">OBS 연결</option>
+              </select>
+            </label>
+            <div id="builtinBox">
+              <p class="hint">내장 녹화는 OBS 를 설치하지 않아도 됩니다. OBS 연결은 직접 쓰는 OBS 의 리플레이 버퍼를 씁니다.</p>
+              <label title="자동: 게임 캡처가 안 되거나 검은 화면이면 창 캡처, 그다음 모니터 캡처로 바꿉니다">화면 캡처
+                <select id="setCapture" class="inp narrow">
+                  <option value="auto">자동</option>
+                  <option value="game">게임 캡처</option>
+                  <option value="window">창 캡처</option>
+                  <option value="monitor">모니터 캡처</option>
+                </select>
+              </label>
+              <label class="check" title="이터널 리턴이 관리자 권한으로 실행되면 녹화 프로그램도 관리자 권한이어야 게임 캡처가 됩니다. 처음 한 번 윈도우 확인 창이 뜨고(작업 스케줄러에 등록), 그 뒤로는 뜨지 않습니다"><input id="setRecAdmin" type="checkbox" /> 관리자 권한으로 녹화 (관리자 권한 게임 캡처에 필요)</label>
+              <label>영상 비트레이트 <input id="setBitrate" class="inp tiny" type="number" min="2000" max="100000" step="1000" /> <span class="muted small">kbps (1080p60 권장 20000)</span></label>
+              <label class="check"><input id="setRecMic" type="checkbox" /> 마이크 트랙 (윈도우 기본 녹음 장치)</label>
+              <label class="check" title="오디오 인터페이스의 한쪽 입력(예: 1번)에만 마이크를 꽂으면 왼쪽에서만 들립니다. 켜면 양쪽에서 똑같이 들립니다"><input id="setMicMono" type="checkbox" /> 마이크를 모노로 받기</label>
+              <label class="check"><input id="setRecDiscord" type="checkbox" /> 디스코드 트랙</label>
+              <div class="row">
+                <button id="btnRecStart" class="btn">녹화 프로그램 시작</button>
+                <span id="recStatusText" class="muted"></span>
+              </div>
+              <div id="recMeters" class="muted small"></div>
+              <p class="hint">오디오 트랙: 1 전체 · 2 게임 · 3 마이크 · 4 디스코드. 녹화 프로그램은 OBS Studio(libobs, GPL)를 써서 만들었습니다.</p>
+            </div>
+            <div class="row">
+              <button id="btnBuffer" class="btn" disabled>리플레이 버퍼 시작</button>
+              <label class="check"><input id="setAuto" type="checkbox" /> 연결 시 리플레이 버퍼 자동 시작</label>
+            </div>
+          </section>
+          <section id="obsSection">
             <h3>OBS 연결</h3>
             <div class="row">
               <input id="obsUrl" class="inp" placeholder="ws://127.0.0.1:4455" spellcheck="false" />
@@ -181,16 +216,12 @@
               <button id="btnConnect" class="btn">연결</button>
               <span id="obsStatusText" class="muted"></span>
             </div>
-            <div class="row">
-              <button id="btnBuffer" class="btn" disabled>리플레이 버퍼 시작</button>
-              <label class="check"><input id="setAuto" type="checkbox" /> 연결 시 리플레이 버퍼 자동 시작</label>
-            </div>
             <label>OBS 실행 파일 <span id="setObsPath" class="path"></span> <button id="btnObsPath" class="btn small">지정</button> <button id="btnObsAuto" class="btn small">자동</button></label>
             <p class="hint">OBS → 도구 → WebSocket 서버 설정에서 서버를 켜고, 설정 → 출력 → 리플레이 버퍼의 최대 리플레이 시간을 "최대 클립 길이" 이상(예: 120초)으로 두세요.</p>
           </section>
           <section>
             <h3>게임</h3>
-            <label class="check"><input id="setAutoGame" type="checkbox" /> 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 이번 판 클립 알림</label>
+            <label class="check"><input id="setAutoGame" type="checkbox" /> 게임이 켜지면 녹화(OBS 연결 또는 내장 녹화)·감지 시작, 꺼지면 감지 중지 + 이번 판 클립 알림</label>
             <label>게임 프로세스 <input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></label>
             <label class="check" title="OBS 나 버퍼 버튼으로 직접 켜 둔 버퍼는 끄지 않습니다"><input id="setStopBuffer" type="checkbox" /> 게임이 꺼지면 리플레이 버퍼 끄기 (앱이 켠 버퍼만, 클립 저장 후)</label>
             <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
@@ -202,7 +233,7 @@
             <label>최대 클립 길이(초) <input id="setMax" class="inp tiny" type="number" min="10" /></label>
             <label>마커 단축키 <input id="setHotkey" class="inp narrow" placeholder="F9" /></label>
             <label>저장 폴더 <span id="setDir" class="path"></span> <button id="btnDir" class="btn small">변경</button></label>
-            <label class="check"><input id="setKeepSource" type="checkbox" /> OBS 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
+            <label class="check"><input id="setKeepSource" type="checkbox" /> 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
             <label title="PvP 점수가 0이고 F9 마커도 없는 클립(동물 사냥 등). 판이 끝날 때 정리합니다">사냥/불확실 클립 최대 개수 <input id="setKeepCount" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한, 넘으면 오래된 것부터 휴지통</span></label>
             <label>사냥/불확실 클립 보관 일수 <input id="setKeepDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한</span></label>
           </section>

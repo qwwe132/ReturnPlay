@@ -16,6 +16,7 @@ The versions are the ones used for `ReturnPlay-Setup-0.1.0.exe`.
 
 | Component | Version | License | License text in the installed app |
 |---|---|---|---|
+| [OBS Studio](https://obsproject.com/) (libobs, win-capture, win-wasapi, obs-ffmpeg, obs-nvenc, obs-x264, obs-qsv11 and their FFmpeg/x264 DLLs) — used by the built-in recorder `recorder/` | 33.0.3 (unmodified official Windows release) | **GPL-2.0-or-later** | `resources/recorder/LICENSE.obs-studio.txt`, `resources/recorder/LICENSE.txt`, `resources/recorder/SOURCE.txt` |
 | [Electron](https://www.electronjs.org/) | 33.4.11 | MIT | `LICENSE.electron.txt` |
 | [Chromium](https://www.chromium.org/) (part of Electron) | — | BSD-3-Clause and others | `LICENSES.chromium.html` |
 | [FFmpeg](https://ffmpeg.org/) via [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) 5.3.0 | 6.1.1 (gyan.dev essentials build) | **GPL-3.0** (binary) / ffmpeg-static package: GPL-3.0-or-later | `resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe.LICENSE`, build info in `ffmpeg.exe.README` |
@@ -25,6 +26,21 @@ The versions are the ones used for `ReturnPlay-Setup-0.1.0.exe`.
 | [NumPy](https://numpy.org/) | 2.5.5 | BSD-3-Clause (bundled parts: see file) | `resources/detector/_internal/numpy-*.dist-info/licenses/` |
 | [Python](https://www.python.org/) runtime | 3.14.0 | PSF License | https://docs.python.org/3/license.html |
 | [PyInstaller](https://pyinstaller.org/) bootloader | 6.22.3 | GPL-2.0-or-later **with the bootloader exception** (allows distributing programs built with it under any license) | https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt |
+
+### Built-in recorder — OBS Studio / libobs (GPL-2.0-or-later)
+
+The built-in recorder (`resources/recorder/bin/64bit/returnplay-recorder.exe`) is a separate program that links to libobs.
+It is licensed under the GNU General Public License v2 or later; its source code is the `recorder/` folder of this repository
+(https://github.com/qwwe132/ReturnPlay/tree/main/recorder). The ReturnPlay app itself (MIT) only starts it and talks to it over a pipe.
+
+- OBS Studio files (`obs.dll`, `core/*`, `data/*`, FFmpeg/x264 DLLs, game-capture hook files) are copied **unmodified** from the official
+  OBS Studio 33.0.3 Windows release: https://github.com/obsproject/obs-studio/releases/tag/33.0.3
+- Source code of that exact version: https://github.com/obsproject/obs-studio/tree/33.0.3
+  (FFmpeg/x264 sources used by that release: https://github.com/obsproject/obs-deps)
+- Full license text: `resources/recorder/LICENSE.txt` (GPL-2.0) and `resources/recorder/LICENSE.obs-studio.txt`
+
+내장 녹화 프로그램은 OBS Studio(libobs)를 이용한 별도 프로그램이며 GPL-2.0 이상을 따릅니다. 소스는 이 저장소의 `recorder/` 폴더,
+OBS 파일은 공식 33.0.3 배포판을 수정 없이 그대로 넣었고 소스는 위 주소에 있습니다. 앱 본체(MIT)는 이 프로그램을 실행하고 파이프로 통신만 합니다.
 
 ### FFmpeg (GPL-3.0)
 

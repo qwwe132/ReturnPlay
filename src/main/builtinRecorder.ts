@@ -1,0 +1,409 @@
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { ObsStatus, Settings } from '../shared/types';
+import { helperArgs, pipeName, TaskElevation } from './elevation';
+import type { SavedReplay } from './obs';
+import { parseNames } from './processWatch';
+
+interface Options {
+  /** returnplay-recorder.exe 경로 */
+  helperExe: () => string;
+  settings: () => Settings;
+  /** 헬퍼가 리플레이 원본을 저장할 폴더 (클립으로 자른 뒤 지움) */
+  rawDir: () => string;
+  /** 작업 스케줄러 등록 기록 파일 */
+  taskRecordFile: string;
+}
+
+interface Waiter {
+  resolve: (msg: HelperMsg) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+type HelperMsg = Record<string, unknown> & { id?: number; ok?: boolean; error?: string; event?: string };
+
+const CONNECT_TIMEOUT_MS = 20_000;
+const REQUEST_TIMEOUT_MS = 15_000;
+const SAVE_TIMEOUT_MS = 20_000;
+
+const CAPTURE_LABEL: Record<string, string> = { game: '게임 캡처', window: '창 캡처', monitor: '모니터 캡처' };
+
+/**
+ * 내장 녹화 — libobs 를 넣은 별도 프로그램(recorder/, returnplay-recorder.exe)을 띄우고 조종한다.
+ * ObsController 와 같은 모양(status, startBuffer, saveReplay, captureProgram …)이라 Recorder 가 둘 중 하나를 쓴다.
+ *
+ * 통신: 앱이 이름 있는 파이프 두 개(-in: 앱→헬퍼, -out: 헬퍼→앱)를 만들고 헬퍼가 붙는다. 한 줄 JSON.
+ * 관리자 실행(설정 recorderAdmin)이면 작업 스케줄러로 띄운다 (elevation.ts).
+ *
+ * 이벤트: 'status' (ObsStatus), 'buffer-stopped', 'notice' ({level, message})
+ */
+export class BuiltinRecorder extends EventEmitter {
+  status: ObsStatus = { connected: false, connecting: false, bufferActive: false, backend: 'builtin' };
+  bufferStartedByApp = false;
+
+  private readonly elevation: TaskElevation;
+  private servers: net.Server[] = [];
+  private toHelper: net.Socket | null = null;
+  private fromHelper: net.Socket | null = null;
+  private nextId = 1;
+  private waiters = new Map<number, Waiter>();
+  private eventWaiters: { name: string; resolve: (m: HelperMsg) => void }[] = [];
+  private connecting: Promise<ObsStatus> | null = null;
+  private closing = false;
+  private base = { width: 1920, height: 1080 };
+  private lastMeterEmit = 0;
+  private restartTimes: number[] = [];
+
+  constructor(private readonly opts: Options) {
+    super();
+    this.elevation = new TaskElevation(opts.taskRecordFile);
+  }
+
+  // ---------- 연결 ----------
+
+  /** 헬퍼를 띄우고 연결·설정까지 */
+  connect(): Promise<ObsStatus> {
+    if (this.status.connected) return Promise.resolve(this.status);
+    if (!this.connecting) this.connecting = this.doConnect().finally(() => (this.connecting = null));
+    return this.connecting;
+  }
+
+  private async doConnect(): Promise<ObsStatus> {
+    this.closing = false;
+    this.setStatus({ connected: false, connecting: true, bufferActive: false, backend: 'builtin' });
+    try {
+      const exe = this.opts.helperExe();
+      if (!fs.existsSync(exe)) throw new Error(`녹화 프로그램을 찾지 못했습니다: ${exe}`);
+      // 헬퍼는 파이프를 만든 프로그램이 이 실행 파일인지 확인한다 (정션·심볼릭 링크를 풀어 실제 경로로)
+      const serverExe = fs.realpathSync.native(process.execPath);
+      const args = helperArgs(serverExe);
+
+      const accepted = this.listen(pipeName());
+      const ready = this.waitEvent('ready', CONNECT_TIMEOUT_MS);
+      // 아래에서 기다리기 전에 실패해도 처리 안 된 거부로 남지 않게
+      accepted.catch(() => undefined);
+      ready.catch(() => undefined);
+      let launched = false;
+      if (this.opts.settings().recorderAdmin) {
+        try {
+          if (!(await this.elevation.isRegistered(exe, args))) {
+            this.notice('info', '관리자 권한 녹화를 처음 설정합니다 — 윈도우 확인 창에서 "예"를 눌러 주세요');
+            await this.elevation.register(exe, args);
+          }
+          await this.elevation.run();
+          launched = true;
+        } catch (e) {
+          this.notice('error', `관리자 권한으로 실행하지 못해 일반 권한으로 실행합니다 (관리자 권한 게임은 게임 캡처가 안 될 수 있음): ${(e as Error).message}`);
+        }
+      }
+      if (!launched) {
+        const child = spawn(exe, args, { cwd: path.dirname(exe), windowsHide: true, stdio: 'ignore', detached: false });
+        child.on('error', (e) => this.notice('error', `녹화 프로그램 실행 실패: ${e.message}`));
+        child.unref();
+      }
+
+      await withTimeout(accepted, CONNECT_TIMEOUT_MS, '녹화 프로그램이 연결하지 않았습니다');
+      const r = await ready;
+      await this.request('configure', { config: this.helperConfig() });
+      this.setStatus({
+        ...this.status,
+        connected: true,
+        connecting: false,
+        error: undefined,
+        obsVersion: `내장 (libobs ${String(r.obs_version ?? '')})`,
+        elevated: !!r.elevated,
+      });
+    } catch (e) {
+      this.teardown();
+      this.setStatus({ connected: false, connecting: false, bufferActive: false, backend: 'builtin', error: (e as Error).message });
+    }
+    return this.status;
+  }
+
+  /** 파이프 두 개를 열고 헬퍼가 둘 다 붙으면 resolve */
+  private listen(name: string): Promise<void> {
+    this.teardown();
+    const base = `\\\\.\\pipe\\${name}`;
+    let inOk = false;
+    let outOk = false;
+    return new Promise<void>((resolve, reject) => {
+      const done = () => inOk && outOk && resolve();
+      const inSrv = net.createServer((sock) => {
+        if (this.toHelper) return sock.destroy(); // 하나만
+        this.toHelper = sock;
+        sock.on('error', () => undefined);
+        inOk = true;
+        done();
+      });
+      const outSrv = net.createServer((sock) => {
+        if (this.fromHelper) return sock.destroy();
+        this.fromHelper = sock;
+        sock.on('error', () => undefined);
+        sock.on('close', () => this.onHelperClosed(sock));
+        readline.createInterface({ input: sock }).on('line', (line) => this.onLine(line));
+        outOk = true;
+        done();
+      });
+      for (const srv of [inSrv, outSrv]) srv.on('error', (e) => reject(new Error(`파이프를 만들지 못했습니다: ${e.message}`)));
+      inSrv.listen(`${base}-in`);
+      outSrv.listen(`${base}-out`);
+      this.servers = [inSrv, outSrv];
+    });
+  }
+
+  private teardown(): void {
+    this.toHelper?.destroy();
+    this.fromHelper?.destroy();
+    this.toHelper = null;
+    this.fromHelper = null;
+    for (const s of this.servers) s.close();
+    this.servers = [];
+  }
+
+  async disconnect(): Promise<void> {
+    this.closing = true;
+    if (this.toHelper) await this.request('quit', {}, 3000).catch(() => undefined);
+    this.teardown();
+    this.rejectAll(new Error('녹화 프로그램을 껐습니다'));
+    this.bufferStartedByApp = false;
+    const wasActive = this.status.bufferActive;
+    this.setStatus({ connected: false, connecting: false, bufferActive: false, backend: 'builtin' });
+    if (wasActive) this.emit('buffer-stopped');
+  }
+
+  private onHelperClosed(sock: net.Socket): void {
+    if (sock !== this.fromHelper) return;
+    const wasActive = this.status.bufferActive;
+    const byApp = this.bufferStartedByApp;
+    this.teardown();
+    this.rejectAll(new Error('녹화 프로그램이 종료되었습니다'));
+    this.bufferStartedByApp = false;
+    if (this.closing) return;
+    this.setStatus({ connected: false, connecting: false, bufferActive: false, backend: 'builtin', error: '녹화 프로그램이 예기치 않게 종료되었습니다' });
+    if (wasActive) this.emit('buffer-stopped');
+    // 녹화 중에 죽었으면 다시 띄운다 (1분에 3번까지)
+    const now = Date.now();
+    this.restartTimes = this.restartTimes.filter((t) => now - t < 60_000);
+    if (wasActive && this.restartTimes.length < 3) {
+      this.restartTimes.push(now);
+      this.notice('error', '녹화 프로그램이 종료되어 다시 시작합니다');
+      setTimeout(() => {
+        void this.connect().then((st) => (st.connected ? this.startBuffer(byApp) : undefined)).catch(() => undefined);
+      }, 2000);
+    } else if (wasActive) {
+      this.notice('error', '녹화 프로그램이 계속 종료됩니다 — 로그: %LOCALAPPDATA%\\ReturnPlay\\recorder\\logs');
+    }
+  }
+
+  // ---------- 헬퍼 설정 ----------
+
+  private helperConfig(): Record<string, unknown> {
+    const s = this.opts.settings();
+    return {
+      game_exe: parseNames(s.gameProcess)[0] ?? 'EternalReturn.exe',
+      capture: s.captureMode,
+      output_dir: this.opts.rawDir(),
+      extension: 'mp4',
+      // 클립은 버퍼 끝부분을 잘라 쓰므로 최대 클립 길이보다 넉넉하게
+      buffer_sec: s.maxClipSeconds + 30,
+      bitrate_kbps: s.videoBitrateKbps,
+      mic_audio: s.recordMic,
+      mic_mono: s.micMono,
+      discord_audio: s.recordDiscord,
+    };
+  }
+
+  /** 설정이 바뀌면 부른다 — 버퍼가 꺼져 있을 때만 바로 반영 (켜져 있으면 다음 시작 때) */
+  async reconfigure(): Promise<void> {
+    if (!this.status.connected || this.status.bufferActive) return;
+    await this.request('configure', { config: this.helperConfig() }).catch((e) => this.notice('error', `녹화 설정 반영 실패: ${(e as Error).message}`));
+  }
+
+  // ---------- ObsController 와 같은 동작 ----------
+
+  async startBuffer(byApp = true): Promise<void> {
+    if (this.status.bufferActive) return;
+    if (!this.status.connected) throw new Error('녹화 프로그램이 실행 중이 아닙니다');
+    fs.mkdirSync(this.opts.rawDir(), { recursive: true });
+    await this.request('configure', { config: this.helperConfig() });
+    const r = await this.request('start_buffer', {}, 30_000);
+    this.bufferStartedByApp = byApp;
+    this.setStatus({ ...this.status, bufferActive: true, encoder: String(r.encoder ?? '') });
+  }
+
+  async stopBuffer(): Promise<void> {
+    if (!this.status.bufferActive) return;
+    await this.request('stop_buffer', {});
+    this.bufferStartedByApp = false;
+    this.setStatus({ ...this.status, bufferActive: false });
+    this.emit('buffer-stopped');
+  }
+
+  async baseSize(): Promise<{ width: number; height: number }> {
+    return this.base;
+  }
+
+  /** 감지기·ROI 화면용 한 장 (형식과 관계없이 JPEG data URL) */
+  async captureProgram(
+    _format: 'png' | 'jpg' = 'png',
+    quality = -1,
+    size?: { width: number; height: number },
+  ): Promise<{ dataUrl: string; sceneName: string }> {
+    if (!this.status.connected) throw new Error('녹화 프로그램이 실행 중이 아닙니다');
+    const target = size ?? this.base;
+    const r = await this.request('screenshot', { width: target.width, height: target.height, quality: quality < 0 ? 92 : quality });
+    const active = this.status.capture?.active;
+    return { dataUrl: String(r.data_url), sceneName: `내장 녹화 (${active ? (CAPTURE_LABEL[active] ?? active) : '캡처'})` };
+  }
+
+  async saveReplay(): Promise<SavedReplay> {
+    const r = await this.request('save', {}, SAVE_TIMEOUT_MS);
+    return { path: path.normalize(String(r.path)), fromEvent: true };
+  }
+
+  // ---------- 통신 ----------
+
+  private request(cmd: string, extra: Record<string, unknown>, timeoutMs = REQUEST_TIMEOUT_MS): Promise<HelperMsg> {
+    const sock = this.toHelper;
+    if (!sock) return Promise.reject(new Error('녹화 프로그램과 연결되어 있지 않습니다'));
+    const id = this.nextId++;
+    return new Promise<HelperMsg>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(id);
+        reject(new Error(`녹화 프로그램 응답 시간 초과 (${cmd})`));
+      }, timeoutMs);
+      this.waiters.set(id, { resolve, reject, timer });
+      sock.write(`${JSON.stringify({ id, cmd, ...extra })}\n`);
+    });
+  }
+
+  private waitEvent(name: string, timeoutMs: number): Promise<HelperMsg> {
+    return withTimeout(
+      new Promise<HelperMsg>((resolve) => this.eventWaiters.push({ name, resolve })),
+      timeoutMs,
+      `녹화 프로그램이 시작되지 않았습니다 (${name} 없음)`,
+    );
+  }
+
+  private rejectAll(err: Error): void {
+    for (const w of this.waiters.values()) {
+      clearTimeout(w.timer);
+      w.reject(err);
+    }
+    this.waiters.clear();
+  }
+
+  private onLine(line: string): void {
+    let msg: HelperMsg;
+    try {
+      msg = JSON.parse(line) as HelperMsg;
+    } catch {
+      return;
+    }
+    if (typeof msg.id === 'number') {
+      const w = this.waiters.get(msg.id);
+      if (!w) return;
+      this.waiters.delete(msg.id);
+      clearTimeout(w.timer);
+      if (msg.ok) w.resolve(msg);
+      else w.reject(new Error(msg.error ?? '알 수 없는 오류'));
+      return;
+    }
+    const ev = msg.event;
+    if (!ev) return;
+    for (const w of this.eventWaiters.filter((x) => x.name === ev)) w.resolve(msg);
+    this.eventWaiters = this.eventWaiters.filter((x) => x.name !== ev);
+
+    switch (ev) {
+      case 'status':
+        this.onStatus(msg);
+        break;
+      case 'buffer_stopped': {
+        const wasActive = this.status.bufferActive;
+        this.bufferStartedByApp = false;
+        this.setStatus({ ...this.status, bufferActive: false });
+        if (wasActive) this.emit('buffer-stopped');
+        if (Number(msg.code) !== 0) this.notice('error', `리플레이 버퍼가 멈췄습니다: ${String(msg.error || `코드 ${msg.code}`)}`);
+        break;
+      }
+      case 'capture_changed': {
+        const active = String(msg.active);
+        const label = CAPTURE_LABEL[active] ?? active;
+        const prev = this.status.capture;
+        this.setStatus({
+          ...this.status,
+          capture: { active, reason: String(msg.reason ?? ''), hooked: false, gameWindow: prev?.gameWindow ?? false, black: false },
+        });
+        // 자동 전환만 알린다 (설정에서 고른 것은 사용자가 이미 앎)
+        if (prev?.active && prev.active !== active && this.opts.settings().captureMode === 'auto' && this.status.bufferActive) this.notice('info', `화면 캡처를 ${label}(으)로 바꿨습니다 — ${String(msg.reason ?? '')}`);
+        break;
+      }
+      case 'capture':
+        if (this.status.capture) this.setStatus({ ...this.status, capture: { ...this.status.capture, hooked: !!msg.hooked } });
+        break;
+      case 'meters':
+        this.onMeters(msg);
+        break;
+      case 'error':
+        this.notice('error', `녹화 프로그램: ${String(msg.error ?? '')}`);
+        break;
+    }
+  }
+
+  private onStatus(msg: HelperMsg): void {
+    this.base = { width: Number(msg.base_width) || 1920, height: Number(msg.base_height) || 1080 };
+    const active = String(msg.capture_active ?? '');
+    this.setStatus({
+      ...this.status,
+      bufferActive: !!msg.buffer_active,
+      encoder: String(msg.encoder ?? '') || this.status.encoder,
+      micName: String(msg.mic_device_name ?? '') || undefined,
+      capture: active
+        ? { active, reason: String(msg.capture_reason ?? ''), hooked: !!msg.hooked, gameWindow: !!msg.game_window, black: !!msg.black }
+        : this.status.capture,
+    });
+  }
+
+  private onMeters(msg: HelperMsg): void {
+    const sources = (msg.sources ?? {}) as Record<string, { peak_db?: number; updates?: number }>;
+    const meters: NonNullable<ObsStatus['meters']> = {};
+    for (const [k, v] of Object.entries(sources)) meters[k] = { peakDb: Number(v.peak_db ?? -100), updates: Number(v.updates ?? 0) };
+    this.status = { ...this.status, meters };
+    // 화면 갱신은 2초에 한 번이면 충분
+    const now = Date.now();
+    if (now - this.lastMeterEmit >= 2000) {
+      this.lastMeterEmit = now;
+      this.emit('status', this.status);
+    }
+  }
+
+  private notice(level: 'info' | 'error', message: string): void {
+    this.emit('notice', { level, message });
+  }
+
+  private setStatus(s: ObsStatus): void {
+    this.status = s;
+    this.emit('status', s);
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(message)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}

@@ -9,7 +9,7 @@ import type {
   EngagementTag,
   TemplateBuildResult,
 } from '../shared/types';
-import type { ObsController } from './obs';
+import type { Recorder } from './recorder';
 import { DETECT_CAPTURE, detectCaptureSize, detectorConfig } from './rois';
 
 interface Options {
@@ -47,7 +47,7 @@ export class Detector extends EventEmitter {
   status: DetectorStatus = { running: false, feeding: false, fps: 0, countersAvailable: false };
 
   constructor(
-    private readonly obs: ObsController,
+    private readonly obs: Recorder,
     private readonly opts: Options,
   ) {
     super();

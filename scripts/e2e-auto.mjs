@@ -167,6 +167,7 @@ fs.writeFileSync(
   path.join(userData, 'store.json'),
   JSON.stringify({
     settings: {
+      recorder: 'obs',
       obsUrl: `ws://127.0.0.1:${OBS_PORT}`,
       obsPassword: '',
       preSeconds: 10,

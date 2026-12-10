@@ -95,6 +95,7 @@ fs.writeFileSync(
   path.join(userData, 'store.json'),
   JSON.stringify({
     settings: {
+      recorder: 'obs',
       obsUrl: `ws://127.0.0.1:${OBS_PORT}`,
       autoGame: false, // 게임 감시 없이 바로 연결 (게임 감시는 e2e-auto.mjs)
       obsPassword: '',
