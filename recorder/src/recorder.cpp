@@ -169,8 +169,10 @@ static std::string resolve_mic(const std::string &setting, std::string &name)
 	return "default"; // 못 찾으면 OBS 방식(기본 통신 장치)
 }
 
-// 자동(auto) 캡처 순서. 창 캡처를 먼저 쓰려면 "game" 을 빼면 된다.
-static const char *const kAutoCaptureChain[] = {"game", "window", "monitor"};
+// 자동(auto) 캡처 순서: 창 → 모니터. 게임 캡처(후킹)는 넣지 않는다 —
+// 게임 하나에 후킹은 한 프로그램만 돼서, 넣으면 사용자의 OBS 게임 캡처가 막힌다 (OBS 로그 init_pipe 실패).
+// 안티치트 걱정도 덜하다. 게임 캡처는 capture = "game" 으로 직접 고를 때만.
+static const char *const kAutoCaptureChain[] = {"window", "monitor"};
 static const size_t kAutoCaptureCount = sizeof(kAutoCaptureChain) / sizeof(kAutoCaptureChain[0]);
 
 // 이 밝기(0~255) 이하 화소만 있으면 검은 화면으로 본다 (압축·감마 오차 여유)
