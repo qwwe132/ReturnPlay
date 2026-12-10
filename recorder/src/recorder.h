@@ -1,0 +1,166 @@
+// libobs 를 프런트엔드(OBS 창) 없이 직접 다루는 녹화기.
+//
+// 장면 1개 = 화면 캡처 → 하드웨어 인코더 → replay_buffer 출력.
+// 화면 캡처 방식 (설정 capture):
+//   auto    = kAutoCaptureChain 순서로 시작해, 후킹 실패·검은 화면이면 다음 방식으로 자동 전환
+//   game    = 게임 캡처(game_capture, OBS 공식 후킹 파일 그대로)만
+//   window  = 창 캡처(window_capture, WGC)만
+//   monitor = 모니터 캡처(monitor_capture)만
+// 오디오 트랙(믹서):
+//   1 전체 믹스 = 데스크톱 소리 + 마이크
+//   2 게임      = 게임 프로세스 소리
+//   3 마이크
+//   4 디스코드  = Discord.exe 프로세스 소리
+#pragma once
+
+#include <obs.h>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <string>
+#include <vector>
+
+struct RecorderConfig {
+	std::string game_exe = "EternalReturn.exe";
+	// 기본 캡처 방식. 게임사 답변에 따라 창 캡처를 기본으로 바꾸려면 여기를 "window" 로 바꾸거나
+	// recorder.cpp 의 kAutoCaptureChain 에서 "game" 을 빼면 된다.
+	std::string capture = "auto"; // auto | game | window | monitor
+	int hook_timeout_sec = 20;  // auto: 게임 창이 앞에 있는데 이 시간 동안 후킹이 안 되면 다음 방식으로
+	int black_timeout_sec = 10; // auto: 게임 창이 앞에 있는데 이 시간 동안 화면이 검으면 다음 방식으로
+	bool require_foreground = true; // 시험용: false 면 게임 창이 뒤에 있어도 판단
+	std::string output_dir;       // 리플레이 저장 폴더
+	std::string extension = "mp4";
+	int buffer_sec = 30;
+	int max_size_mb = 4096;
+	uint32_t out_width = 1920; // 0 이면 캔버스(모니터) 크기 그대로
+	uint32_t out_height = 1080;
+	uint32_t fps = 60;
+	std::string encoder = "auto"; // auto 또는 OBS 인코더 id
+	int bitrate_kbps = 20000;
+	int keyint_sec = 1; // 클립을 -c copy 로 자를 때 시작 위치가 정확하도록 짧게
+	int audio_bitrate_kbps = 160;
+	bool desktop_audio = true;
+	std::string desktop_device = "default";
+	bool mic_audio = true;
+	std::string mic_device = "default";
+	bool game_audio = true;
+	bool discord_audio = true;
+	std::string discord_exe = "Discord.exe";
+
+	void load(obs_data_t *d);    // 들어 있는 값만 덮어쓴다
+	void save(obs_data_t *d) const;
+};
+
+class Recorder {
+public:
+	// exe_dir = returnplay-recorder.exe 가 있는 bin/64bit 폴더, config_dir = 플러그인 설정 저장 폴더
+	bool startup(const std::string &exe_dir, const std::string &config_dir, std::string &err);
+	void shutdown();
+
+	bool configure(const RecorderConfig &cfg, std::string &err); // 버퍼가 꺼져 있을 때만
+	bool start_buffer(std::string &err);
+	void stop_buffer();
+	bool save(std::string &err); // 저장 요청 — 끝나면 on_saved 로 경로가 온다
+
+	bool buffer_active() const;
+	const RecorderConfig &config() const { return cfg_; }
+	// startup 전에 영상 해상도·fps 등 첫 설정을 넣는다
+	void set_initial_config(const RecorderConfig &c) { cfg_ = c; }
+	const std::string &encoder_id() const { return active_encoder_; }
+	std::vector<std::string> available_video_encoders() const;
+	void fill_status(obs_data_t *d) const;
+
+	// 메인 스레드에서 0.5초쯤마다 부른다: 게임 창 확인, 후킹 실패·검은 화면이면 캡처 방식 자동 전환
+	void tick();
+	const std::string &capture_active() const { return capture_active_; }
+
+	// 0 ~ 1초마다 메인 스레드에서 부른다: 소스별 최대 음량(dB) 을 돌려주고 초기화
+	void take_meters(obs_data_t *d);
+
+	// 감지기용 프레임: 최신 프레임을 out 에 BGRA 로 복사 (없으면 false). 처음 부르면 프레임 받기를 켠다.
+	bool latest_frame(uint32_t width, uint32_t height, std::vector<uint8_t> &out, uint32_t &stride);
+	void stop_frames();
+
+	// 콜백 (libobs 스레드에서 불림 — 받는 쪽이 메인 스레드로 넘길 것)
+	void (*on_saved)(void *param, const std::string &path) = nullptr;
+	void (*on_stopped)(void *param, int code, const std::string &error) = nullptr;
+	void (*on_hooked)(void *param, bool hooked, const std::string &exe) = nullptr;
+	// 메인 스레드에서 불림: 지금 쓰는 캡처 방식이 바뀜 (active = game|window|monitor)
+	void (*on_capture_changed)(void *param, const std::string &active, const std::string &reason) = nullptr;
+	void *cb_param = nullptr;
+
+private:
+	struct AudioSlot {
+		const char *name; // desktop, game, mic, discord
+		obs_source_t *source = nullptr;
+		obs_volmeter_t *meter = nullptr;
+		float peak_db = -100.0f;
+		bool got_audio = false;
+		std::atomic<int> updates{0}; // 지난 보고 뒤 음량계 콜백 횟수 (0 이면 소리 데이터가 안 들어옴)
+	};
+
+	void release_pipeline();
+	bool build_sources(std::string &err);
+	bool create_encoders(const std::string &video_id, std::string &err);
+	obs_data_t *video_encoder_settings(const std::string &id) const;
+	std::vector<std::string> encoder_candidates() const;
+	void add_audio(int slot, const char *id, obs_data_t *settings, uint32_t mixers, int channel);
+	bool set_capture(const std::string &mode, const std::string &reason);
+	obs_source_t *create_capture_source(const std::string &mode);
+	void start_black_probe();
+	void stop_black_probe();
+
+	static void saved_cb(void *param, calldata_t *cd);
+	static void stop_cb(void *param, calldata_t *cd);
+	static void hooked_cb(void *param, calldata_t *cd);
+	static void unhooked_cb(void *param, calldata_t *cd);
+	static void meter_cb(void *param, const float magnitude[MAX_AUDIO_CHANNELS], const float peak[MAX_AUDIO_CHANNELS],
+			     const float input_peak[MAX_AUDIO_CHANNELS]);
+	static void raw_video_cb(void *param, struct video_data *frame);
+	static void black_probe_cb(void *param, struct video_data *frame);
+
+	RecorderConfig cfg_;
+	bool started_ = false;
+	uint32_t base_w_ = 0, base_h_ = 0, out_w_ = 0, out_h_ = 0;
+	std::string root_dir_;
+
+	obs_scene_t *scene_ = nullptr;
+	obs_source_t *capture_ = nullptr;
+	obs_sceneitem_t *capture_item_ = nullptr;
+	std::string capture_active_; // game | window | monitor
+	std::string capture_reason_;
+	std::string capture_window_str_; // 캡처 소스에 넣은 창 지정 문자열
+	std::atomic<bool> hooked_changed_{false};
+	bool last_logged_hooked_ = false;
+	void *last_hwnd_ = nullptr;
+	std::string mic_device_id_, mic_device_name_;
+	std::chrono::steady_clock::time_point last_mic_check_;
+	size_t chain_pos_ = 0;
+	// 자동 전환 판단
+	bool game_window_ = false;    // 게임 창이 있음
+	bool game_foreground_ = false; // 게임 창이 맨 앞이고 최소화 안 됨
+	std::chrono::steady_clock::time_point fg_since_;     // 게임 창이 앞에 온 뒤로 (이 캡처 방식에서)
+	std::chrono::steady_clock::time_point bright_since_; // 마지막으로 화면이 안 검었던 때
+	bool black_ = false;
+	bool probe_on_ = false;
+	std::atomic<int> probe_max_{-1}; // 최근 검사 프레임의 가장 밝은 화소 (0~255), -1 = 아직 없음
+	std::chrono::steady_clock::time_point last_tick_;
+	std::array<AudioSlot, 4> audio_ = {{{"desktop"}, {"game"}, {"mic"}, {"discord"}}};
+
+	obs_encoder_t *venc_ = nullptr;
+	std::array<obs_encoder_t *, 4> aenc_ = {};
+	obs_output_t *output_ = nullptr;
+	std::string active_encoder_;
+	std::atomic<bool> hooked_{false};
+	std::string hooked_exe_;
+
+	// 감지기용 프레임
+	std::mutex frame_mutex_;
+	bool frames_on_ = false;
+	uint32_t frame_w_ = 0, frame_h_ = 0;
+	std::vector<uint8_t> frame_;
+	uint32_t frame_stride_ = 0;
+	bool frame_ready_ = false;
+};
