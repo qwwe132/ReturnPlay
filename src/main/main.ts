@@ -15,6 +15,7 @@ import { deleteFileWithRetry } from './deleteWithRetry';
 import { GB, pickStorageVictims } from './storagePolicy';
 import { buildFeedbackReport } from './feedbackReport';
 import { characterFor, readGameLog } from './gameLog';
+import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
@@ -264,6 +265,32 @@ async function endMatch(id: string, endAt: number, reason: string, counts?: { k?
   await cleanupUncertain();
   await cleanupStorage();
   warnLowSpace();
+  void ensurePortraits();
+}
+
+/** 끝난 판마다 실험체 얼굴을 클립에서 잘라 둔다 (앱 시작·판 끝 뒤). 한 번 실패한 판은 이번 실행 동안 다시 안 함 */
+const portraitTried = new Set<string>();
+let portraitBusy = false;
+async function ensurePortraits(): Promise<void> {
+  if (portraitBusy) return;
+  portraitBusy = true;
+  try {
+    const dir = path.join(app.getPath('userData'), 'portraits');
+    for (const g of [...store.games].sort((a, b) => b.startAt - a.startAt)) {
+      if (g.endAt == null || portraitTried.has(g.id) || (g.portrait && fs.existsSync(g.portrait))) continue;
+      portraitTried.add(g.id);
+      const samples = portraitCandidates(g, store.clips, (f) => fs.existsSync(f));
+      if (!samples.length) continue;
+      await fs.promises.mkdir(dir, { recursive: true });
+      const out = path.join(dir, `${g.id}.jpg`);
+      if (await makePortrait(samples, out).catch(() => false)) {
+        store.updateGame(g.id, { portrait: out });
+        send(Events.games, store.games);
+      }
+    }
+  } finally {
+    portraitBusy = false;
+  }
 }
 
 /** 실험체를 아직 모르는 판을 게임 로그에서 채운다 (판 시작·끝·앱 시작 때). 바뀐 판이 있으면 true */
@@ -745,7 +772,9 @@ app.whenReady().then(() => {
   registerHotkey(store.settings.hotkey);
   applyLoginItem();
   if (fillCharacters()) send(Events.games, store.games);
-  void cleanupUncertain().then(() => cleanupStorage());
+  void cleanupUncertain()
+    .then(() => cleanupStorage())
+    .then(() => ensurePortraits());
 
   // 이전에 연결 정보가 있으면 자동 연결 시도 (게임 감시 모드면 게임이 뜰 때 연결)
   win?.webContents.once('did-finish-load', () => {
