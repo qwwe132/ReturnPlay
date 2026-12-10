@@ -99,9 +99,11 @@ $binFiles = @(
   'obs-ffmpeg-mux.exe', 'obs-nvenc-test.exe', 'obs-amf-test.exe', 'obs-qsv-test.exe'
 )
 foreach ($f in $binFiles) { Copy-Item (Join-Path $binFull "bin\64bit\$f") $distBin }
-Copy-Item (Join-Path $buildDir "$Config\returnplay-recorder.exe") $distBin
-$pdb = Join-Path $buildDir "$Config\returnplay-recorder.pdb"
-if (Test-Path $pdb) { Copy-Item $pdb $distBin }
+foreach ($exe in @('returnplay-recorder', 'returnplay-recorder-console')) {
+  Copy-Item (Join-Path $buildDir "$Config\$exe.exe") $distBin
+  $pdb = Join-Path $buildDir "$Config\$exe.pdb"
+  if (Test-Path $pdb) { Copy-Item $pdb $distBin }
+}
 
 Copy-Item -Recurse (Join-Path $binFull 'data\libobs') (Join-Path $distDir 'data\libobs')
 

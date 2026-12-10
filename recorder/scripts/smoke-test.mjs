@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
-const exe = path.join(repo, 'build', 'recorder-dist', 'bin', '64bit', 'returnplay-recorder.exe');
+const exe = path.join(repo, 'build', 'recorder-dist', 'bin', '64bit', 'returnplay-recorder-console.exe');
 
 const all = process.argv.slice(2);
 const dd = all.indexOf('--');

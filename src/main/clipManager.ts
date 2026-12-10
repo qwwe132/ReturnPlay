@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Clip, EngagementTag, MarkerKind, Notice, PendingCapture } from '../shared/types';
-import type { ObsController } from './obs';
+import type { Recorder } from './recorder';
 import type { Store } from './store';
 import { deleteFileWithRetry, deleteRemuxCopy } from './deleteWithRetry';
 import { probeDuration, trimTail } from './ffmpeg';
@@ -42,7 +42,7 @@ export class ClipManager extends EventEmitter {
 
   constructor(
     private readonly store: Store,
-    private readonly obs: ObsController,
+    private readonly obs: Recorder,
   ) {
     super();
   }
@@ -85,7 +85,8 @@ export class ClipManager extends EventEmitter {
 
   private ready(): boolean {
     const { connected, bufferActive } = this.obs.status;
-    if (!connected) this.notice('error', 'OBS에 연결되어 있지 않아 클립을 저장할 수 없습니다');
+    if (!connected)
+      this.notice('error', this.obs.kind === 'obs' ? 'OBS에 연결되어 있지 않아 클립을 저장할 수 없습니다' : '녹화 프로그램이 실행 중이 아니라 클립을 저장할 수 없습니다');
     else if (!bufferActive) this.notice('error', '리플레이 버퍼가 꺼져 있습니다');
     return connected && bufferActive;
   }

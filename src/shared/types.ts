@@ -1,4 +1,18 @@
+/** 녹화 방식: builtin = 앱에 든 녹화 프로그램(OBS 설치 필요 없음), obs = 사용자 OBS 에 obs-websocket 으로 연결 */
+export type RecorderKind = 'builtin' | 'obs';
+/** 내장 녹화의 화면 캡처 방식 (auto = 게임 캡처 → 창 캡처 → 모니터 캡처 자동 전환) */
+export type CaptureMode = 'auto' | 'game' | 'window' | 'monitor';
+
 export interface Settings {
+  recorder: RecorderKind;
+  captureMode: CaptureMode;
+  /** 내장 녹화 프로그램을 관리자 권한으로 실행 (관리자 권한으로 도는 게임을 캡처하려면 필요, 작업 스케줄러 사용) */
+  recorderAdmin: boolean;
+  /** 내장 녹화 영상 비트레이트 (kbps) */
+  videoBitrateKbps: number;
+  /** 내장 녹화: 마이크·디스코드 트랙 */
+  recordMic: boolean;
+  recordDiscord: boolean;
   obsUrl: string;
   obsPassword: string;
   /** 마커 이전 구간 (초) */
@@ -253,6 +267,25 @@ export interface ObsStatus {
   bufferActive: boolean;
   obsVersion?: string;
   error?: string;
+  /** 지금 쓰는 녹화 방식 */
+  backend?: RecorderKind;
+  /** 내장 녹화: 관리자 권한으로 도는지 */
+  elevated?: boolean;
+  /** 내장 녹화: 영상 인코더 (obs_nvenc_h264_tex 등) */
+  encoder?: string;
+  /** 내장 녹화: 화면 캡처 상태 */
+  capture?: {
+    /** 지금 쓰는 방식 game | window | monitor */
+    active: string;
+    reason: string;
+    hooked: boolean;
+    gameWindow: boolean;
+    black: boolean;
+  };
+  /** 내장 녹화: 소스별 최근 최대 음량 (dB, -100 = 무음). updates 0 = 소리 데이터가 안 들어옴 */
+  meters?: Record<string, { peakDb: number; updates: number }>;
+  /** 내장 녹화: 마이크로 잡은 장치 이름 */
+  micName?: string;
 }
 
 export interface PendingCapture {

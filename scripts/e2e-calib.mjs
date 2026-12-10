@@ -62,7 +62,7 @@ T.make_video(Path(sys.argv[1]))`, video],
 if (gen.status !== 0) finish(false, `합성 녹화본 생성 실패: ${gen.stderr || gen.error}`);
 fs.writeFileSync(
   path.join(userData, 'store.json'),
-  JSON.stringify({ settings: { obsUrl: 'ws://127.0.0.1:4499', obsPassword: '', detectEnabled: true, autoStartBuffer: false, autoGame: false }, clips: [] }),
+  JSON.stringify({ settings: { recorder: 'obs', obsUrl: 'ws://127.0.0.1:4499', obsPassword: '', detectEnabled: true, autoStartBuffer: false, autoGame: false }, clips: [] }),
 );
 log(`합성 녹화본 준비 (${(fs.statSync(video).size / 1e6).toFixed(1)}MB)`);
 

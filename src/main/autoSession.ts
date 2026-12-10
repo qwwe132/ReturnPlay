@@ -4,14 +4,14 @@ import path from 'node:path';
 import type { AutoStatus, ObsStatus, Settings } from '../shared/types';
 import type { ClipManager } from './clipManager';
 import type { Detector } from './detector';
-import type { ObsController } from './obs';
+import type { Recorder } from './recorder';
 import { locateObs } from './obsLocator';
 import { listProcesses, parseNames, ProcessWatcher } from './processWatch';
 import type { Store } from './store';
 
 interface Deps {
   store: Store;
-  obs: ObsController;
+  obs: Recorder;
   detector: Detector;
   clips: ClipManager;
   /** main.ts 의 connectObs (설정 저장 + 버퍼 자동 시작 포함) */
@@ -96,11 +96,19 @@ export class AutoSession extends EventEmitter {
     const token = ++this.token;
     this.session = { startedAt: Date.now(), token, launchedObs: false };
     const alive = () => this.session?.token === token;
-    this.setStatus({ ...this.status, phase: 'connecting', game, message: '게임 감지 — OBS 연결 중' });
+    const builtin = this.d.obs.kind === 'builtin';
+    this.setStatus({ ...this.status, phase: 'connecting', game, message: builtin ? '게임 감지 — 녹화 준비 중' : '게임 감지 — OBS 연결 중' });
 
     let st = this.d.obs.status;
     if (!st.connected) st = await this.tryConnect();
-    if (!st.connected && alive()) {
+    if (builtin) {
+      // 내장 녹화는 OBS 실행·재시도가 필요 없다 (connect 가 녹화 프로그램을 띄우고 준비될 때까지 기다림)
+      if (!alive()) return;
+      if (!st.connected) {
+        this.fail(`녹화 프로그램을 시작하지 못했습니다: ${st.error ?? '알 수 없는 오류'}`);
+        return;
+      }
+    } else if (!st.connected && alive()) {
       const launched = await this.launchObs();
       if (!alive()) return;
       // 앱이 --startreplaybuffer 로 OBS 를 띄웠으면 그 버퍼도 앱이 켠 것
@@ -111,7 +119,7 @@ export class AutoSession extends EventEmitter {
       st = await this.connectUntil(alive);
     }
     if (!alive()) return;
-    if (!st.connected) {
+    if (!st.connected && !builtin) {
       this.fail(`OBS에 연결하지 못했습니다: ${st.error ?? '시간 초과'} — OBS의 WebSocket 서버 설정을 확인해 주세요.`);
       return;
     }
@@ -187,6 +195,8 @@ export class AutoSession extends EventEmitter {
     await this.d.clips.flushAll().catch(() => undefined); // 대기 중인 클립을 지금까지 분량으로 저장
     await this.d.detector.stop();
     await this.stopOwnBuffer(s.launchedObs); // 클립 저장이 끝난 뒤에 (먼저 끄면 마지막 클립이 날아감)
+    // 내장 녹화: 버퍼가 꺼졌으면 녹화 프로그램도 끈다 (화면 캡처·인코더가 GPU 를 계속 쓰지 않게). 다음 게임 때 다시 띄운다
+    if (this.d.obs.kind === 'builtin' && !this.d.obs.status.bufferActive) await this.d.obs.disconnect().catch(() => undefined);
     this.setStatus({ ...this.status, phase: this.settings.autoGame ? 'waiting' : 'off', inMatch: false, message: '게임 종료' });
     this.emit('session-end', { startedAt: s.startedAt, endedAt: Date.now() });
   }

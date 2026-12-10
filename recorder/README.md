@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File recorder\scripts\build.ps1
 ## 명령줄 시험
 
 ```powershell
-build\recorder-dist\bin\64bit\returnplay-recorder.exe --dir D:\ReplayHelperTest --seconds 30 --autostart
+build\recorder-dist\bin\64bit\returnplay-recorder-console.exe --dir D:\ReplayHelperTest --seconds 30 --autostart
 ```
 
 실행 중에 `save` / `status` / `shot` / `stop` / `start` / `quit` 를 입력. `--help` 로 옵션 목록.

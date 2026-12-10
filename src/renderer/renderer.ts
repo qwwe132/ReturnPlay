@@ -13,6 +13,7 @@ import type {
   FrameImage,
   GameRecord,
   Notice,
+  CaptureMode,
   ObsStatus,
   PendingCapture,
   RendererApi,
@@ -33,6 +34,17 @@ const api = window.api;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const el = {
+  setRecorder: $<HTMLSelectElement>('setRecorder'),
+  builtinBox: $('builtinBox'),
+  obsSection: $('obsSection'),
+  setCapture: $<HTMLSelectElement>('setCapture'),
+  setRecAdmin: $<HTMLInputElement>('setRecAdmin'),
+  setBitrate: $<HTMLInputElement>('setBitrate'),
+  setRecMic: $<HTMLInputElement>('setRecMic'),
+  setRecDiscord: $<HTMLInputElement>('setRecDiscord'),
+  btnRecStart: $<HTMLButtonElement>('btnRecStart'),
+  recStatusText: $('recStatusText'),
+  recMeters: $('recMeters'),
   obsUrl: $<HTMLInputElement>('obsUrl'),
   obsPw: $<HTMLInputElement>('obsPw'),
   btnConnect: $<HTMLButtonElement>('btnConnect'),
@@ -205,9 +217,38 @@ function chip(e: HTMLElement, cls: '' | 'ok' | 'warn' | 'err' | 'rec', text: str
 }
 
 // ---------- OBS / buffer ----------
+const CAPTURE_NAMES: Record<string, string> = { game: '게임 캡처', window: '창 캡처', monitor: '모니터 캡처' };
+const ENCODER_NAMES: Record<string, string> = { obs_nvenc_h264_tex: 'NVENC', h264_texture_amf: 'AMF', obs_qsv11_v2: 'QSV', obs_x264: 'x264 (CPU)' };
+const METER_NAMES: Record<string, string> = { desktop: '전체', game: '게임', mic: '마이크', discord: '디스코드' };
+
+function builtinSummary(s: ObsStatus): string {
+  if (!s.connected) return s.connecting ? '시작 중…' : (s.error ?? '꺼짐 (게임이 켜지면 자동 시작)');
+  const parts = [s.capture ? `${CAPTURE_NAMES[s.capture.active] ?? s.capture.active}${s.capture.active === 'game' ? (s.capture.hooked ? ' (연결됨)' : ' (게임 기다리는 중)') : ''}` : ''];
+  if (s.encoder) parts.push(ENCODER_NAMES[s.encoder] ?? s.encoder);
+  parts.push(s.elevated ? '관리자 권한' : '일반 권한');
+  return parts.filter(Boolean).join(' · ');
+}
+
 function renderObs(s: ObsStatus): void {
   state.obs = s;
-  if (s.connecting) chip(el.obsStatus, 'warn', 'OBS 연결 중', '');
+  const builtin = s.backend === 'builtin';
+  if (builtin) {
+    if (s.connecting) chip(el.obsStatus, 'warn', '녹화 준비 중', '');
+    else if (s.connected) chip(el.obsStatus, 'ok', '내장 녹화', builtinSummary(s));
+    else chip(el.obsStatus, s.error ? 'err' : '', '내장 녹화', s.error ?? '꺼짐 — 게임이 켜지면 자동 시작');
+    el.recStatusText.textContent = builtinSummary(s);
+    el.recStatusText.style.color = s.error && !s.connected ? 'var(--err)' : '';
+    el.recStatusText.title = s.capture?.reason ? `캡처 방식: ${s.capture.reason}${s.micName ? `\n마이크: ${s.micName}` : ''}` : '';
+    el.btnRecStart.textContent = s.connected ? '녹화 프로그램 끄기' : '녹화 프로그램 시작';
+    el.btnRecStart.disabled = s.connecting;
+    el.recMeters.textContent =
+      s.connected && s.meters
+        ? '음량 ' +
+          Object.entries(s.meters)
+            .map(([k, m]) => `${METER_NAMES[k] ?? k} ${m.updates === 0 ? (k === 'game' || k === 'discord' ? '프로그램 없음' : '신호 없음') : m.peakDb <= -99 ? '무음' : `${Math.round(m.peakDb)}dB`}`)
+            .join(' · ')
+        : '';
+  } else if (s.connecting) chip(el.obsStatus, 'warn', 'OBS 연결 중', '');
   else if (s.connected) chip(el.obsStatus, 'ok', 'OBS', `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}`);
   else chip(el.obsStatus, s.error ? 'err' : '', 'OBS', s.error ?? '연결 안 됨 — 설정에서 연결');
   el.obsStatusText.textContent = s.connecting ? '연결 중…' : s.connected ? `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}` : (s.error ?? '연결 안 됨');
@@ -217,7 +258,7 @@ function renderObs(s: ObsStatus): void {
 
   el.btnBuffer.disabled = !s.connected;
   el.btnBuffer.textContent = s.bufferActive ? '리플레이 버퍼 정지' : '리플레이 버퍼 시작';
-  chip(el.bufferStatus, s.bufferActive ? 'rec' : '', s.bufferActive ? '녹화 버퍼' : '버퍼 꺼짐', s.bufferActive ? 'OBS 리플레이 버퍼 기록 중' : '');
+  chip(el.bufferStatus, s.bufferActive ? 'rec' : '', s.bufferActive ? '녹화 버퍼' : '버퍼 꺼짐', s.bufferActive ? (builtin ? '내장 녹화 리플레이 버퍼 기록 중' : 'OBS 리플레이 버퍼 기록 중') : '');
   el.btnMark.disabled = !(s.connected && s.bufferActive);
 }
 
@@ -922,6 +963,13 @@ async function renderStorageInfo(): Promise<void> {
 
 function renderSettings(): void {
   const s = state.settings;
+  el.setRecorder.value = s.recorder;
+  el.setCapture.value = s.captureMode;
+  el.setRecAdmin.checked = s.recorderAdmin;
+  el.setBitrate.value = String(s.videoBitrateKbps);
+  el.setRecMic.checked = s.recordMic;
+  el.setRecDiscord.checked = s.recordDiscord;
+  showRecorderBoxes(s.recorder);
   el.setPre.value = String(s.preSeconds);
   el.setPost.value = String(s.postSeconds);
   el.setMax.value = String(s.maxClipSeconds);
@@ -956,6 +1004,12 @@ function renderSettings(): void {
   el.hotkeyLabel.style.textDecoration = state.hotkeyRegistered ? '' : 'line-through';
   el.btnMark.title = state.hotkeyRegistered ? '지금 장면 저장 (전역 단축키)' : '전역 단축키 등록 실패';
 }
+
+function showRecorderBoxes(kind: string): void {
+  el.builtinBox.hidden = kind !== 'builtin';
+  el.obsSection.hidden = kind !== 'obs';
+}
+el.setRecorder.addEventListener('change', () => showRecorderBoxes(el.setRecorder.value));
 
 function renderObsPath(): void {
   const found = state.auto.obsPath;
@@ -995,6 +1049,15 @@ function renderAuto(s: AutoStatus): void {
 
 // ---------- events ----------
 el.btnConnect.addEventListener('click', () =>
+  guard(async () => {
+    if (state.obs.connected) await api.disconnectObs();
+    else {
+      const s = await api.connectObs(el.obsUrl.value.trim(), el.obsPw.value);
+      if (s.error) toast({ level: 'error', message: s.error });
+    }
+  }),
+);
+el.btnRecStart.addEventListener('click', () =>
   guard(async () => {
     if (state.obs.connected) await api.disconnectObs();
     else {
@@ -1318,6 +1381,12 @@ el.btnObsAuto.addEventListener('click', () =>
 el.btnSaveSettings.addEventListener('click', () =>
   guard(async () => {
     state = await api.updateSettings({
+      recorder: el.setRecorder.value === 'obs' ? 'obs' : 'builtin',
+      captureMode: el.setCapture.value as CaptureMode,
+      recorderAdmin: el.setRecAdmin.checked,
+      videoBitrateKbps: Number(el.setBitrate.value),
+      recordMic: el.setRecMic.checked,
+      recordDiscord: el.setRecDiscord.checked,
       preSeconds: Number(el.setPre.value),
       postSeconds: Number(el.setPost.value),
       maxClipSeconds: Number(el.setMax.value),

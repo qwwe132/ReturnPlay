@@ -130,6 +130,7 @@ static std::deque<std::pair<long long, bool>> g_pending_saves; // (요청 id, �
 static std::vector<PendingShot> g_pending_shots;
 static bool g_quit = false;
 static int g_meter_interval_ms = 1000;
+static bool g_elevated = false;
 
 // 명령줄 한 단어 명령은 id 가 없으므로 결과를 "result" 알림으로 보여 준다
 static void respond(long long id, bool cli, const char *cmd, obs_data_t *fields = nullptr)
@@ -352,7 +353,9 @@ static void print_usage()
 			"  --ext mp4|mkv\n"
 			"  --no-desktop --no-mic --no-game-audio --no-discord\n"
 			"  --autostart         바로 리플레이 버퍼 시작\n"
-			"  --verbose           libobs 정보 로그도 stderr 로\n",
+			"  --verbose           libobs 정보 로그도 stderr 로\n"
+			"  --pipe NAME         stdin/stdout 대신 앱이 만든 이름 있는 파이프로 통신\n"
+			"  --server-exe PATH   파이프를 만든 프로그램이 이 실행 파일인지 확인\n",
 		kVersion);
 }
 
@@ -360,13 +363,17 @@ int wmain(int argc, wchar_t **wargv)
 {
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	// COM 은 obs_startup 이 이 스레드에서 초기화한다 (먼저 다른 방식으로 초기화하면 실패함). JPEG(WIC)도 그걸 쓴다.
-	_setmode(_fileno(stdout), _O_BINARY);
-	_setmode(_fileno(stdin), _O_BINARY);
+	// 창 없는(앱용) 빌드는 표준 입출력이 없을 수 있다
+	if (_fileno(stdout) >= 0)
+		_setmode(_fileno(stdout), _O_BINARY);
+	if (_fileno(stdin) >= 0)
+		_setmode(_fileno(stdin), _O_BINARY);
 	SetConsoleOutputCP(CP_UTF8);
 	SetConsoleCtrlHandler(ctrl_handler, TRUE);
 
 	RecorderConfig cfg;
 	bool autostart = false;
+	std::string pipe_name, server_exe;
 	for (int i = 1; i < argc; i++) {
 		std::string a = to_utf8(wargv[i]);
 		auto next = [&]() -> std::string { return i + 1 < argc ? to_utf8(wargv[++i]) : std::string(); };
@@ -378,6 +385,10 @@ int wmain(int argc, wchar_t **wargv)
 			cfg.hook_timeout_sec = std::stoi(next());
 		else if (a == "--black-timeout")
 			cfg.black_timeout_sec = std::stoi(next());
+		else if (a == "--pipe")
+			pipe_name = next();
+		else if (a == "--server-exe")
+			server_exe = next();
 		else if (a == "--no-foreground-check")
 			cfg.require_foreground = false;
 		else if (a == "--dir")
@@ -436,6 +447,30 @@ int wmain(int argc, wchar_t **wargv)
 	}
 	base_set_log_handler(log_handler, nullptr);
 
+	if (!pipe_name.empty()) {
+		std::string perr;
+		if (!ipc::use_pipes(pipe_name, server_exe, perr)) {
+			blog(LOG_ERROR, "[recorder] %s", perr.c_str());
+			if (g_log_file)
+				fclose(g_log_file);
+			return 3;
+		}
+		blog(LOG_INFO, "[recorder] 파이프 연결됨: %s", pipe_name.c_str());
+	}
+	{
+		BOOL elevated = FALSE;
+		HANDLE tok = nullptr;
+		if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+			TOKEN_ELEVATION te = {};
+			DWORD len = 0;
+			if (GetTokenInformation(tok, TokenElevation, &te, sizeof(te), &len))
+				elevated = te.TokenIsElevated;
+			CloseHandle(tok);
+		}
+		g_elevated = elevated != FALSE;
+		blog(LOG_INFO, "[recorder] 관리자 권한: %s", g_elevated ? "예" : "아니오");
+	}
+
 	g_rec.on_saved = on_saved;
 	g_rec.on_stopped = on_stopped;
 	g_rec.on_hooked = on_hooked;
@@ -453,6 +488,7 @@ int wmain(int argc, wchar_t **wargv)
 		obs_data_t *d = obs_data_create();
 		obs_data_set_string(d, "version", kVersion);
 		obs_data_set_string(d, "obs_version", obs_get_version_string());
+		obs_data_set_bool(d, "elevated", g_elevated);
 		obs_data_array_t *arr = obs_data_array_create();
 		for (auto &e : g_rec.available_video_encoders()) {
 			obs_data_t *item = obs_data_create();

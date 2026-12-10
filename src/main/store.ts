@@ -12,6 +12,12 @@ interface StoreData {
 
 function defaultSettings(): Settings {
   return {
+    recorder: 'builtin',
+    captureMode: 'auto',
+    recorderAdmin: true,
+    videoBitrateKbps: 20000,
+    recordMic: true,
+    recordDiscord: true,
     obsUrl: 'ws://127.0.0.1:4455',
     obsPassword: '',
     preSeconds: 30,

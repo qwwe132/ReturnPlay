@@ -14,7 +14,13 @@
 
 namespace ipc {
 
-// stdout 으로 JSON 한 줄을 쓴다 (스레드 안전)
+// 이름 있는 파이프로 통신 (작업 스케줄러로 관리자 실행될 때는 stdin/stdout 을 앱과 이을 수 없음).
+// 앱이 만든 \\.\pipe\<name>-in (앱→헬퍼), \\.\pipe\<name>-out (헬퍼→앱) 에 붙는다.
+// server_exe 가 비어 있지 않으면 파이프를 만든 프로세스의 실행 파일이 그것과 같은지 확인한다
+// (관리자 권한 헬퍼가 아무 프로그램이 만든 파이프의 명령을 받지 않도록).
+bool use_pipes(const std::string &name, const std::string &server_exe, std::string &err);
+
+// stdout(또는 파이프)으로 JSON 한 줄을 쓴다 (스레드 안전)
 void write(obs_data_t *msg);
 
 // {"event": name, ...fields}

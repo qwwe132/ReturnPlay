@@ -9,6 +9,8 @@ import { BadgeCalibration } from './calibration';
 import { ClipManager } from './clipManager';
 import { Detector } from './detector';
 import { ObsController } from './obs';
+import { BuiltinRecorder } from './builtinRecorder';
+import { Recorder } from './recorder';
 import { roisFor } from './rois';
 import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
@@ -38,7 +40,7 @@ if (!GOT_LOCK) app.exit(0);
 
 let win: BrowserWindow | null = null;
 let store: Store;
-let obs: ObsController;
+let obs: Recorder;
 let clips: ClipManager;
 let detector: Detector;
 let calib: BadgeCalibration;
@@ -97,6 +99,12 @@ async function connectObs(url: string, password: string) {
     }
   }
   return obs.status;
+}
+
+/** 내장 녹화 프로그램: 설치본은 resources/recorder, 개발 실행은 recorder/scripts/build.ps1 결과 */
+function helperExePath(): string {
+  const root = app.isPackaged ? path.join(process.resourcesPath, 'recorder') : path.join(app.getAppPath(), 'build', 'recorder-dist');
+  return path.join(root, 'bin', '64bit', 'returnplay-recorder.exe');
 }
 
 function iconPath(name: string): string {
@@ -165,7 +173,7 @@ function updateTray(): void {
       { label: label, enabled: false },
       { type: 'separator' },
       {
-        label: '게임 감시 (OBS·감지 자동 시작)',
+        label: '게임 감시 (녹화·감지 자동 시작)',
         type: 'checkbox',
         checked: store.settings.autoGame,
         click: (item) => applySettings({ autoGame: item.checked }),
@@ -508,6 +516,22 @@ function applySettings(patch: Partial<Settings>): void {
   if (s.autoGame !== prev.autoGame || s.gameProcess !== prev.gameProcess || s.obsPath !== prev.obsPath) {
     void auto.apply();
   }
+  if (s.recorder !== prev.recorder) {
+    // 녹화 방식을 바꿈: 안 쓰는 쪽을 끊고, 게임 감시가 꺼져 있거나 게임이 떠 있으면 새 방식으로 바로 연결
+    void obs.switched().then(() => {
+      if (!s.autoGame || auto.gameRunning) void connectObs(s.obsUrl, s.obsPassword);
+    });
+  } else if (
+    s.captureMode !== prev.captureMode ||
+    s.recordMic !== prev.recordMic ||
+    s.recordDiscord !== prev.recordDiscord ||
+    s.videoBitrateKbps !== prev.videoBitrateKbps ||
+    s.maxClipSeconds !== prev.maxClipSeconds ||
+    s.gameProcess !== prev.gameProcess ||
+    s.outputDir !== prev.outputDir
+  ) {
+    void obs.builtin.reconfigure();
+  }
   if (s.detectEnabled !== prev.detectEnabled || s.pythonPath !== prev.pythonPath || s.autoGame !== prev.autoGame) {
     void detector.stop().then(() => {
       if (shouldDetect()) detector.start();
@@ -631,7 +655,7 @@ function setupIpc(): void {
   // ---- ROI 확인 ----
   ipcMain.handle(Invoke.captureObsFrame, async (): Promise<FrameImage> => {
     const { dataUrl, sceneName } = await obs.captureProgram('png');
-    return { dataUrl, label: `OBS 장면: ${sceneName}` };
+    return { dataUrl, label: obs.kind === 'obs' ? `OBS 장면: ${sceneName}` : sceneName };
   });
   ipcMain.handle(Invoke.openImageFile, async (): Promise<FrameImage | null> => {
     const r = await dialog.showOpenDialog(win!, {
@@ -705,6 +729,9 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.lowSpaceWarnGB !== undefined) out.lowSpaceWarnGB = num(patch.lowSpaceWarnGB, 0, 100_000);
   if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
   if (patch.obsPath !== undefined) out.obsPath = String(patch.obsPath).trim().replace(/^"|"$/g, '');
+  if (patch.recorder !== undefined) out.recorder = patch.recorder === 'obs' ? 'obs' : 'builtin';
+  if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
+  if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   return out;
 }
 
@@ -713,7 +740,15 @@ app.on('second-instance', () => showWindow());
 app.whenReady().then(() => {
   app.setAppUserModelId(APP_ID);
   store = new Store();
-  obs = new ObsController();
+  const builtin = new BuiltinRecorder({
+    helperExe: helperExePath,
+    settings: () => store.settings,
+    // 클립으로 잘라 낸 뒤 지우는 원본 리플레이 — 클립과 같은 드라이브에
+    rawDir: () => path.join(store.settings.outputDir, '.replay-buffer'),
+    taskRecordFile: path.join(app.getPath('userData'), 'recorder-task.json'),
+  });
+  builtin.on('notice', (n) => send(Events.notice, n));
+  obs = new Recorder(store, new ObsController(), builtin);
   clips = new ClipManager(store, obs);
   detector = new Detector(obs, {
     appRoot: app.getAppPath(),
@@ -790,6 +825,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   auto?.dispose();
+  void obs?.shutdown();
   tray?.destroy();
   clips?.dispose();
   void detector?.stop();
