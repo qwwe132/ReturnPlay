@@ -34,7 +34,7 @@ function(add_recorder target win32)
     add_executable(${target} ${RECORDER_SOURCES})
   endif()
   target_include_directories(${target} PRIVATE ${OBS_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/obs-shim)
-  target_link_libraries(${target} PRIVATE ${OBS_LIB} windowscodecs ole32 shell32 mmdevapi)
+  target_link_libraries(${target} PRIVATE ${OBS_LIB} windowscodecs ole32 shell32 mmdevapi dxgi)
   target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
   target_compile_options(${target} PRIVATE /utf-8 /W3 /wd4244 /wd4267)
   # 릴리스에서도 문제 추적용 심볼(pdb)을 만든다

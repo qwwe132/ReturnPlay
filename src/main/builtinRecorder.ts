@@ -6,6 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { RecorderStatus, Settings } from '../shared/types';
 import { helperArgs, pipeName, TaskElevation } from './elevation';
+import { videoBitrateFor } from '../shared/recordQuality';
 import { parseNames } from './processWatch';
 
 interface Options {
@@ -111,6 +112,8 @@ export class BuiltinRecorder extends EventEmitter {
 
       await withTimeout(accepted, CONNECT_TIMEOUT_MS, '녹화 프로그램이 연결하지 않았습니다');
       const r = await ready;
+      // 원본 해상도 비트레이트는 게임 화면 크기로 정하므로 configure 전에 받아 둔다 (옛 헬퍼는 없음 → status 때 채움)
+      if (Number(r.base_width) > 0 && Number(r.base_height) > 0) this.base = { width: Number(r.base_width), height: Number(r.base_height) };
       await this.request('configure', { config: this.helperConfig() });
       this.setStatus({
         ...this.status,
@@ -119,6 +122,7 @@ export class BuiltinRecorder extends EventEmitter {
         error: undefined,
         version: `내장 (libobs ${String(r.obs_version ?? '')})`,
         elevated: !!r.elevated,
+        baseSize: this.base,
       });
     } catch (e) {
       this.teardown();
@@ -214,7 +218,13 @@ export class BuiltinRecorder extends EventEmitter {
       extension: 'mp4',
       // 클립은 버퍼 끝부분을 잘라 쓰므로 최대 클립 길이보다 넉넉하게
       buffer_sec: s.maxClipSeconds + 30,
-      bitrate_kbps: s.videoBitrateKbps,
+      // 캔버스(감지기 화면의 바탕): 원본이면 모니터 크기, 아니면 예전처럼 1920x1080. 720p 는 인코더에서만 줄인다
+      out_width: s.recordResolution === 'source' ? 0 : 1920,
+      out_height: s.recordResolution === 'source' ? 0 : 1080,
+      scale_width: s.recordResolution === '720p' ? 1280 : 0,
+      scale_height: s.recordResolution === '720p' ? 720 : 0,
+      fps: s.recordFps === 30 ? 30 : 60,
+      bitrate_kbps: videoBitrateFor(s, this.base),
       game_audio: s.recordGame,
       other_audio: s.recordOther,
       mic_audio: s.recordMic,
@@ -371,6 +381,7 @@ export class BuiltinRecorder extends EventEmitter {
     const active = String(msg.capture_active ?? '');
     this.setStatus({
       ...this.status,
+      baseSize: this.base,
       bufferActive: !!msg.buffer_active,
       encoder: String(msg.encoder ?? '') || this.status.encoder,
       micName: String(msg.mic_device_name ?? '') || undefined,

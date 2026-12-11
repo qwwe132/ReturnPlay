@@ -231,6 +231,7 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .settings-body label.check { justify-content: flex-start; min-height: 26px; cursor: pointer; }
 .settings-body label.check .small { margin-left: 2px; }
 /* 한 줄 설정: 왼쪽 이름(+작은 보조 설명), 오른쪽 입력칸. 입력칸+단위 폭을 맞춰 오른쪽 끝이 한 줄로 선다 */
+.settings-body .field[hidden] { display: none; }
 .settings-body .field { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 16px; min-height: 34px; margin: 8px 0; }
 .settings-body .field .fl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-body .field .fl small { font-size: 11px; color: var(--muted); }

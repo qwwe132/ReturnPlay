@@ -23,8 +23,8 @@ function defaultSettings(): Settings {
     micDevice: 'default',
     recordGame: true,
     recordOther: true,
-    preSeconds: 30,
-    postSeconds: 30,
+    preSeconds: 15,
+    postSeconds: 15,
     maxClipSeconds: 120,
     hotkey: 'F9',
     outputDir: path.join(app.getPath('videos'), 'GameClips'),
@@ -33,7 +33,7 @@ function defaultSettings(): Settings {
     detectEnabled: true,
     detectFps: 2,
     minPvpScore: 0,
-    saveUncertain: true,
+    saveUncertain: false,
     pythonPath: '',
     detectLog: false,
     launchAtLogin: false,
@@ -47,6 +47,11 @@ function defaultSettings(): Settings {
     clipKeepDays: 0,
     lowSpaceWarnGB: 50,
     checkUpdates: true,
+    recordResolution: '1080p',
+    recordFps: 60,
+    recordQuality: 'normal',
+    manualPreSeconds: 30,
+    manualPostSeconds: 10,
   };
 }
 
@@ -66,6 +71,12 @@ export class Store {
       };
       const settings = this.data.settings as unknown as Record<string, unknown>;
       for (const k of REMOVED_SETTINGS) delete settings[k];
+      // 화질 설정이 생기기 전(0.3.5 이하) 설치본: 비트레이트를 직접 바꿔 둔 사람은 그 값을 그대로 쓴다 (직접 입력).
+      // 예전 기본값(20000) 그대로인 사람은 새 기본값(1080p 60 보통)을 따른다
+      const saved = (raw.settings ?? {}) as Record<string, unknown>;
+      if (saved.recordQuality === undefined && typeof saved.videoBitrateKbps === 'number' && saved.videoBitrateKbps !== 20000) {
+        this.data.settings.recordQuality = 'custom';
+      }
       // 앱이 게임 중에 꺼졌던 판: 그 판의 마지막 클립 끝(없으면 시작)으로 닫는다
       for (const g of this.data.games.filter((x) => x.endAt === null)) {
         const ends = this.data.clips.filter((c) => c.endAt >= g.startAt).map((c) => c.endAt);

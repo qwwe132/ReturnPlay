@@ -81,6 +81,16 @@ export interface Settings {
   notifiedUpdate?: string;
   /** 실험체 번호별로 사용자가 정한 이름 (표에 없거나 틀린 번호) — 키는 번호 문자열 */
   characterNames?: Record<string, string>;
+  /** 녹화 해상도: 원본(게임 화면 크기) / 1080p / 720p. 감지용 화면은 해상도와 관계없이 그대로 받는다 */
+  recordResolution: 'source' | '1080p' | '720p';
+  /** 녹화 프레임 (60 / 30) */
+  recordFps: 60 | 30;
+  /** 녹화 화질: 보통 = 해상도·프레임에 맞춘 권장 비트레이트, 높음 = ×1.6, 직접 입력 = videoBitrateKbps */
+  recordQuality: 'normal' | 'high' | 'custom';
+  /** F9(직접 저장) 마커 이전 구간 (초) — 장면이 끝난 뒤 누르는 경우가 많아 교전보다 앞을 길게 */
+  manualPreSeconds: number;
+  /** F9(직접 저장) 마커 이후 구간 (초) */
+  manualPostSeconds: number;
 }
 
 /** 자동 정리·일괄 삭제에서 빼는 클립: ★ 보관, 또는 감지 판정을 남긴 클립 (개선 분석용) */
@@ -306,6 +316,8 @@ export interface RecorderStatus {
   meters?: Record<string, { peakDb: number; updates: number }>;
   /** 내장 녹화: 마이크로 잡은 장치 이름 */
   micName?: string;
+  /** 내장 녹화: 게임 화면(주 모니터) 크기 — 원본 해상도 예상 용량 계산용 */
+  baseSize?: { width: number; height: number };
 }
 
 export interface PendingCapture {

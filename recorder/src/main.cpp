@@ -33,6 +33,13 @@
 
 static const char *kVersion = "0.1.0";
 
+// 노트북(내장 + 외장 그래픽): 드라이버에 이 exe 를 고성능(외장) GPU 로 돌려 달라고 알린다.
+// 게임은 보통 외장 GPU 에서 도는데 녹화가 내장 GPU 에서 돌면 매 프레임 GPU 사이 복사가 생겨 게임이 버벅인다
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+
 // ---------------------------------------------------------------- 메인 스레드 작업 큐
 
 static std::mutex g_q_mutex;
@@ -352,6 +359,7 @@ static void print_usage()
 			"  --bitrate KBPS      영상 비트레이트 (기본 20000)\n"
 			"  --out WxH           출력 해상도 (기본 1920x1080, native = 모니터 그대로)\n"
 			"  --fps N             (기본 60)\n"
+			"  --scale WxH         인코더에서만 줄여 녹화 (예: 1280x720, 캔버스는 그대로)\n"
 			"  --ext mp4|mkv\n"
 			"  --no-game-audio --no-other-audio --no-mic\n"
 			"  --mic <장치 id>     녹음할 마이크 (기본 default = 윈도우 기본 장치)\n"
@@ -416,6 +424,11 @@ int wmain(int argc, wchar_t **wargv)
 				cfg.out_width = (uint32_t)std::stoi(v.substr(0, x));
 				cfg.out_height = (uint32_t)std::stoi(v.substr(x + 1));
 			}
+		} else if (a == "--scale") {
+			std::string v = next();
+			size_t x = v.find('x');
+			cfg.scale_width = (uint32_t)std::stoi(v.substr(0, x));
+			cfg.scale_height = (uint32_t)std::stoi(v.substr(x + 1));
 		} else if (a == "--no-other-audio" || a == "--no-desktop")
 			cfg.other_audio = false;
 		else if (a == "--no-mic")
@@ -515,6 +528,8 @@ int wmain(int argc, wchar_t **wargv)
 		obs_data_set_string(d, "version", kVersion);
 		obs_data_set_string(d, "obs_version", obs_get_version_string());
 		obs_data_set_bool(d, "elevated", g_elevated);
+		obs_data_set_int(d, "base_width", g_rec.base_width());
+		obs_data_set_int(d, "base_height", g_rec.base_height());
 		obs_data_array_t *arr = obs_data_array_create();
 		for (auto &e : g_rec.available_video_encoders()) {
 			obs_data_t *item = obs_data_create();

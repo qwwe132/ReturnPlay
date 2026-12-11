@@ -713,6 +713,9 @@ function applySettings(patch: Partial<Settings>): void {
     s.recordGame !== prev.recordGame ||
     s.recordOther !== prev.recordOther ||
     s.videoBitrateKbps !== prev.videoBitrateKbps ||
+    s.recordResolution !== prev.recordResolution ||
+    s.recordFps !== prev.recordFps ||
+    s.recordQuality !== prev.recordQuality ||
     s.maxClipSeconds !== prev.maxClipSeconds ||
     s.gameProcess !== prev.gameProcess ||
     s.outputDir !== prev.outputDir
@@ -924,6 +927,11 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   const num = (v: unknown, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number(v) || lo)));
   if (patch.preSeconds !== undefined) out.preSeconds = num(patch.preSeconds, 1, 600);
   if (patch.postSeconds !== undefined) out.postSeconds = num(patch.postSeconds, 1, 600);
+  if (patch.manualPreSeconds !== undefined) out.manualPreSeconds = num(patch.manualPreSeconds, 1, 600);
+  if (patch.manualPostSeconds !== undefined) out.manualPostSeconds = num(patch.manualPostSeconds, 1, 600);
+  if (patch.recordResolution !== undefined) out.recordResolution = (['source', '1080p', '720p'] as const).includes(patch.recordResolution) ? patch.recordResolution : '1080p';
+  if (patch.recordFps !== undefined) out.recordFps = Number(patch.recordFps) === 30 ? 30 : 60;
+  if (patch.recordQuality !== undefined) out.recordQuality = (['normal', 'high', 'custom'] as const).includes(patch.recordQuality) ? patch.recordQuality : 'normal';
   if (patch.maxClipSeconds !== undefined) out.maxClipSeconds = num(patch.maxClipSeconds, 10, 3600);
   if (patch.detectFps !== undefined) out.detectFps = Math.min(5, Math.max(0.5, Number(patch.detectFps) || 2));
   if (patch.minPvpScore !== undefined) out.minPvpScore = Math.min(1, Math.max(0, Number(patch.minPvpScore) || 0));
