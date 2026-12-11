@@ -152,6 +152,19 @@
     </div>
 
     <!-- 설정 (톱니바퀴) -->
+    <div id="consentModal" class="modal confirm" hidden>
+      <div class="modal-box confirm-box" role="dialog" aria-labelledby="consentTitle">
+        <div class="confirm-body">
+          <b id="consentTitle">오류 기록을 보내 주시겠어요?</b>
+          <p class="muted">베타 동안 앱을 고치기 위해, 앱·녹화 프로그램·감지기에 오류가 생기거나 비정상 종료될 때의 기록을 익명으로 보냅니다.
+            영상, 파일 경로, 사용자 이름은 보내지 않습니다. 설정 → 일반에서 언제든 바꿀 수 있습니다.</p>
+        </div>
+        <div class="confirm-actions">
+          <button id="consentNo" class="btn">보내지 않기</button>
+          <button id="consentYes" class="btn accent">보내기 허용</button>
+        </div>
+      </div>
+    </div>
     <div id="quitModal" class="modal confirm" hidden>
       <div class="modal-box confirm-box" role="dialog" aria-labelledby="quitTitle">
         <div class="confirm-body">
@@ -262,6 +275,8 @@
             <label class="field dev-only"><span class="fl">게임 프로세스</span><span class="ctl"><input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></span></label>
             <label class="check dev-only" title="OBS 나 버퍼 버튼으로 직접 켜 둔 버퍼는 끄지 않습니다"><input id="setStopBuffer" type="checkbox" /> 게임이 꺼지면 리플레이 버퍼 끄기 (앱이 켠 버퍼만, 클립 저장 후)</label>
             <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
+            <label id="telemetryRow" class="check" hidden title="앱·녹화 프로그램·감지기 오류와 비정상 종료 기록을 익명으로 보냅니다. 영상, 파일 경로, 사용자 이름은 보내지 않습니다"><input id="setTelemetry" type="checkbox" /> 오류 기록 익명으로 보내기 (베타 개선용)</label>
+            <div id="feedbackRow" class="row" hidden><button id="btnFeedback" class="btn small" title="의견·제안 폼을 브라우저로 엽니다">피드백 보내기</button></div>
             <label class="field" title="영상 위 −F/+F 버튼과 , . 키가 움직이는 프레임 수. Shift 를 누르고 쓰면 언제나 1프레임"><span class="fl">프레임 이동 단위<small>Shift 누르면 1프레임</small></span><span class="ctl"><input id="setFrameStep" class="inp tiny" type="number" min="1" max="30" step="1" /><span class="unit">프레임</span></span></label>
           </section>
           <section class="dev-only">

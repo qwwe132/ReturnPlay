@@ -152,6 +152,7 @@ const el = {
   btnObsPath: $<HTMLButtonElement>('btnObsPath'),
   btnObsAuto: $<HTMLButtonElement>('btnObsAuto'),
   setLogin: $<HTMLInputElement>('setLogin'),
+  setTelemetry: $<HTMLInputElement>('setTelemetry'),
   setStopBuffer: $<HTMLInputElement>('setStopBuffer'),
   setDir: $('setDir'),
   btnDir: $<HTMLButtonElement>('btnDir'),
@@ -1014,6 +1015,9 @@ function renderSettings(): void {
   el.setAutoGame.checked = s.autoGame;
   el.setGame.value = s.gameProcess;
   el.setLogin.checked = s.launchAtLogin;
+  el.setTelemetry.checked = s.telemetry === 'on';
+  $('telemetryRow').hidden = !state.telemetry.available;
+  $('feedbackRow').hidden = !state.telemetry.feedback;
   el.setStopBuffer.checked = s.stopBufferOnGameExit;
   renderObsPath();
   el.setDir.textContent = s.outputDir;
@@ -1441,6 +1445,8 @@ el.btnSaveSettings.addEventListener('click', () =>
       detectEnabled: el.setDetect.checked,
       autoGame: el.setAutoGame.checked,
       launchAtLogin: el.setLogin.checked,
+      // 아직 안 물어본 상태(unset)는 체크를 안 했다고 '안 보냄'으로 정하지 않는다 (첫 실행 창에서 물어봄)
+      ...(state.telemetry.available ? { telemetry: el.setTelemetry.checked ? 'on' : state.settings.telemetry === 'unset' ? 'unset' : 'off' } : {}),
       // 개발용 항목은 개발 버전에서만 바꾼다
       ...(state.dev
         ? {
@@ -2173,6 +2179,31 @@ el.clipTitle.addEventListener('click', () => {
   input.select();
 });
 
+// ---------- 오류 보고 동의 (설치본 첫 실행) · 피드백 ----------
+const consentModal = $('consentModal');
+function maybeAskConsent(): void {
+  if (!state.telemetry.available || state.settings.telemetry !== 'unset') return;
+  consentModal.hidden = false;
+  $<HTMLButtonElement>('consentNo').focus();
+}
+async function answerConsent(on: boolean): Promise<void> {
+  consentModal.hidden = true;
+  state = await api.updateSettings({ telemetry: on ? 'on' : 'off' });
+  renderSettings();
+}
+$('consentYes').addEventListener('click', () => void guard(() => answerConsent(true)));
+$('consentNo').addEventListener('click', () => void guard(() => answerConsent(false)));
+$('btnFeedback').addEventListener('click', () => void api.openFeedback());
+
+// 화면 쪽 처리 안 된 오류 → 메인의 오류 보고로 (동의했을 때만 실제로 나감)
+window.addEventListener('error', (e) => {
+  void api.reportError({ message: e.message || String(e.error), stack: (e.error as Error | undefined)?.stack, kind: 'error' }).catch(() => undefined);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason as Error | undefined;
+  void api.reportError({ message: r?.message ?? String(e.reason), stack: r?.stack, kind: 'rejection' }).catch(() => undefined);
+});
+
 // ---------- 종료 확인 (창의 X) ----------
 const quitModal = $('quitModal');
 const quitTray = $<HTMLButtonElement>('quitTray');
@@ -2252,4 +2283,5 @@ void (async () => {
   renderAuto(state.auto);
   renderAll();
   if (selectedMatch) selectMatch(selectedMatch);
+  maybeAskConsent();
 })();

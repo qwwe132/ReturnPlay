@@ -60,6 +60,8 @@ export interface Settings {
   detectLog: boolean;
   /** 윈도우 시작 시 트레이로 자동 실행 (설치본에서만 적용) */
   launchAtLogin: boolean;
+  /** 오류 기록 익명 전송 동의: 'unset' = 아직 안 물어봄(첫 실행 때 물어봄), 'on' 보냄, 'off' 안 보냄 */
+  telemetry: 'unset' | 'on' | 'off';
   /** 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 클립 알림 */
   autoGame: boolean;
   /** 게임이 꺼지면 앱이 켠 리플레이 버퍼를 끈다 (클립 저장이 끝난 뒤) */
@@ -329,6 +331,8 @@ export interface AppState {
   games: GameRecord[];
   /** 개발 버전(또는 --dev): 배지 보정·숫자 본보기·ROI 확인 등 개발용 메뉴 표시 */
   dev: boolean;
+  /** 오류 보고를 쓸 수 있는 실행인지(설치본·테스트 아님), 피드백 폼이 있는지 */
+  telemetry: { available: boolean; feedback: boolean };
 }
 
 export type NoticeLevel = 'info' | 'success' | 'error';
@@ -461,6 +465,10 @@ export interface RendererApi {
   quitApp(): Promise<void>;
   /** 창만 숨기고 트레이에서 계속 실행 */
   hideToTray(): Promise<void>;
+  /** 화면 쪽 처리 안 된 오류를 오류 보고로 넘김 (동의했을 때만 실제로 나감) */
+  reportError(e: { message: string; stack?: string; kind: 'error' | 'rejection' }): Promise<void>;
+  /** 피드백 폼을 브라우저로 엶 */
+  openFeedback(): Promise<void>;
   onDetector(cb: (s: DetectorStatus) => void): () => void;
   digitCollection(): Promise<DigitCollection>;
   buildDigitTemplates(labels: Record<number, number | null>): Promise<TemplateBuildResult>;
@@ -487,6 +495,8 @@ export const Invoke = {
   getState: 'state:get',
   quitApp: 'app:quit',
   hideToTray: 'app:hide-to-tray',
+  reportError: 'app:report-error',
+  openFeedback: 'app:open-feedback',
   chooseObsPath: 'settings:choose-obs',
   connectObs: 'obs:connect',
   disconnectObs: 'obs:disconnect',

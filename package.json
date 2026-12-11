@@ -24,6 +24,7 @@
     "obs-websocket-js": "^5.0.6"
   },
   "devDependencies": {
+    "@sentry/electron": "^8.5.0",
     "@types/node": "^22.10.0",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.1",

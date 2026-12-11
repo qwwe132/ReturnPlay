@@ -193,6 +193,7 @@ export class BuiltinRecorder extends EventEmitter {
     // 녹화 중에 죽었으면 다시 띄운다 (1분에 3번까지)
     const now = Date.now();
     this.restartTimes = this.restartTimes.filter((t) => now - t < 60_000);
+    this.emit('helper-crashed', { wasActive, restarting: wasActive && this.restartTimes.length < 3 });
     if (wasActive && this.restartTimes.length < 3) {
       this.restartTimes.push(now);
       this.notice('error', '녹화 프로그램이 종료되어 다시 시작합니다');

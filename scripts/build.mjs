@@ -1,6 +1,6 @@
 // esbuild로 main / preload / renderer를 번들하고 정적 파일을 복사한다.
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 
 rmSync('dist', { recursive: true, force: true });
 
@@ -13,8 +13,10 @@ await Promise.all([
     outfile: 'dist/main/main.js',
     platform: 'node',
     format: 'cjs',
-    // node_modules 패키지는 번들하지 않음 (ffmpeg-static은 자기 위치 기준으로 바이너리를 찾음)
-    packages: 'external',
+    // package.json "dependencies" 만 node_modules 로 두고(설치본에 그대로 들어감 — ffmpeg-static 은 자기 위치 기준으로 바이너리를 찾음),
+    // 나머지(devDependencies 의 @sentry/electron 등)는 main.js 에 묶는다. electron-builder 가 깊은 의존성 폴더를
+    // 잘못 정리해 설치본에서 모듈을 못 찾는 일을 피하려고 (2026-12-11 @sentry/browser-utils)
+    external: ['electron', ...Object.keys(JSON.parse(readFileSync('package.json', 'utf8')).dependencies ?? {})],
   }),
   build({
     ...common,

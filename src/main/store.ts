@@ -37,6 +37,7 @@ function defaultSettings(): Settings {
     pythonPath: '',
     detectLog: false,
     launchAtLogin: false,
+    telemetry: 'unset',
     autoGame: true,
     stopBufferOnGameExit: true,
     gameProcess: 'EternalReturn.exe',
