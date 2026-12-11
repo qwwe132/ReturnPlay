@@ -18,6 +18,7 @@ function defaultSettings(): Settings {
     videoBitrateKbps: 20000,
     recordMic: true,
     micMono: false,
+    micDevice: 'default',
     recordGame: true,
     recordOther: true,
     obsUrl: 'ws://127.0.0.1:4455',

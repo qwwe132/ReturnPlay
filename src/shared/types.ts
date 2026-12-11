@@ -3,6 +3,16 @@ export type RecorderKind = 'builtin' | 'obs';
 /** 내장 녹화의 화면 캡처 방식 (auto = 게임 캡처 → 창 캡처 → 모니터 캡처 자동 전환) */
 export type CaptureMode = 'auto' | 'game' | 'window' | 'monitor';
 
+/** 녹음 장치 (설정 화면 마이크 목록) */
+export interface MicDevice {
+  /** WASAPI 장치 id — Settings.micDevice 에 그대로 저장 */
+  id: string;
+  /** 윈도우에 보이는 이름 (예: "마이크(PRO X 2 LIGHTSPEED)") */
+  name: string;
+  /** 윈도우 기본 장치 */
+  default: boolean;
+}
+
 export interface Settings {
   recorder: RecorderKind;
   captureMode: CaptureMode;
@@ -18,6 +28,8 @@ export interface Settings {
   recordMic: boolean;
   /** 내장 녹화: 마이크를 모노로 (한쪽 입력에만 꽂힌 마이크를 양쪽에서 들리게) */
   micMono: boolean;
+  /** 내장 녹화 마이크 장치: 'default' = 윈도우 기본 장치(바뀌면 따라감), 아니면 WASAPI 장치 id (빠져 있으면 기본 장치로 대신) */
+  micDevice: string;
   obsUrl: string;
   obsPassword: string;
   /** 마커 이전 구간 (초) */
@@ -432,6 +444,8 @@ export interface RendererApi {
   exportClip(id: string): Promise<string | null>;
   setClipKept(id: string, kept: boolean): Promise<void>;
   storageInfo(): Promise<StorageInfo>;
+  /** 지금 꽂혀 있는 녹음 장치 (내장 녹화 프로그램이 읽음) */
+  listMics(): Promise<MicDevice[]>;
   setClipFeedback(id: string, feedback: ClipFeedback[]): Promise<void>;
   deleteClipsPermanently(ids: string[]): Promise<DeleteClipsResult>;
   feedbackReport(): Promise<FeedbackReportResult>;
@@ -486,6 +500,7 @@ export const Invoke = {
   exportClip: 'clip:export',
   setClipKept: 'clip:set-kept',
   storageInfo: 'storage:info',
+  listMics: 'recorder:list-mics',
   setClipFeedback: 'clip:set-feedback',
   deleteClipsPermanently: 'clip:delete-permanent',
   feedbackReport: 'feedback:report',

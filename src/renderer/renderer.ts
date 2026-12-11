@@ -23,6 +23,7 @@ import { isProtectedClip, isUncertainClip } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 import { fillIcons, ICONS } from './icons';
+import { MicTest } from './micTest';
 
 declare global {
   interface Window {
@@ -44,6 +45,7 @@ const el = {
   setRecGame: $<HTMLInputElement>('setRecGame'),
   setRecOther: $<HTMLInputElement>('setRecOther'),
   setMicMono: $<HTMLInputElement>('setMicMono'),
+  setMicDevice: $<HTMLSelectElement>('setMicDevice'),
   btnRecStart: $<HTMLButtonElement>('btnRecStart'),
   recStatusText: $('recStatusText'),
   recMeters: $('recMeters'),
@@ -1001,8 +1003,8 @@ function renderSettings(): void {
   void renderStorageInfo();
   const fbs = state.clips.flatMap((c) => c.feedback ?? []);
   el.fbCount.textContent = fbs.length
-    ? `남긴 판정 ${fbs.length}개 — 교전 맞음 ${fbs.filter((f) => f.kind === 'confirm').length} · 교전 아님 ${fbs.filter((f) => f.kind === 'reject').length} · 놓친 교전 ${fbs.filter((f) => f.kind === 'missed').length}`
-    : '아직 남긴 판정이 없습니다';
+    ? `판정 ${fbs.length}개 (맞음 ${fbs.filter((f) => f.kind === 'confirm').length} · 아님 ${fbs.filter((f) => f.kind === 'reject').length} · 놓침 ${fbs.filter((f) => f.kind === 'missed').length})`
+    : '남긴 판정 없음';
   el.btnFbReport.disabled = fbs.length === 0;
   el.setDetect.checked = s.detectEnabled;
   el.setFps.value = String(s.detectFps);
@@ -1366,9 +1368,27 @@ setInterval(() => {
 window.addEventListener('resize', () => renderTimeline());
 
 // 설정 (톱니바퀴)
+const micTest = new MicTest(
+  {
+    select: el.setMicDevice,
+    level: $('micLevel'),
+    levelText: $('micLevelText'),
+    btnListen: $<HTMLButtonElement>('btnMicListen'),
+    btnRecord: $<HTMLButtonElement>('btnMicRecord'),
+    msg: $('micTestMsg'),
+    mono: el.setMicMono,
+  },
+  () => api.listMics(),
+);
+// 설정 창이 닫히면(닫기·바깥 클릭·저장) 마이크 테스트도 멈춘다
+new MutationObserver(() => {
+  if (el.settingsModal.hidden) micTest.close();
+}).observe(el.settingsModal, { attributes: true, attributeFilter: ['hidden'] });
+
 $('btnSettings').addEventListener('click', () => {
   renderSettings();
   el.settingsModal.hidden = false;
+  void micTest.load(state.settings.micDevice);
 });
 $('settingsClose').addEventListener('click', () => (el.settingsModal.hidden = true));
 el.settingsModal.addEventListener('click', (e) => {
@@ -1406,6 +1426,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       recordGame: el.setRecGame.checked,
       recordOther: el.setRecOther.checked,
       micMono: el.setMicMono.checked,
+      micDevice: micTest.value(),
       preSeconds: Number(el.setPre.value),
       postSeconds: Number(el.setPost.value),
       maxClipSeconds: Number(el.setMax.value),

@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type Settings, type StorageInfo } from '../shared/types';
+import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Settings, type StorageInfo } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -105,6 +106,26 @@ async function connectObs(url: string, password: string) {
 function helperExePath(): string {
   const root = app.isPackaged ? path.join(process.resourcesPath, 'recorder') : path.join(app.getAppPath(), 'build', 'recorder-dist');
   return path.join(root, 'bin', '64bit', 'returnplay-recorder.exe');
+}
+
+/** 녹음 장치 목록: 녹화 프로그램을 --list-mics 로 잠깐 띄워 읽는다 (libobs 는 켜지 않아 금방 끝남) */
+function listMics(): Promise<MicDevice[]> {
+  return new Promise((resolve) => {
+    execFile(helperExePath(), ['--list-mics'], { windowsHide: true, timeout: 10_000, encoding: 'utf8' }, (err, stdout) => {
+      if (err) {
+        console.warn('[mics] 목록 실패', err.message);
+        resolve([]);
+        return;
+      }
+      try {
+        const list = (JSON.parse(stdout.trim()) as { mics?: MicDevice[] }).mics ?? [];
+        resolve(list.filter((m) => m && typeof m.id === 'string' && m.id).map((m) => ({ id: m.id, name: String(m.name || m.id), default: !!m.default })));
+      } catch (e) {
+        console.warn('[mics] 목록 해석 실패', (e as Error).message);
+        resolve([]);
+      }
+    });
+  });
 }
 
 function iconPath(name: string): string {
@@ -573,6 +594,7 @@ function applySettings(patch: Partial<Settings>): void {
     s.captureMode !== prev.captureMode ||
     s.recordMic !== prev.recordMic ||
     s.micMono !== prev.micMono ||
+    s.micDevice !== prev.micDevice ||
     s.recordGame !== prev.recordGame ||
     s.recordOther !== prev.recordOther ||
     s.videoBitrateKbps !== prev.videoBitrateKbps ||
@@ -647,6 +669,7 @@ function setupIpc(): void {
     send(Events.clips, store.clips.map(toView));
   });
   ipcMain.handle(Invoke.storageInfo, () => storageInfo());
+  ipcMain.handle(Invoke.listMics, () => listMics());
   ipcMain.handle(Invoke.setClipFeedback, (_e, id: string, feedback: ClipFeedback[]) => {
     const ok = (f: ClipFeedback) => ['confirm', 'reject', 'missed'].includes(f?.kind) && Number.isFinite(f.at);
     store.updateClip(id, { feedback: (Array.isArray(feedback) ? feedback : []).filter(ok) });
@@ -784,6 +807,7 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.recorder !== undefined) out.recorder = patch.recorder === 'obs' && (DEV || IS_TEST) ? 'obs' : 'builtin';
   if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
+  if (patch.micDevice !== undefined) out.micDevice = String(patch.micDevice).trim() || 'default';
   return out;
 }
 

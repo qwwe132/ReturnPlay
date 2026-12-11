@@ -1,0 +1,222 @@
+/**
+ * 설정 화면의 마이크 장치 고르기 + 마이크 테스트.
+ *
+ * 장치 목록은 녹화 프로그램이 읽은 WASAPI 장치(id 를 그대로 설정에 저장 → 녹화 프로그램이 그 장치를 녹음).
+ * 테스트는 앱 화면이 같은 장치를 직접 연다: 윈도우 장치 이름 = 크로뮴 장치 이름(label)으로 짝을 찾는다.
+ * 녹화 프로그램이나 게임이 켜져 있지 않아도 된다.
+ */
+import type { MicDevice } from '../shared/types';
+
+export interface MicTestElements {
+  select: HTMLSelectElement;
+  level: HTMLElement; // 음량 막대 안쪽 (width % 로 그림)
+  levelText: HTMLElement;
+  btnListen: HTMLButtonElement;
+  btnRecord: HTMLButtonElement;
+  msg: HTMLElement;
+  mono: HTMLInputElement;
+}
+
+const RECORD_SEC = 5;
+
+export class MicTest {
+  private mics: MicDevice[] = [];
+  private stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
+  private raf = 0;
+  private recorder: MediaRecorder | null = null;
+  private player: HTMLAudioElement | null = null;
+  private playerUrl = '';
+  private countdown = 0;
+  private discard = false; // 닫는 중 — 녹음이 끝나도 재생하지 않음
+
+  constructor(
+    private el: MicTestElements,
+    private listMics: () => Promise<MicDevice[]>,
+  ) {
+    el.btnListen.addEventListener('click', () => void (this.stream ? this.stop() : this.listen()));
+    el.btnRecord.addEventListener('click', () => void this.recordAndPlay());
+    // 장치를 바꾸면 듣던 것을 멈춘다 (새 장치로 다시 누르게)
+    el.select.addEventListener('change', () => this.close());
+  }
+
+  /** 설정을 열 때: 장치 목록을 다시 읽어 채우고 저장된 값을 고른다 */
+  async load(saved: string): Promise<void> {
+    const sel = this.el.select;
+    if (!sel.options.length) this.fill(saved); // 목록을 읽는 동안에도 저장값이 보이게
+    try {
+      this.mics = await this.listMics();
+    } catch {
+      this.mics = [];
+    }
+    this.fill(saved);
+  }
+
+  /** 지금 고른 값 (저장용) */
+  value(): string {
+    return this.el.select.value || 'default';
+  }
+
+  private fill(saved: string): void {
+    const sel = this.el.select;
+    sel.textContent = '';
+    const def = this.mics.find((m) => m.default);
+    sel.add(new Option(def ? `윈도우 기본 장치 (지금: ${def.name})` : '윈도우 기본 장치', 'default'));
+    for (const m of this.mics) sel.add(new Option(m.name, m.id));
+    if (saved && saved !== 'default' && !this.mics.some((m) => m.id === saved)) {
+      // 고른 장치가 빠져 있음 — 설정은 그대로 두고(다시 꽂으면 그 장치로), 녹화는 기본 장치로 대신한다
+      sel.add(new Option(this.mics.length ? '고른 마이크 (지금 연결 안 됨 — 기본 장치로 녹음)' : '고른 마이크', saved));
+    }
+    sel.value = saved || 'default';
+    if (!sel.value) sel.value = 'default';
+  }
+
+  /** 고른 장치에 맞는 크로뮴 장치 id */
+  private async browserDeviceId(): Promise<string | null> {
+    const chosen = this.value();
+    if (chosen === 'default') return 'default'; // 크로뮴 'default' = 윈도우 기본 장치(콘솔)
+    const name = this.mics.find((m) => m.id === chosen)?.name;
+    if (!name) return null;
+    let devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+    if (devices.every((d) => !d.label)) {
+      // 이름(label)은 한 번 마이크를 열어 본 뒤에야 나온다
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((t) => t.stop());
+      devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+    }
+    const real = devices.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications');
+    const hit = real.find((d) => d.label === name) ?? real.find((d) => d.label.includes(name) || name.includes(d.label));
+    return hit?.deviceId ?? null;
+  }
+
+  private async open(): Promise<MediaStream | null> {
+    const id = await this.browserDeviceId();
+    if (!id) {
+      this.say('이 마이크를 찾지 못했습니다. 연결을 확인하고 설정을 다시 열어 보세요', true);
+      return null;
+    }
+    // 녹화와 같게 들리도록 소리 보정(잡음 제거·자동 음량)은 끈다
+    return navigator.mediaDevices.getUserMedia({
+      audio: { deviceId: { exact: id }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+  }
+
+  /** 실시간 음량 막대 */
+  private async listen(): Promise<void> {
+    this.stopPlayback();
+    try {
+      const stream = await this.open();
+      if (!stream) return;
+      this.stream = stream;
+      this.ctx = new AudioContext();
+      const src = this.ctx.createMediaStreamSource(stream);
+      const an = this.ctx.createAnalyser();
+      an.fftSize = 2048;
+      src.connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let hold = 0;
+      const draw = () => {
+        an.getFloatTimeDomainData(buf);
+        let peak = 0;
+        for (const v of buf) peak = Math.max(peak, Math.abs(v));
+        const db = peak > 0 ? 20 * Math.log10(peak) : -100;
+        // -60dB ~ 0dB 를 막대 0~100% 로
+        const pct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+        hold = Math.max(pct, hold - 1.5);
+        this.el.level.style.width = `${hold}%`;
+        this.el.level.classList.toggle('hot', db > -3);
+        this.el.levelText.textContent = db <= -99 ? '무음' : `${Math.round(db)}dB`;
+        this.raf = requestAnimationFrame(draw);
+      };
+      draw();
+      this.el.btnListen.textContent = '멈춤';
+      this.say('말해 보세요 — 막대가 움직이면 녹음됩니다');
+    } catch (e) {
+      this.stop();
+      this.say(`마이크를 열지 못했습니다: ${(e as Error).message}`, true);
+    }
+  }
+
+  /** 5초 녹음해서 바로 들려준다 (모노 옵션을 켜면 모노로) */
+  private async recordAndPlay(): Promise<void> {
+    if (this.recorder) return;
+    this.stopPlayback();
+    const wasListening = !!this.stream;
+    if (!wasListening) await this.listen();
+    if (!this.stream || !this.ctx) return;
+    let rec: MediaStream = this.stream;
+    if (this.el.mono.checked) {
+      // 녹화 프로그램의 모노처럼 좌우를 합쳐 한 채널로
+      const dest = this.ctx.createMediaStreamDestination();
+      dest.channelCount = 1;
+      dest.channelCountMode = 'explicit';
+      this.ctx.createMediaStreamSource(this.stream).connect(dest);
+      rec = dest.stream;
+    }
+    this.discard = false;
+    const chunks: Blob[] = [];
+    const mr = new MediaRecorder(rec);
+    this.recorder = mr;
+    mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    mr.onstop = () => {
+      this.recorder = null;
+      clearInterval(this.countdown);
+      this.el.btnRecord.disabled = false;
+      this.el.btnRecord.textContent = `${RECORD_SEC}초 녹음해서 듣기`;
+      if (!wasListening) this.stop();
+      if (this.discard || !chunks.length) return;
+      this.playerUrl = URL.createObjectURL(new Blob(chunks, { type: mr.mimeType }));
+      this.player = new Audio(this.playerUrl);
+      this.player.onended = () => this.say('다 들었습니다');
+      void this.player.play();
+      this.say('녹음한 소리를 재생합니다');
+    };
+    mr.start();
+    let left = RECORD_SEC;
+    this.el.btnRecord.disabled = true;
+    this.el.btnRecord.textContent = `녹음 중… ${left}`;
+    this.say('말해 보세요');
+    this.countdown = window.setInterval(() => {
+      left--;
+      if (left > 0) this.el.btnRecord.textContent = `녹음 중… ${left}`;
+      else if (mr.state === 'recording') mr.stop();
+    }, 1000);
+  }
+
+  private stopPlayback(): void {
+    if (this.player) {
+      this.player.pause();
+      this.player = null;
+    }
+    if (this.playerUrl) {
+      URL.revokeObjectURL(this.playerUrl);
+      this.playerUrl = '';
+    }
+  }
+
+  /** 테스트를 모두 멈춘다 (설정을 닫을 때·장치를 바꿀 때) */
+  stop(): void {
+    if (this.recorder?.state === 'recording') this.recorder.stop();
+    cancelAnimationFrame(this.raf);
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    void this.ctx?.close();
+    this.ctx = null;
+    this.el.level.style.width = '0%';
+    this.el.level.classList.remove('hot');
+    this.el.levelText.textContent = '';
+    this.el.btnListen.textContent = '테스트';
+  }
+
+  close(): void {
+    this.discard = true;
+    this.stop();
+    this.stopPlayback();
+    this.say('');
+  }
+
+  private say(text: string, err = false): void {
+    this.el.msg.textContent = text;
+    this.el.msg.style.color = err ? 'var(--err)' : '';
+  }
+}

@@ -25,6 +25,7 @@ const api: RendererApi = {
   exportClip: (id) => ipcRenderer.invoke(Invoke.exportClip, id),
   setClipKept: (id, kept) => ipcRenderer.invoke(Invoke.setClipKept, id, kept),
   storageInfo: () => ipcRenderer.invoke(Invoke.storageInfo),
+  listMics: () => ipcRenderer.invoke(Invoke.listMics),
   setClipFeedback: (id, feedback) => ipcRenderer.invoke(Invoke.setClipFeedback, id, feedback),
   deleteClipsPermanently: (ids) => ipcRenderer.invoke(Invoke.deleteClipsPermanently, ids),
   feedbackReport: () => ipcRenderer.invoke(Invoke.feedbackReport),

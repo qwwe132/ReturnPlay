@@ -290,6 +290,31 @@ static bool obs_wants_game_capture(const std::string &game_exe, std::string &why
 	return wants;
 }
 
+static std::string device_id(IMMDevice *dev)
+{
+	LPWSTR wid = nullptr;
+	if (FAILED(dev->GetId(&wid)))
+		return "";
+	std::string id = to_utf8w(wid);
+	CoTaskMemFree(wid);
+	return id;
+}
+
+static std::string device_name(IMMDevice *dev)
+{
+	std::string name;
+	IPropertyStore *props = nullptr;
+	if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props))) {
+		PROPVARIANT v;
+		PropVariantInit(&v);
+		if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR)
+			name = to_utf8w(v.pwszVal);
+		PropVariantClear(&v);
+		props->Release();
+	}
+	return name;
+}
+
 // 윈도우 "기본 장치"(eConsole) 녹음 장치의 id·이름.
 // OBS 의 마이크 "default" 는 "기본 통신 장치"(eCommunications)를 써서, 둘을 다르게 둔 PC 에서는 엉뚱한 마이크를 잡는다.
 static bool default_capture_device(std::string &id, std::string &name)
@@ -301,40 +326,78 @@ static bool default_capture_device(std::string &id, std::string &name)
 	IMMDevice *dev = nullptr;
 	bool ok = false;
 	if (SUCCEEDED(en->GetDefaultAudioEndpoint(eCapture, eConsole, &dev))) {
-		LPWSTR wid = nullptr;
-		if (SUCCEEDED(dev->GetId(&wid))) {
-			int n = WideCharToMultiByte(CP_UTF8, 0, wid, -1, nullptr, 0, nullptr, nullptr);
-			id.assign(n > 0 ? n - 1 : 0, '\0');
-			WideCharToMultiByte(CP_UTF8, 0, wid, -1, id.data(), n, nullptr, nullptr);
-			CoTaskMemFree(wid);
-			ok = true;
-		}
-		IPropertyStore *props = nullptr;
-		if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props))) {
-			PROPVARIANT v;
-			PropVariantInit(&v);
-			if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) {
-				int n = WideCharToMultiByte(CP_UTF8, 0, v.pwszVal, -1, nullptr, 0, nullptr, nullptr);
-				name.assign(n > 0 ? n - 1 : 0, '\0');
-				WideCharToMultiByte(CP_UTF8, 0, v.pwszVal, -1, name.data(), n, nullptr, nullptr);
-			}
-			PropVariantClear(&v);
-			props->Release();
-		}
+		id = device_id(dev);
+		name = device_name(dev);
+		ok = !id.empty();
 		dev->Release();
 	}
 	en->Release();
 	return ok;
 }
 
-// 설정의 마이크 장치 → 실제 device_id ("default" 는 윈도우 기본 장치로 바꾼다)
+// 지금 꽂혀 있는(활성) 녹음 장치인지. 맞으면 name 에 이름
+static bool active_capture_device(const std::string &id, std::string &name)
+{
+	IMMDeviceEnumerator *en = nullptr;
+	if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+				    (void **)&en)))
+		return false;
+	IMMDevice *dev = nullptr;
+	DWORD state = 0;
+	std::wstring wid(id.size() + 1, L'\0');
+	wid.resize(MultiByteToWideChar(CP_UTF8, 0, id.c_str(), -1, wid.data(), (int)wid.size()) - 1);
+	bool ok = SUCCEEDED(en->GetDevice(wid.c_str(), &dev)) && SUCCEEDED(dev->GetState(&state)) &&
+		  state == DEVICE_STATE_ACTIVE;
+	if (ok)
+		name = device_name(dev);
+	if (dev)
+		dev->Release();
+	en->Release();
+	return ok;
+}
+
+std::vector<MicDevice> list_mic_devices()
+{
+	std::vector<MicDevice> out;
+	IMMDeviceEnumerator *en = nullptr;
+	if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+				    (void **)&en)))
+		return out;
+	std::string def_id, def_name;
+	default_capture_device(def_id, def_name);
+	IMMDeviceCollection *col = nullptr;
+	if (SUCCEEDED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col))) {
+		UINT n = 0;
+		col->GetCount(&n);
+		for (UINT i = 0; i < n; i++) {
+			IMMDevice *dev = nullptr;
+			if (FAILED(col->Item(i, &dev)))
+				continue;
+			MicDevice m;
+			m.id = device_id(dev);
+			m.name = device_name(dev);
+			m.is_default = m.id == def_id;
+			if (!m.id.empty())
+				out.push_back(m);
+			dev->Release();
+		}
+		col->Release();
+	}
+	en->Release();
+	return out;
+}
+
+// 설정의 마이크 장치 → 실제 device_id. "default" 는 윈도우 기본 장치, 고른 장치가 빠져 있으면 기본 장치로 대신 녹음
 static std::string resolve_mic(const std::string &setting, std::string &name)
 {
-	if (setting != "default" && !setting.empty())
+	if (setting != "default" && !setting.empty() && active_capture_device(setting, name))
 		return setting;
 	std::string id;
-	if (default_capture_device(id, name))
+	if (default_capture_device(id, name)) {
+		if (setting != "default" && !setting.empty())
+			name += " (고른 마이크가 없어 기본 장치로)";
 		return id;
+	}
 	return "default"; // 못 찾으면 OBS 방식(기본 통신 장치)
 }
 
@@ -1097,9 +1160,9 @@ void Recorder::tick()
 		return;
 	last_tick_ = now;
 
-	// 마이크를 "default" 로 두었으면 윈도우 기본 장치가 바뀔 때 따라간다 (5초마다 확인)
-	if (audio_[2].source && (cfg_.mic_device == "default" || cfg_.mic_device.empty()) &&
-	    now - last_mic_check_ >= std::chrono::seconds(5)) {
+	// 5초마다 마이크 다시 확인: "default" 면 윈도우 기본 장치가 바뀔 때 따라가고,
+	// 고른 장치를 뺐으면 기본 장치로 대신 녹음하다가 다시 꽂으면 돌아간다
+	if (audio_[2].source && now - last_mic_check_ >= std::chrono::seconds(5)) {
 		last_mic_check_ = now;
 		std::string name;
 		std::string id = resolve_mic(cfg_.mic_device, name);
@@ -1110,7 +1173,7 @@ void Recorder::tick()
 			obs_data_set_string(u, "device_id", id.c_str());
 			obs_source_update(audio_[2].source, u);
 			obs_data_release(u);
-			blog(LOG_INFO, "[recorder] 기본 마이크가 바뀜: %s", name.c_str());
+			blog(LOG_INFO, "[recorder] 마이크가 바뀜: %s", name.c_str());
 		}
 	}
 
