@@ -32,6 +32,7 @@ from lumia_detect.teammate import combat_slots, dead_slots, new_deaths
 from lumia_detect.types import CombatInterval
 from hud_signals import EXIT_ROI_1080, MIN_INK, ClockStill, ShapeChange, exit_button_score, ink_mask
 from enemy_bars import enemy_teams, read_bars
+from match_metrics import MatchKA
 from match_state import MatchEvent, MatchTracker
 from swords import HOLD_SEC, SwordModel, badge_patch
 
@@ -165,6 +166,9 @@ class Engine:
         # 진행 중인 판의 K·TK 판독값 — 판 끝 이벤트에 마지막 확정값(판 전체 킬 수)을 붙인다
         self.match_k: list[tuple[float, int | None]] = []
         self.match_tk: list[tuple[float, int | None]] = []
+        # 놓친 교전 지표: 판 동안 K·A 증가와 신호를 모아 판 끝 이벤트에 붙인다 (match_metrics.py).
+        # 판이 끝난 뒤에도 다음 판 시작 전까지 남겨 둔다 — 판 끝 직후 닫히는 마지막 교전 구간까지 맞춰 봐야 하므로
+        self.match_ka: MatchKA | None = None
         self.close_on_match_end = False
         self.samples: deque[Sample] = deque()
         self.closed_until = -math.inf
@@ -204,6 +208,7 @@ class Engine:
         self._apply_match_events(self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score))
         if combat is None:
             # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다
+            self._record_ka(s)
             return s
         face = channel_stats(p.crop(frame, "face"))
         s.face_value = float(face.v.mean())
@@ -233,15 +238,25 @@ class Engine:
                 self.match_k.append((t, s.k))
             if self.tk_templates:
                 self.match_tk.append((t, s.tk))
+        self._record_ka(s)
         return s
+
+    def _record_ka(self, s: Sample) -> None:
+        if self.match.in_match and self.match_ka is not None:
+            self.match_ka.record(s, self.ka_templates is not None)
 
     def _apply_match_events(self, events: list[MatchEvent]) -> None:
         for ev in events:
             if ev.kind == "start":
                 self.match_k, self.match_tk = [], []
+                self.match_ka = MatchKA(ev.t, TAG_TOLERANCE_SEC)
             else:
                 ev.k = final_confirmed_value(self.match_k)
                 ev.tk = final_confirmed_value(self.match_tk)
+                if self.match_ka is not None and self.match_ka.increments is None:
+                    faces = [FaceStat(t=r.t, value=r.face_v, sat=r.face_s) for r in self.match_ka.recs if r.face_v is not None and r.face_s is not None]
+                    self.match_ka.close(real_deaths(detect_death(faces)))
+                    ev.ka = self.match_ka
                 # 판 끝(전멸·우승 결과 화면)은 마지막 교전 몇 초 뒤라 보통 SETTLE_SEC 대기가 안 끝났다.
                 # 다음 push 에서 열린 구간을 바로 닫아, 앱이 판 끝 즉시 저장할 때 마지막 교전도 함께 저장되게 한다
                 self.close_on_match_end = True
@@ -324,11 +339,18 @@ class Engine:
             self.closed_until = max(g.end, end)
             if self._is_lobby(samples, start, end):
                 self.lobby_skipped.append(g)  # 대기로비에서 손 푸는 싸움 — 본게임 아님
+                self._note_interval(g, "lobby")
                 continue
             if "teammate_only" in g.signals and "enemy_visible" not in g.signals:
+                self._note_interval(g, "teammate_no_enemy")
                 continue  # 팀원 교전은 적이 충분히 보였을 때만 (한 프레임 잡음 방지)
+            self._note_interval(g, "emitted")
             out.append(g)
         return out
+
+    def _note_interval(self, g: Engagement, status: str) -> None:
+        if self.match_ka is not None:
+            self.match_ka.add_interval(g.start, g.end, status)
 
     @staticmethod
     def _is_lobby(samples: list[Sample], start: float, end: float) -> bool:

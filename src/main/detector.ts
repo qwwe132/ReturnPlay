@@ -229,7 +229,8 @@ export class Detector extends EventEmitter {
         break;
       case 'match':
         // 화면 기준 판 시작/끝 (detector/match_state.py)
-        this.emit('match', { event: msg.event, t: Math.round(msg.t * 1000), reason: msg.reason, k: msg.k, tk: msg.tk });
+        // ka: 판 끝의 놓친 교전 지표 재료 (detector/match_metrics.py → matchMetrics.ts)
+        this.emit('match', { event: msg.event, t: Math.round(msg.t * 1000), reason: msg.reason, k: msg.k, tk: msg.tk, ka: msg.ka });
         break;
       case 'error':
         if (msg.for === 'frame') this.inFlight = false;
