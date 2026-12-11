@@ -60,7 +60,8 @@ export class ClipManager extends EventEmitter {
 
   mark(): void {
     if (!this.ready()) return;
-    const { preSeconds, postSeconds } = this.store.settings;
+    // F9 는 장면이 끝난 뒤 누르는 경우가 많아 교전과 따로 앞뒤 시간을 둔다
+    const { manualPreSeconds: preSeconds, manualPostSeconds: postSeconds } = this.store.settings;
     const now = Date.now();
     const merged = this.request(now - preSeconds * 1000, now + postSeconds * 1000, { at: now, kind: 'manual' });
     this.notice('info', merged ? `마커 추가 (마커 ${merged.markers.length}개)` : `마커 저장됨 — ${postSeconds}초 후 클립 저장`);

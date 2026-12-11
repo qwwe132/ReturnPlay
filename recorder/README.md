@@ -49,6 +49,7 @@ build\recorder-dist\bin\64bit\returnplay-recorder-console.exe --dir D:\ReplayHel
 ```
 
 실행 중에 `save` / `status` / `shot` / `stop` / `start` / `quit` 를 입력. `--help` 로 옵션 목록.
+`--out WxH|native`(캔버스 크기) · `--fps N` · `--scale WxH`(인코더에서만 줄여 녹화, 캔버스·스크린샷은 그대로 — 앱의 720p 녹화가 이것) 로 화질을 바꿔 시험할 수 있다.
 `node recorder\scripts\smoke-test.mjs` 는 띄우기 → 저장 → 스크린샷 → ffprobe 로 트랙 확인까지 자동으로 한다.
 로그: `%LOCALAPPDATA%\ReturnPlay\recorder\logs`.
 

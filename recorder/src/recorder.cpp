@@ -40,6 +40,8 @@ void RecorderConfig::load(obs_data_t *d)
 	num("out_width", out_width);
 	num("out_height", out_height);
 	num("fps", fps);
+	num("scale_width", scale_width);
+	num("scale_height", scale_height);
 	str("encoder", encoder);
 	num("bitrate_kbps", bitrate_kbps);
 	num("keyint_sec", keyint_sec);
@@ -65,6 +67,8 @@ void RecorderConfig::save(obs_data_t *d) const
 	obs_data_set_int(d, "out_width", out_width);
 	obs_data_set_int(d, "out_height", out_height);
 	obs_data_set_int(d, "fps", fps);
+	obs_data_set_int(d, "scale_width", scale_width);
+	obs_data_set_int(d, "scale_height", scale_height);
 	obs_data_set_string(d, "encoder", encoder.c_str());
 	obs_data_set_int(d, "bitrate_kbps", bitrate_kbps);
 	obs_data_set_int(d, "keyint_sec", keyint_sec);
@@ -724,6 +728,12 @@ bool Recorder::create_encoders(const std::string &video_id, std::string &err)
 	if (!venc_) {
 		err = "영상 인코더를 만들지 못했습니다: " + video_id;
 		return false;
+	}
+	// 출력보다 작게 녹화: 인코더 앞에서 GPU 로 줄인다 (캔버스·감지기 화면은 그대로)
+	if (cfg_.scale_width && cfg_.scale_height && (cfg_.scale_width != out_w_ || cfg_.scale_height != out_h_)) {
+		obs_encoder_set_scaled_size(venc_, cfg_.scale_width, cfg_.scale_height);
+		obs_encoder_set_gpu_scale_type(venc_, OBS_SCALE_BICUBIC);
+		blog(LOG_INFO, "[recorder] 인코더 크기 %ux%u (출력 %ux%u)", cfg_.scale_width, cfg_.scale_height, out_w_, out_h_);
 	}
 	obs_encoder_set_video(venc_, obs_get_video());
 

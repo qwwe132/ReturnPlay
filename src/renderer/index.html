@@ -205,7 +205,25 @@
                   <option value="window">창 캡처</option>
                   <option value="monitor">모니터 캡처</option>
                 </select></span></label>
-              <label class="field" title="1080p 60fps 권장 20000"><span class="fl">영상 비트레이트</span><span class="ctl"><input id="setBitrate" class="inp tiny" type="number" min="2000" max="100000" step="1000" /><span class="unit">kbps</span></span></label>
+              <label class="field" title="원본: 게임 화면 크기 그대로. 낮출수록 파일이 작아집니다 (교전 감지는 해상도와 관계없이 똑같이 됩니다)"><span class="fl">해상도</span><span class="ctl">
+                <select id="setRecRes" class="inp">
+                  <option value="source">원본</option>
+                  <option value="1080p">1080p</option>
+                  <option value="720p">720p</option>
+                </select></span></label>
+              <label class="field"><span class="fl">프레임</span><span class="ctl">
+                <select id="setRecFps" class="inp">
+                  <option value="60">60프레임</option>
+                  <option value="30">30프레임</option>
+                </select></span></label>
+              <label class="field" title="보통: 해상도·프레임에 맞춘 유튜브 업로드 권장값 (1080p 60프레임 12Mbps). 높음: 보통의 1.6배"><span class="fl">화질</span><span class="ctl">
+                <select id="setRecQuality" class="inp">
+                  <option value="normal">보통</option>
+                  <option value="high">높음</option>
+                  <option value="custom">직접 입력</option>
+                </select></span></label>
+              <label id="setBitrateRow" class="field"><span class="fl">영상 비트레이트</span><span class="ctl"><input id="setBitrate" class="inp tiny" type="number" min="2000" max="100000" step="1000" /><span class="unit">kbps</span></span></label>
+              <div id="recSizeEstimate" class="muted small" title="켠 소리 트랙까지 더한 값입니다. 실제 크기는 장면에 따라 조금 다릅니다"></div>
               <label class="check" title="이터널 리턴을 관리자 권한으로 실행하면 녹화 프로그램도 관리자 권한이어야 게임 캡처가 됩니다. 처음 한 번 윈도우 확인 창이 뜨고(작업 스케줄러에 등록), 그 뒤로는 뜨지 않습니다. 녹화가 안 되면 앱이 알려 줍니다"><input id="setRecAdmin" type="checkbox" /> 관리자 권한으로 녹화 <span class="muted small">게임을 관리자 권한으로 실행할 때만</span></label>
               <div class="row dev-only">
                 <button id="btnRecStart" class="btn">녹화 프로그램 시작</button>
@@ -235,8 +253,10 @@
           </section>
           <section>
             <h3>클립</h3>
-            <label class="field"><span class="fl">교전·마커 앞</span><span class="ctl"><input id="setPre" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
-            <label class="field"><span class="fl">교전·마커 뒤</span><span class="ctl"><input id="setPost" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
+            <label class="field"><span class="fl">교전 앞</span><span class="ctl"><input id="setPre" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
+            <label class="field"><span class="fl">교전 뒤</span><span class="ctl"><input id="setPost" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
+            <label class="field" title="장면이 끝난 뒤 누르는 경우가 많아 앞을 길게 잡습니다"><span class="fl">F9 직접 저장 앞</span><span class="ctl"><input id="setManualPre" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
+            <label class="field"><span class="fl">F9 직접 저장 뒤</span><span class="ctl"><input id="setManualPost" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
             <label class="field"><span class="fl">최대 클립 길이</span><span class="ctl"><input id="setMax" class="inp tiny" type="number" min="10" /><span class="unit">초</span></span></label>
             <label class="field"><span class="fl">마커 단축키</span><span class="ctl"><input id="setHotkey" class="inp tiny" placeholder="F9" /><span class="unit"></span></span></label>
             <label class="field"><span class="fl">저장 폴더</span><span class="ctl"><span id="setDir" class="path"></span><button id="btnDir" class="btn small">변경</button></span></label>

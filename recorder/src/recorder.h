@@ -45,6 +45,9 @@ struct RecorderConfig {
 	uint32_t out_width = 1920; // 0 이면 캔버스(모니터) 크기 그대로
 	uint32_t out_height = 1080;
 	uint32_t fps = 60;
+	// 인코더에서만 줄일 크기 (0 = 출력 크기 그대로). 캔버스는 그대로라 감지기용 화면은 선명하게 남는다
+	uint32_t scale_width = 0;
+	uint32_t scale_height = 0;
 	std::string encoder = "auto"; // auto 또는 OBS 인코더 id
 	int bitrate_kbps = 20000;
 	int keyint_sec = 1; // 클립을 -c copy 로 자를 때 시작 위치가 정확하도록 짧게
@@ -78,6 +81,8 @@ public:
 	const std::string &encoder_id() const { return active_encoder_; }
 	std::vector<std::string> available_video_encoders() const;
 	void fill_status(obs_data_t *d) const;
+	uint32_t base_width() const { return base_w_; }
+	uint32_t base_height() const { return base_h_; }
 
 	// 메인 스레드에서 0.5초쯤마다 부른다: 게임 창 확인, 후킹 실패·검은 화면이면 캡처 방식 자동 전환
 	void tick();

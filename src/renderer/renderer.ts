@@ -19,9 +19,11 @@ import type {
   RendererApi,
   RoiSet,
   UpdateNotice,
+  Settings,
 } from '../shared/types';
 import { isProtectedClip, isUncertainClip } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
+import { audioTrackCount, megabytesPerMinute, recordSize, videoBitrateFor } from '../shared/recordQuality';
 import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 import { fillIcons, ICONS } from './icons';
 import { MicTest } from './micTest';
@@ -39,6 +41,13 @@ const el = {
   setCapture: $<HTMLSelectElement>('setCapture'),
   setRecAdmin: $<HTMLInputElement>('setRecAdmin'),
   setBitrate: $<HTMLInputElement>('setBitrate'),
+  setRecRes: $<HTMLSelectElement>('setRecRes'),
+  setRecFps: $<HTMLSelectElement>('setRecFps'),
+  setRecQuality: $<HTMLSelectElement>('setRecQuality'),
+  setBitrateRow: $('setBitrateRow'),
+  recSizeEstimate: $('recSizeEstimate'),
+  setManualPre: $<HTMLInputElement>('setManualPre'),
+  setManualPost: $<HTMLInputElement>('setManualPost'),
   setRecMic: $<HTMLInputElement>('setRecMic'),
   setRecGame: $<HTMLInputElement>('setRecGame'),
   setRecOther: $<HTMLInputElement>('setRecOther'),
@@ -229,7 +238,9 @@ function builtinSummary(s: RecorderStatus): string {
 }
 
 function renderRecorder(s: RecorderStatus): void {
+  const baseChanged = s.baseSize?.width !== state.recorder?.baseSize?.width || s.baseSize?.height !== state.recorder?.baseSize?.height;
   state.recorder = s;
+  if (baseChanged) renderRecordEstimate(); // 원본 해상도 예상 용량은 게임 화면 크기에 따라 다름
   if (s.connecting) chip(el.recStatus, 'warn', '녹화 준비 중', '');
   else if (s.connected) chip(el.recStatus, 'ok', '내장 녹화', builtinSummary(s));
   else chip(el.recStatus, s.error ? 'err' : '', '내장 녹화', s.error ?? '꺼짐 — 게임이 켜지면 자동 시작');
@@ -266,7 +277,7 @@ function renderPending(list: PendingCapture[]): void {
       ...state.pending.map((p) => {
         const c = h('div', 'pending-chip');
         const left = Math.max(0, (p.saveAt - Date.now()) / 1000);
-        const total = state.settings.postSeconds;
+        const total = p.engagements ? state.settings.postSeconds : state.settings.manualPostSeconds;
         const bar = h('div', 'bar');
         const fill = h('i');
         fill.style.width = `${Math.min(100, 100 - (left / total) * 100)}%`;
@@ -960,6 +971,28 @@ async function renderStorageInfo(): Promise<void> {
   }
 }
 
+/** 설정 화면에서 고른 녹화 화질(저장 전 값)로 예상 용량을 보여 준다 */
+function renderRecordEstimate(): void {
+  const form = {
+    recordResolution: el.setRecRes.value as Settings['recordResolution'],
+    recordFps: Number(el.setRecFps.value) === 30 ? 30 : 60,
+    recordQuality: el.setRecQuality.value as Settings['recordQuality'],
+    videoBitrateKbps: Math.max(2000, Number(el.setBitrate.value) || 0),
+  } as const;
+  const base = state.recorder.baseSize ?? { width: 1920, height: 1080 };
+  const kbps = videoBitrateFor(form, base);
+  const tracks = audioTrackCount({ recordGame: el.setRecGame.checked, recordOther: el.setRecOther.checked, recordMic: el.setRecMic.checked });
+  const mb = megabytesPerMinute(kbps, tracks);
+  el.setBitrateRow.hidden = form.recordQuality !== 'custom';
+  const size = recordSize(form.recordResolution, base);
+  const sizeText = form.recordResolution === 'source' ? ` · ${size.width}x${size.height}` : '';
+  el.recSizeEstimate.textContent = `1분에 약 ${Math.round(mb)}MB (영상 ${Math.round(kbps / 100) / 10}Mbps${sizeText})`;
+}
+for (const x of [el.setRecRes, el.setRecFps, el.setRecQuality, el.setBitrate, el.setRecGame, el.setRecOther, el.setRecMic]) {
+  x.addEventListener('change', renderRecordEstimate);
+  x.addEventListener('input', renderRecordEstimate);
+}
+
 function renderSettings(): void {
   const s = state.settings;
   el.setCapture.value = s.captureMode;
@@ -971,6 +1004,12 @@ function renderSettings(): void {
   el.setMicMono.checked = s.micMono;
   el.setPre.value = String(s.preSeconds);
   el.setPost.value = String(s.postSeconds);
+  el.setManualPre.value = String(s.manualPreSeconds);
+  el.setManualPost.value = String(s.manualPostSeconds);
+  el.setRecRes.value = s.recordResolution;
+  el.setRecFps.value = String(s.recordFps);
+  el.setRecQuality.value = s.recordQuality;
+  renderRecordEstimate();
   el.setMax.value = String(s.maxClipSeconds);
   el.setHotkey.value = s.hotkey;
   el.setAuto.checked = s.autoStartBuffer;
@@ -1372,6 +1411,11 @@ el.btnSaveSettings.addEventListener('click', () =>
       micDevice: micTest.value(),
       preSeconds: Number(el.setPre.value),
       postSeconds: Number(el.setPost.value),
+      manualPreSeconds: Number(el.setManualPre.value),
+      manualPostSeconds: Number(el.setManualPost.value),
+      recordResolution: el.setRecRes.value as Settings['recordResolution'],
+      recordFps: Number(el.setRecFps.value) === 30 ? 30 : 60,
+      recordQuality: el.setRecQuality.value as Settings['recordQuality'],
       maxClipSeconds: Number(el.setMax.value),
       hotkey: el.setHotkey.value.trim() || 'F9',
       autoStartBuffer: el.setAuto.checked,
