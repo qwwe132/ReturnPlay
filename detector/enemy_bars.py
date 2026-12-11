@@ -121,7 +121,7 @@ def make_palette(colors: dict[str, RGB]) -> Palette:
 
 
 def palette_for(preset: str | None = "default", custom: dict[str, RGB] | None = None) -> Palette:
-    """앱 설정 → 팔레트. 'custom' 은 사용자가 캡처로 읽은 색, 모자라거나 모르는 이름이면 기본값."""
+    """앱 설정 → 팔레트. 'custom' 은 사용자가 컬러 코드로 넣은 색, 모자라거나 모르는 이름이면 기본값."""
     if preset == "custom" and custom:
         base = dict(PALETTE)
         base.update({k: _rgb(v) for k, v in custom.items() if k in KEYS})
