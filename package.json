@@ -1,6 +1,6 @@
 {
   "name": "game-clip-assistant",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "ReturnPlay — OBS 리플레이 버퍼로 게임 교전을 자동 저장하는 하이라이트 앱",
   "main": "dist/main/main.js",
   "private": true,
