@@ -12,7 +12,7 @@ Electron 이 stdin 으로 JSON 한 줄씩 보낸다:
   {"type":"build_templates","labels":{"<clusterId>": 0~9 | -1 | null}}
   {"type":"collect_reset"}
 stdout 으로 JSON 한 줄씩 응답한다 (ready / frame_done / engagement / collect_list / templates_built / log / error /
-bar_hint — 설정은 기본값인데 색약 프리셋 체력바 색으로 보이는 바가 자주 보임, 프로세스마다 한 번).
+bar_hint — 설정은 기본값인데 색약 프리셋 체력바나 색 표에 없는 색 바가 자주 보임, 프로세스마다 한 번).
 """
 from __future__ import annotations
 
@@ -39,6 +39,8 @@ LOG_MAX_FRAMES = 7200  # 2fps 기준 1시간
 LOG_THUMB_SIZE = (640, 360)
 # 색약 프리셋 아군 초록 바가 이만큼의 프레임에서 보이면 안내 (2fps 기준 누적 약 15초)
 CB_HINT_FRAMES = 30
+UNKNOWN_HINT_BARS = 200  # 모르는 색 비율은 바를 이만큼 본 뒤에 판단
+UNKNOWN_HINT_RATE = 0.1
 
 
 class FrameLog:
@@ -111,6 +113,18 @@ def decode_image(b64: str) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)  # 원본 판정 함수는 RGB 기준
 
 
+def bar_hint_due(engine: Engine) -> bool:
+    """기본값 설정인데 게임 체력바 색을 바꾼 것 같으면 True.
+
+    색약 아군 초록 바가 자주 보이거나, 찾은 바 중 색 표에 없는 색이 많을 때 (맞춤 색).
+    기본 색 녹화 600장에선 모르는 색 0.2%, 맞춤 색 영상에선 21.6% (2026-12-11 측정).
+    """
+    st = engine.bar_stats
+    return engine.cb_hint_frames >= CB_HINT_FRAMES or (
+        st["seen"] >= UNKNOWN_HINT_BARS and st["unknown"] >= UNKNOWN_HINT_RATE * st["seen"]
+    )
+
+
 def bar_palette(msg: dict | None) -> Palette:
     """앱 설정 "게임 체력바 색" → 팔레트 ({"preset": ..., "custom": {"self": [r,g,b], ...}})"""
     msg = msg or {}
@@ -172,7 +186,7 @@ class Sidecar:
             emit({"type": "engagement", **e.to_json()})
         self.report_lobby()
         self.report_match()
-        if not self.cb_hint_sent and self.engine.cb_hint_frames >= CB_HINT_FRAMES:
+        if not self.cb_hint_sent and bar_hint_due(self.engine):
             self.cb_hint_sent = True
             emit({"type": "bar_hint"})
         emit({

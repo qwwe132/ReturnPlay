@@ -158,8 +158,10 @@ class Engine:
         self.profile = profile
         # 게임 체력바 색 (앱 설정 "게임 체력바 색"). 판 중에 바꿔도 엔진을 새로 만들지 않고 이것만 바꾼다
         self.bar_palette = bar_palette or DEFAULT_PALETTE
-        # 기본 팔레트인데 색약 프리셋 아군 초록 바가 보인 프레임 수 (main.py 가 '색약 설정을 쓰시나요?' 안내를 띄운다)
+        # 기본 팔레트인데 색약 프리셋 아군 초록 바가 보인 프레임 수, 찾은 바 중 색 표에 없는 색 바 수
+        # (main.py 가 '체력바 색을 바꾸셨나요?' 안내를 띄운다)
         self.cb_hint_frames = 0
+        self.bar_stats: dict[str, int] = {"seen": 0, "unknown": 0}
         self.swords = swords or SwordModel.default()
         self.weights = dict(DEFAULT_WEIGHTS) | EXTRA_WEIGHTS | (weights or {})
         self.k_shape = ShapeChange()
@@ -222,8 +224,9 @@ class Engine:
         rings = [p.crop(frame, "team_ring1"), p.crop(frame, "team_ring2")]
         s.dead_teammates = tuple(dead_slots(bars))
         s.team_combat = bool(combat_slots(rings, bars))
-        bars_on_screen = read_bars(frame, self.bar_palette)
-        if self.bar_palette == DEFAULT_PALETTE and cb_ally_like(bars_on_screen):
+        default_colors = self.bar_palette == DEFAULT_PALETTE
+        bars_on_screen = read_bars(frame, self.bar_palette, self.bar_stats if default_colors else None)
+        if default_colors and cb_ally_like(bars_on_screen):
             self.cb_hint_frames += 1
         # 내 체력바(자신 색)가 같은 화면에 있을 때만 적을 센다 — 카메라만 옮겨 멀리 있는 팀원 교전을 구경하는 장면은
         # 내가 갈 수 없는 싸움이라 내 교전이 아님 (2026-12-09 사용자 판정 #4). 킬 교전 25개에서 이 조건으로 잃은 것 없음

@@ -165,8 +165,11 @@ def _dark_mask(frame_rgb: np.ndarray, gray: np.ndarray, pal: Palette) -> np.ndar
     return mask.astype(np.uint8)
 
 
-def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None) -> list[Bar]:
-    """RGB 프레임(16:9)에서 플레이어 체력바를 찾아 팀 색으로 분류한다."""
+def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None, counts: dict[str, int] | None = None) -> list[Bar]:
+    """RGB 프레임(16:9)에서 플레이어 체력바를 찾아 팀 색으로 분류한다.
+
+    counts 를 주면 찾은 바 수(seen)와 색 표에 없는 색이라 버린 바 수(unknown)를 더한다.
+    """
     pal = palette or DEFAULT_PALETTE
     h, w = frame_rgb.shape[:2]
     if h != 1080:
@@ -204,6 +207,9 @@ def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None) -> list[Bar
             fill[:, : left.shape[1]] = left
         color = np.median(hp[fill].astype(np.float32), axis=0)
         team = pal.nearest(color)
+        if counts is not None:
+            counts["seen"] = counts.get("seen", 0) + 1
+            counts["unknown"] = counts.get("unknown", 0) + (team is None)
         if team:
             bars.append(Bar(team=team, x=x, y=y, color=_rgb(color)))
     return bars

@@ -199,6 +199,36 @@ class EngineEnemyTest(unittest.TestCase):
         self.assertNotIn("enemy_visible", out[0].signals)  # 기본값으론 팀6 이 아군 파랑
         self.assertEqual(e.cb_hint_frames, 6)
 
+    def test_unknown_colors_counted_for_hint(self):
+        """기본값인데 색 표에 없는 색(맞춤 색) 바가 많으면 안내. 기본 색 바만 있으면 안내 안 함"""
+        from types import SimpleNamespace
+
+        from main import UNKNOWN_HINT_BARS, bar_hint_due
+
+        def scene(img, other):
+            draw_real_bar(img, 887, 362, PALETTE["self"])
+            draw_real_bar(img, 300, 600, other)
+            return draw_real_bar(img, 1100, 500, other)
+
+        custom = [scene(frame(combat=True), (0, 230, 230)) for _ in range(5)]  # 청록: 기본 색 표와 멀다
+        e = Engine(PROFILE)
+        run(e, [frame() for _ in range(5)] + custom)
+        self.assertEqual(e.bar_stats, {"seen": 15, "unknown": 10})
+        e = Engine(PROFILE)
+        run(e, [frame() for _ in range(5)] + [scene(frame(combat=True), PALETTE["t5"]) for _ in range(5)])
+        self.assertEqual(e.bar_stats, {"seen": 15, "unknown": 0})
+        e = Engine(PROFILE, bar_palette=palette_for("protan"))  # 기본값이 아니면 세지 않음
+        run(e, [frame() for _ in range(5)] + custom)
+        self.assertEqual(e.bar_stats, {"seen": 0, "unknown": 0})
+
+        def due(seen, unknown, cb=0):
+            return bar_hint_due(SimpleNamespace(cb_hint_frames=cb, bar_stats={"seen": seen, "unknown": unknown}))
+
+        self.assertFalse(due(UNKNOWN_HINT_BARS - 1, 100))  # 아직 적게 봄
+        self.assertTrue(due(UNKNOWN_HINT_BARS, 40))
+        self.assertFalse(due(5000, 10))  # 기본 색 녹화 수준 (0.2%)
+        self.assertTrue(due(0, 0, cb=30))
+
     def test_enemy_visible_promotes_score(self):
         e = Engine(PROFILE)
         frames = [frame() for _ in range(20)] + [with_enemy(frame(combat=True)) for _ in range(6)] + [frame() for _ in range(40)]

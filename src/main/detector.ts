@@ -253,7 +253,7 @@ export class Detector extends EventEmitter {
         this.emit('log', msg.message);
         break;
       case 'bar_hint':
-        // 설정은 기본값인데 색약 프리셋 체력바 색으로 보이는 바가 자주 보임
+        // 설정은 기본값인데 색약 프리셋 체력바나 색 표에 없는 색 바가 자주 보임
         this.emit('bar-hint');
         break;
       default:
