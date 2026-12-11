@@ -1,4 +1,5 @@
 #include "recorder.h"
+#include "exclude_audio.h"
 
 #include <windows.h>
 #include <initguid.h>
@@ -42,14 +43,11 @@ void RecorderConfig::load(obs_data_t *d)
 	num("bitrate_kbps", bitrate_kbps);
 	num("keyint_sec", keyint_sec);
 	num("audio_bitrate_kbps", audio_bitrate_kbps);
-	flag("desktop_audio", desktop_audio);
-	str("desktop_device", desktop_device);
+	flag("game_audio", game_audio);
+	flag("other_audio", other_audio);
 	flag("mic_audio", mic_audio);
 	str("mic_device", mic_device);
 	flag("mic_mono", mic_mono);
-	flag("game_audio", game_audio);
-	flag("discord_audio", discord_audio);
-	str("discord_exe", discord_exe);
 }
 
 void RecorderConfig::save(obs_data_t *d) const
@@ -70,14 +68,11 @@ void RecorderConfig::save(obs_data_t *d) const
 	obs_data_set_int(d, "bitrate_kbps", bitrate_kbps);
 	obs_data_set_int(d, "keyint_sec", keyint_sec);
 	obs_data_set_int(d, "audio_bitrate_kbps", audio_bitrate_kbps);
-	obs_data_set_bool(d, "desktop_audio", desktop_audio);
-	obs_data_set_string(d, "desktop_device", desktop_device.c_str());
+	obs_data_set_bool(d, "game_audio", game_audio);
+	obs_data_set_bool(d, "other_audio", other_audio);
 	obs_data_set_bool(d, "mic_audio", mic_audio);
 	obs_data_set_string(d, "mic_device", mic_device.c_str());
 	obs_data_set_bool(d, "mic_mono", mic_mono);
-	obs_data_set_bool(d, "game_audio", game_audio);
-	obs_data_set_bool(d, "discord_audio", discord_audio);
-	obs_data_set_string(d, "discord_exe", discord_exe.c_str());
 }
 
 // ---------------------------------------------------------------- 시작·종료
@@ -120,6 +115,31 @@ static std::string window_string(HWND hwnd, const std::string &exe)
 static const int kPriorityExe = 2; // WINDOW_PRIORITY_EXE
 
 static HWND find_window_by_exe(const std::string &exe);
+
+// 창의 프로세스가 관리자 권한(상승)인지. 일반 권한에서는 상승된 프로세스의 토큰을 못 열므로 "접근 거부" 도 상승으로 본다
+static bool window_process_elevated(HWND hwnd)
+{
+	DWORD pid = 0;
+	GetWindowThreadProcessId(hwnd, &pid);
+	if (!pid)
+		return false;
+	HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+	if (!proc)
+		return GetLastError() == ERROR_ACCESS_DENIED;
+	bool elevated = false;
+	HANDLE token = nullptr;
+	if (OpenProcessToken(proc, TOKEN_QUERY, &token)) {
+		TOKEN_ELEVATION te = {};
+		DWORD len = 0;
+		if (GetTokenInformation(token, TokenElevation, &te, sizeof(te), &len))
+			elevated = te.TokenIsElevated != 0;
+		CloseHandle(token);
+	} else {
+		elevated = GetLastError() == ERROR_ACCESS_DENIED;
+	}
+	CloseHandle(proc);
+	return elevated;
+}
 
 // 윈도우 "기본 장치"(eConsole) 녹음 장치의 id·이름.
 // OBS 의 마이크 "default" 는 "기본 통신 장치"(eCommunications)를 써서, 둘을 다르게 둔 PC 에서는 엉뚱한 마이크를 잡는다.
@@ -190,6 +210,8 @@ bool Recorder::startup(const std::string &exe_dir, const std::string &config_dir
 		err = "obs_startup 실패";
 		return false;
 	}
+
+	register_exclude_audio_source();
 
 	obs_audio_info ai = {};
 	ai.samples_per_sec = 48000;
@@ -386,18 +408,18 @@ bool Recorder::build_sources(std::string &err)
 	start_black_probe();
 	obs_set_output_source(0, obs_scene_get_source(scene_));
 
-	// 트랙(믹서 비트): 1=전체 믹스, 2=게임, 3=마이크, 4=디스코드
-	if (cfg_.desktop_audio) {
-		obs_data_t *s = obs_data_create();
-		obs_data_set_string(s, "device_id", cfg_.desktop_device.c_str());
-		add_audio(0, "wasapi_output_capture", s, 1 << 0, 1);
-		obs_data_release(s);
-	}
+	// 트랙(믹서 비트): 1=켠 소리 합본, 2=게임, 3=게임 외 소리, 4=마이크. 꺼진 소리는 소스를 만들지 않아 합본에도 없다
 	if (cfg_.game_audio) {
 		obs_data_t *s = obs_data_create();
 		obs_data_set_string(s, "window", window_string(find_window_by_exe(cfg_.game_exe), cfg_.game_exe).c_str());
 		obs_data_set_int(s, "priority", kPriorityExe);
-		add_audio(1, "wasapi_process_output_capture", s, 1 << 1, 2);
+		add_audio(0, "wasapi_process_output_capture", s, (1 << 0) | (1 << 1), 1);
+		obs_data_release(s);
+	}
+	if (cfg_.other_audio) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "exclude_exe", cfg_.game_exe.c_str());
+		add_audio(1, kExcludeAudioSourceId, s, (1 << 0) | (1 << 2), 2);
 		obs_data_release(s);
 	}
 	if (cfg_.mic_audio) {
@@ -405,17 +427,10 @@ bool Recorder::build_sources(std::string &err)
 		mic_device_id_ = resolve_mic(cfg_.mic_device, mic_device_name_);
 		obs_data_set_string(s, "device_id", mic_device_id_.c_str());
 		blog(LOG_INFO, "[recorder] 마이크: %s (%s)%s", mic_device_name_.c_str(), mic_device_id_.c_str(), cfg_.mic_mono ? ", 모노" : "");
-		add_audio(2, "wasapi_input_capture", s, (1 << 0) | (1 << 2), 3);
+		add_audio(2, "wasapi_input_capture", s, (1 << 0) | (1 << 3), 3);
 		// OBS 고급 오디오 속성의 "모노"와 같다: 채널을 섞어 양쪽에 똑같이
 		if (cfg_.mic_mono && audio_[2].source)
 			obs_source_set_flags(audio_[2].source, obs_source_get_flags(audio_[2].source) | OBS_SOURCE_FLAG_FORCE_MONO);
-		obs_data_release(s);
-	}
-	if (cfg_.discord_audio) {
-		obs_data_t *s = obs_data_create();
-		obs_data_set_string(s, "window", window_string(find_window_by_exe(cfg_.discord_exe), cfg_.discord_exe).c_str());
-		obs_data_set_int(s, "priority", kPriorityExe);
-		add_audio(3, "wasapi_process_output_capture", s, 1 << 3, 4);
 		obs_data_release(s);
 	}
 	return true;
@@ -680,6 +695,7 @@ void Recorder::fill_status(obs_data_t *d) const
 	obs_data_set_string(d, "capture_reason", capture_reason_.c_str());
 	obs_data_set_bool(d, "game_window", game_window_);
 	obs_data_set_bool(d, "game_minimized", game_minimized_);
+	obs_data_set_bool(d, "game_elevated", game_elevated_);
 	obs_data_set_bool(d, "black", black_);
 	obs_data_set_string(d, "mic_device_name", mic_device_name_.c_str());
 	obs_data_set_string(d, "hooked_exe", hooked_exe_.c_str());
@@ -935,8 +951,9 @@ void Recorder::tick()
 		wchar_t cls[128] = {};
 		if (hwnd)
 			GetClassNameW(hwnd, cls, 128);
-		blog(LOG_INFO, "[recorder] 게임 창 %s: %p (%s), 최소화 %d", hwnd ? "찾음" : "없음", (void *)hwnd,
-		     to_utf8w(cls).c_str(), hwnd ? (int)IsIconic(hwnd) : -1);
+		game_elevated_ = hwnd && window_process_elevated(hwnd);
+		blog(LOG_INFO, "[recorder] 게임 창 %s: %p (%s), 최소화 %d, 관리자 권한 %d", hwnd ? "찾음" : "없음", (void *)hwnd,
+		     to_utf8w(cls).c_str(), hwnd ? (int)IsIconic(hwnd) : -1, (int)game_elevated_);
 		last_hwnd_ = hwnd;
 	}
 

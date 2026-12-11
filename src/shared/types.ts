@@ -6,15 +6,18 @@ export type CaptureMode = 'auto' | 'game' | 'window' | 'monitor';
 export interface Settings {
   recorder: RecorderKind;
   captureMode: CaptureMode;
-  /** 내장 녹화 프로그램을 관리자 권한으로 실행 (관리자 권한으로 도는 게임을 캡처하려면 필요, 작업 스케줄러 사용) */
+  /** 내장 녹화 프로그램을 관리자 권한으로 실행 (관리자 권한으로 도는 게임을 캡처하려면 필요, 작업 스케줄러 사용).
+   *  기본 끔 — 게임이 관리자 권한이라 녹화가 안 되면 앱이 안내한다 */
   recorderAdmin: boolean;
   /** 내장 녹화 영상 비트레이트 (kbps) */
   videoBitrateKbps: number;
-  /** 내장 녹화: 마이크·디스코드 트랙 */
+  /** 내장 녹화 오디오: 켠 것만 녹음. 트랙 1 = 켠 소리 합본, 2 게임, 3 게임 외 소리, 4 마이크 */
+  recordGame: boolean;
+  /** 게임 외 소리: 게임 프로세스만 뺀 PC 전체 소리 (디스코드·음악 등) */
+  recordOther: boolean;
   recordMic: boolean;
   /** 내장 녹화: 마이크를 모노로 (한쪽 입력에만 꽂힌 마이크를 양쪽에서 들리게) */
   micMono: boolean;
-  recordDiscord: boolean;
   obsUrl: string;
   obsPassword: string;
   /** 마커 이전 구간 (초) */
@@ -35,8 +38,10 @@ export interface Settings {
   detectEnabled: boolean;
   /** 감지용 OBS 캡처 초당 프레임 */
   detectFps: number;
-  /** 이 PvP 점수 미만인 교전은 클립으로 저장하지 않음 (0 = 전부 저장) */
+  /** 이 PvP 점수 미만인 교전은 클립으로 저장하지 않음 (0 = 전부 저장, 개발판 설정) */
   minPvpScore: number;
+  /** 사냥/불확실(PvP 0점) 교전도 클립으로 저장 (끄면 PvP 점수가 있는 교전과 F9 마커만) */
+  saveUncertain: boolean;
   /** 감지 프로세스용 Python 실행 파일 (비우면 detector/.venv 사용) */
   pythonPath: string;
   /** 감지 기록: 프레임마다 배지 조각·색 수·축소 화면을 저장 (디버그용) */
@@ -440,6 +445,8 @@ export interface RendererApi {
   /** 창의 X 를 눌렀을 때 — 앱 화면에 종료 확인 창을 띄운다 */
   onConfirmQuit(cb: () => void): () => void;
   quitApp(): Promise<void>;
+  /** 창만 숨기고 트레이에서 계속 실행 */
+  hideToTray(): Promise<void>;
   onDetector(cb: (s: DetectorStatus) => void): () => void;
   digitCollection(): Promise<DigitCollection>;
   buildDigitTemplates(labels: Record<number, number | null>): Promise<TemplateBuildResult>;
@@ -465,6 +472,7 @@ export const Events = {
 export const Invoke = {
   getState: 'state:get',
   quitApp: 'app:quit',
+  hideToTray: 'app:hide-to-tray',
   chooseObsPath: 'settings:choose-obs',
   connectObs: 'obs:connect',
   disconnectObs: 'obs:disconnect',

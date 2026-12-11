@@ -121,7 +121,7 @@ function showWindow(): void {
 }
 
 let confirmingQuit = false;
-/** 창의 X: 앱 화면(같은 스타일)에 종료 확인 창을 띄운다. 화면이 죽어 있으면 윈도우 기본 확인 창 */
+/** 창의 X: 앱 화면(같은 스타일)에 트레이에 최소화 / 종료 / 취소 창을 띄운다. 화면이 죽어 있으면 윈도우 기본 확인 창 */
 async function confirmQuit(): Promise<void> {
   if (confirmingQuit || !win) return;
   if (!win.webContents.isDestroyed() && !win.webContents.isCrashed()) {
@@ -134,14 +134,15 @@ async function confirmQuit(): Promise<void> {
     const { response } = await dialog.showMessageBox(win, {
       type: 'question',
       title: APP_NAME,
-      message: '종료하시겠습니까?',
-      detail: '종료하면 게임 감시와 교전 감지도 멈춥니다.',
-      buttons: ['예', '아니오'],
+      message: '창을 닫을까요?',
+      detail: '트레이에 최소화하면 게임 감시와 교전 감지가 계속됩니다. 종료하면 모두 멈춥니다.',
+      buttons: ['트레이에 최소화', '종료', '취소'],
       defaultId: 0,
-      cancelId: 1,
+      cancelId: 2,
       noLink: true,
     });
-    if (response === 0) quitApp();
+    if (response === 0) win?.hide();
+    else if (response === 1) quitApp();
   } finally {
     confirmingQuit = false;
   }
@@ -162,8 +163,8 @@ function createTray(): void {
 const PHASE_LABEL: Record<string, string> = {
   off: '게임 감시 꺼짐',
   waiting: '게임 기다리는 중',
-  launching: 'OBS 실행 중',
-  connecting: 'OBS 연결 중',
+  launching: '녹화 준비 중',
+  connecting: '녹화 준비 중',
   detecting: '게임 중 — 감지 중',
   finishing: '클립 정리 중',
   error: '오류',
@@ -219,6 +220,7 @@ function clipLine(c: Clip): string {
   const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
   const engs = c.engagements ?? [];
   if (!engs.length) return `${time} F9 마커 (${Math.round(c.duration)}초)`;
+  if (!DEV) return `${time} 교전 ${engs.length}`;
   const best = engs.reduce((a, b) => (b.score > a.score ? b : a));
   const sig = [...new Set(engs.flatMap((e) => e.signals).map((s) => SIGNAL_TEXT[s]).filter(Boolean))].join('·');
   return `${time} 교전 PvP ${best.score.toFixed(1)}${sig ? ` (${sig})` : ''}`;
@@ -244,6 +246,18 @@ function notifySession(list: Clip[], g?: GameRecord): void {
   lastNotification = n; // 가비지 컬렉션되면 클릭 이벤트가 사라짐
 }
 let lastNotification: Notification | null = null;
+
+/** 게임이 관리자 권한이라 녹화가 안 될 때 (내장 녹화가 판 하나에 한 번 알림) — 앱 안 알림 + 윈도우 알림 */
+function notifyAdminNeeded(what: string): void {
+  const message = `이터널 리턴이 관리자 권한으로 실행 중이라 ${what}이(가) 녹화되지 않고 있습니다. 설정 → 녹화 → "관리자 권한으로 녹화"를 켜 주세요. (다음 녹화 시작부터 적용)`;
+  send(Events.notice, { level: 'error', message });
+  if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-admin-needed.json'), JSON.stringify({ what, message }));
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: '관리자 권한 녹화가 필요합니다', body: message, icon: iconPath('icon.png') });
+  n.on('click', showWindow);
+  n.show();
+  lastNotification = n;
+}
 
 /** 판 제목 "쇼이치 TK 3 K 5" — HUD 판 끝 값이 없으면 교전 기록으로 근사 */
 function gameLabel(g: GameRecord, list: Clip[]): string {
@@ -524,7 +538,7 @@ function createWindow(): void {
     if (!START_HIDDEN || shownOnce) win?.show();
     shownOnce = true;
   });
-  // 닫기(X) = 종료 확인 창. 예 → 앱 종료, 아니오 → 그대로 둠 (트레이 메뉴 "종료"는 확인 없이 종료)
+  // 닫기(X) = 트레이에 최소화 / 종료 / 취소 창 (트레이 메뉴 "종료"는 확인 없이 종료)
   win.on('close', (e) => {
     if (quitting || !tray) return;
     e.preventDefault();
@@ -559,7 +573,8 @@ function applySettings(patch: Partial<Settings>): void {
     s.captureMode !== prev.captureMode ||
     s.recordMic !== prev.recordMic ||
     s.micMono !== prev.micMono ||
-    s.recordDiscord !== prev.recordDiscord ||
+    s.recordGame !== prev.recordGame ||
+    s.recordOther !== prev.recordOther ||
     s.videoBitrateKbps !== prev.videoBitrateKbps ||
     s.maxClipSeconds !== prev.maxClipSeconds ||
     s.gameProcess !== prev.gameProcess ||
@@ -584,6 +599,7 @@ function shouldDetect(): boolean {
 function setupIpc(): void {
   ipcMain.handle(Invoke.getState, () => state());
   ipcMain.handle(Invoke.quitApp, () => quitApp());
+  ipcMain.handle(Invoke.hideToTray, () => win?.hide());
   ipcMain.handle(Invoke.connectObs, (_e, url: string, password: string) => connectObs(url, password));
   ipcMain.handle(Invoke.disconnectObs, () => obs.disconnect());
   ipcMain.handle(Invoke.startBuffer, () => obs.startBuffer(false));
@@ -765,7 +781,7 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.lowSpaceWarnGB !== undefined) out.lowSpaceWarnGB = num(patch.lowSpaceWarnGB, 0, 100_000);
   if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
   if (patch.obsPath !== undefined) out.obsPath = String(patch.obsPath).trim().replace(/^"|"$/g, '');
-  if (patch.recorder !== undefined) out.recorder = patch.recorder === 'obs' ? 'obs' : 'builtin';
+  if (patch.recorder !== undefined) out.recorder = patch.recorder === 'obs' && (DEV || IS_TEST) ? 'obs' : 'builtin';
   if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   return out;
@@ -776,6 +792,9 @@ app.on('second-instance', () => showWindow());
 app.whenReady().then(() => {
   app.setAppUserModelId(APP_ID);
   store = new Store();
+  // 녹화 방식은 내장 녹화로 고정 (OBS 연동 설정은 화면에서 뺌, 코드는 남겨 둠). 개발판·테스트(가짜 OBS e2e)만 OBS 가능
+  // 원본 리플레이 유지도 개발용(화면에서 숨김) — 설치본에서 켜져 있으면 보이지 않는 곳에 원본이 쌓이므로 끈다
+  if (!DEV && !IS_TEST && (store.settings.recorder !== 'builtin' || store.settings.keepSourceReplay)) store.updateSettings({ recorder: 'builtin', keepSourceReplay: false });
   const builtin = new BuiltinRecorder({
     helperExe: helperExePath,
     settings: () => store.settings,
@@ -784,8 +803,9 @@ app.whenReady().then(() => {
     taskRecordFile: path.join(app.getPath('userData'), 'recorder-task.json'),
   });
   builtin.on('notice', (n) => send(Events.notice, n));
+  builtin.on('admin-needed', (what: string) => notifyAdminNeeded(what));
   obs = new Recorder(store, new ObsController(), builtin);
-  clips = new ClipManager(store, obs);
+  clips = new ClipManager(store, obs, DEV);
   detector = new Detector(obs, {
     appRoot: app.getAppPath(),
     dataDir: path.join(app.getPath('userData'), 'detector'),

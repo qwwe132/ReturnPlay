@@ -57,6 +57,10 @@ export class BuiltinRecorder extends EventEmitter {
   private closing = false;
   private base = { width: 1920, height: 1080 };
   private lastMeterEmit = 0;
+  /** 게임이 관리자 권한인데 게임 소리가 안 들어오기 시작한 때 */
+  private noGameAudioSince: number | null = null;
+  /** 이번 게임 실행에서 관리자 권한 안내를 이미 했는지 */
+  private adminWarned = false;
   private restartTimes: number[] = [];
 
   constructor(private readonly opts: Options) {
@@ -212,9 +216,10 @@ export class BuiltinRecorder extends EventEmitter {
       // 클립은 버퍼 끝부분을 잘라 쓰므로 최대 클립 길이보다 넉넉하게
       buffer_sec: s.maxClipSeconds + 30,
       bitrate_kbps: s.videoBitrateKbps,
+      game_audio: s.recordGame,
+      other_audio: s.recordOther,
       mic_audio: s.recordMic,
       mic_mono: s.micMono,
-      discord_audio: s.recordDiscord,
     };
   }
 
@@ -379,11 +384,34 @@ export class BuiltinRecorder extends EventEmitter {
     const meters: NonNullable<ObsStatus['meters']> = {};
     for (const [k, v] of Object.entries(sources)) meters[k] = { peakDb: Number(v.peak_db ?? -100), updates: Number(v.updates ?? 0) };
     this.status = { ...this.status, meters };
-    // 화면 갱신은 2초에 한 번이면 충분
     const now = Date.now();
+    this.checkElevation(!!msg.game_elevated, now);
+    // 화면 갱신은 2초에 한 번이면 충분
     if (now - this.lastMeterEmit >= 2000) {
       this.lastMeterEmit = now;
       this.emit('status', this.status);
+    }
+  }
+
+  /**
+   * 게임만 관리자 권한이면 녹화가 안 될 수 있다. 실제로 안 될 때만(화면이 검거나 게임 소리가 15초 넘게 안 들어옴)
+   * 게임 실행마다 한 번 'admin-needed' 를 낸다. 녹화 프로그램이 이미 관리자 권한이면 할 일 없음.
+   */
+  private checkElevation(gameElevated: boolean, now: number): void {
+    if (!gameElevated) {
+      this.adminWarned = false;
+      this.noGameAudioSince = null;
+      return;
+    }
+    if (this.status.elevated || !this.status.bufferActive || this.adminWarned) return;
+    const game = this.status.meters?.game;
+    const noGameAudio = this.opts.settings().recordGame && (!game || game.updates === 0);
+    if (noGameAudio) this.noGameAudioSince ??= now;
+    else this.noGameAudioSince = null;
+    const black = !!this.status.capture?.black;
+    if (black || (this.noGameAudioSince !== null && now - this.noGameAudioSince >= 15_000)) {
+      this.adminWarned = true;
+      this.emit('admin-needed', black ? '화면' : '게임 소리');
     }
   }
 

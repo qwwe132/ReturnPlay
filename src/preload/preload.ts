@@ -40,6 +40,7 @@ const api: RendererApi = {
   onClipAdded: (cb) => on(Events.clipAdded, cb),
   onConfirmQuit: (cb) => on(Events.confirmQuit, cb),
   quitApp: () => ipcRenderer.invoke(Invoke.quitApp),
+  hideToTray: () => ipcRenderer.invoke(Invoke.hideToTray),
   onDetector: (cb) => on(Events.detector, cb),
   digitCollection: () => ipcRenderer.invoke(Invoke.digitCollection),
   buildDigitTemplates: (labels) => ipcRenderer.invoke(Invoke.buildDigitTemplates, labels),
