@@ -129,6 +129,14 @@ export class Store {
     return g;
   }
 
+  removeGame(id: string): GameRecord | undefined {
+    const idx = this.data.games.findIndex((g) => g.id === id);
+    if (idx < 0) return undefined;
+    const [removed] = this.data.games.splice(idx, 1);
+    this.save();
+    return removed;
+  }
+
   updateSettings(patch: Partial<Settings>): Settings {
     this.data.settings = { ...this.data.settings, ...patch };
     this.save();

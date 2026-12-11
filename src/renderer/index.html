@@ -64,7 +64,21 @@
 
         <div id="playerView" class="player-view">
         <!-- 판 목록 -->
-        <section id="matchStrip" class="match-strip"></section>
+        <div class="strip-row">
+          <section id="matchStrip" class="match-strip"></section>
+          <button id="btnMatchPick" class="btn small strip-pick" title="여러 판을 골라 한 번에 영구 삭제 (★ 보관 클립은 남김). 판 카드를 우클릭해 한 판만 지울 수도 있습니다">판 고르기</button>
+        </div>
+        <!-- 판 골라서 삭제 -->
+        <div id="matchPickBar" class="pick-panel match-pick" hidden>
+          <div class="pick-head">
+            <span id="matchPickInfo"></span>
+            <div class="spacer"></div>
+            <button id="matchPickAll" class="btn small">전체 선택</button>
+            <button id="matchPickNone" class="btn small">전체 해제</button>
+            <button id="matchPickDelete" class="btn small danger-fill">선택 삭제</button>
+            <button id="matchPickCancel" class="btn small">취소</button>
+          </div>
+        </div>
 
         <!-- 선택한 판 / 클립 -->
         <div class="clip-head">
@@ -403,6 +417,7 @@
     </div>
 
     <div id="toasts" class="toasts"></div>
+    <div id="ctxMenu" class="ctx-menu" hidden></div>
     <script src="renderer.js"></script>
-  </body>
+</body>
 </html>

@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
+import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -528,14 +528,21 @@ async function cleanupStorage(): Promise<void> {
   }
 }
 
-/** 클립 기록과 파일을 영구 삭제 (다른 클립이 같은 파일을 쓰면 기록만). 지우지 못한 파일의 기록은 남긴다 */
-async function removeClipsPermanently(list: Clip[]): Promise<DeleteClipsResult> {
+const samePath = (a: string, b: string) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+
+/**
+ * 클립 기록과 파일을 영구 삭제 (다른 클립이 같은 파일을 쓰면 기록만). 지우지 못한 파일의 기록은 남긴다.
+ * withSource: 클립 기록의 sourcePath(앱이 녹화해 잘라 낸 원본 리플레이)가 아직 남아 있으면 그 파일 하나도 지운다.
+ * 이름 패턴·폴더로 찾지 않는다 — 저장 폴더에 사용자가 직접 녹화한 영상이 있을 수 있다
+ */
+async function removeClipsPermanently(list: Clip[], opts: { withSource?: boolean } = {}): Promise<DeleteClipsResult> {
   let freedBytes = 0;
   let removed = 0;
   const failed: string[] = [];
   for (const clip of list) {
     // 같은 파일을 쓰는 다른 클립이 남아 있으면 기록만 지운다 (목록 안의 클립끼리면 마지막 차례에 파일까지)
-    const lastUser = !store.clips.some((c) => c.id !== clip.id && c.filePath === clip.filePath);
+    const others = store.clips.filter((c) => c.id !== clip.id);
+    const lastUser = !others.some((c) => samePath(c.filePath, clip.filePath));
     if (lastUser) {
       const size = fileSize(clip.filePath);
       const r = await deleteFileWithRetry(clip.filePath);
@@ -545,12 +552,52 @@ async function removeClipsPermanently(list: Clip[]): Promise<DeleteClipsResult> 
       }
       if (r.deleted) freedBytes += size;
     }
+    const src = clip.sourcePath;
+    if (opts.withSource && src && !clip.sourceDeleted && !samePath(src, clip.filePath) && !others.some((c) => samePath(c.filePath, src) || samePath(c.sourcePath ?? '', src))) {
+      const size = fileSize(src);
+      const r = await deleteFileWithRetry(src);
+      if (r.deleted) freedBytes += size;
+      else if (!r.alreadyGone) console.error('[storage] 원본 리플레이 삭제 실패', src, r.error?.message);
+    }
     store.removeClip(clip.id);
     removed++;
   }
   for (const f of failed) console.error('[storage] 삭제 실패', f);
   send(Events.clips, store.clips.map(toView));
   return { removed, freedBytes, failed };
+}
+
+/**
+ * 판 통째 영구 삭제. ★ 보관 클립은 남기고 나머지 클립(과 앱 기록으로 이어진 원본 리플레이)을 지운다.
+ * ★ 가 하나도 안 남고 클립도 다 지워진 판은 판 기록(과 앱이 잘라 둔 초상화)까지 지워 빈 카드로 남지 않게 한다.
+ * 진행 중인 판은 건너뛴다
+ */
+async function deleteMatches(reqs: DeleteMatchRequest[]): Promise<DeleteMatchesResult> {
+  const open = store.openGame();
+  const todo = (Array.isArray(reqs) ? reqs : []).filter((r) => r && Array.isArray(r.clipIds) && !(r.gameId && r.gameId === open?.id));
+  const groups = todo.map((r) => {
+    const ids = new Set(r.clipIds);
+    const list = store.clips.filter((c) => ids.has(c.id));
+    // 진행 중인 판의 시간에 걸친 클립은 지우지 않는다 (판 기록 없는 구간으로 잘못 넘어온 경우까지)
+    const safe = list.filter((c) => !(open && inGame(c, open)));
+    return { gameId: r.gameId, kept: safe.filter((c) => c.kept).length, blocked: safe.length < list.length, victims: safe.filter((c) => !c.kept) };
+  });
+  const r = await removeClipsPermanently(
+    groups.flatMap((g) => g.victims),
+    { withSource: true },
+  );
+  let matchesRemoved = 0;
+  const portraitDir = path.join(app.getPath('userData'), 'portraits');
+  for (const g of groups) {
+    const allGone = g.victims.every((v) => !store.clips.some((c) => c.id === v.id));
+    if (g.kept || g.blocked || !allGone) continue;
+    matchesRemoved++;
+    if (!g.gameId) continue;
+    const game = store.removeGame(g.gameId);
+    if (game?.portrait && samePath(path.dirname(game.portrait), portraitDir)) await deleteFileWithRetry(game.portrait).catch(() => undefined);
+  }
+  send(Events.games, store.games);
+  return { ...r, matchesRemoved, keptLeft: groups.reduce((a, g) => a + g.kept, 0) };
 }
 
 /** 판정 리포트: 저장 폴더 아래 feedback/report_날짜.md, .json */
@@ -799,6 +846,11 @@ function setupIpc(): void {
   ipcMain.handle(Invoke.deleteClipsPermanently, async (_e, ids: string[]) => {
     const list = store.clips.filter((c) => ids.includes(c.id));
     const r = await removeClipsPermanently(list);
+    if (r.failed.length) send(Events.notice, { level: 'error', message: `${r.failed.length}개는 지우지 못했습니다 (${r.failed[0]})` });
+    return r;
+  });
+  ipcMain.handle(Invoke.deleteMatches, async (_e, list: DeleteMatchRequest[]) => {
+    const r = await deleteMatches(list);
     if (r.failed.length) send(Events.notice, { level: 'error', message: `${r.failed.length}개는 지우지 못했습니다 (${r.failed[0]})` });
     return r;
   });

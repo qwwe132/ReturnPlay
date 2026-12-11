@@ -312,6 +312,19 @@ export interface DeleteClipsResult {
   failed: string[];
 }
 
+/** 판 통째 삭제: 판 하나 (게임 기록이 있는 판이면 gameId, 기록 없이 클립 시간으로 묶은 구간이면 클립만) */
+export interface DeleteMatchRequest {
+  gameId?: string;
+  clipIds: string[];
+}
+
+export interface DeleteMatchesResult extends DeleteClipsResult {
+  /** 목록에서 없어진 판 (★ 보관 클립이 하나도 안 남은 판) */
+  matchesRemoved: number;
+  /** 남겨 둔 ★ 보관 클립 */
+  keptLeft: number;
+}
+
 export interface FeedbackReportResult {
   entries: number;
   mdPath: string;
@@ -516,6 +529,8 @@ export interface RendererApi {
   listMics(): Promise<MicDevice[]>;
   setClipFeedback(id: string, feedback: ClipFeedback[]): Promise<void>;
   deleteClipsPermanently(ids: string[]): Promise<DeleteClipsResult>;
+  /** 판 통째 영구 삭제: ★ 보관 클립은 남기고, ★ 가 하나도 안 남은 판은 판 기록까지 지운다 (진행 중인 판은 건너뜀) */
+  deleteMatches(list: DeleteMatchRequest[]): Promise<DeleteMatchesResult>;
   feedbackReport(): Promise<FeedbackReportResult>;
   /** 판의 실험체 이름을 직접 정함 (번호가 있는 판이면 그 번호의 이름으로도 기억) */
   setGameCharacter(gameId: string, name: string): Promise<void>;
@@ -585,6 +600,7 @@ export const Invoke = {
   listMics: 'recorder:list-mics',
   setClipFeedback: 'clip:set-feedback',
   deleteClipsPermanently: 'clip:delete-permanent',
+  deleteMatches: 'match:delete',
   feedbackReport: 'feedback:report',
   setGameCharacter: 'game:set-character',
   captureFrame: 'roi:capture',
