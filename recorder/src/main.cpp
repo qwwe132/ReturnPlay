@@ -190,6 +190,12 @@ static void handle(obs_data_t *req)
 		respond(id, cli, cmd.c_str(), d);
 		obs_data_release(d);
 		emit_status();
+	} else if (cmd == "volumes") {
+		// 소리 크기는 리플레이 버퍼가 켜져 있어도 바로 바꾼다 (configure 는 버퍼가 꺼져 있을 때만 됨)
+		RecorderConfig c = g_rec.config();
+		auto pct = [req](const char *k, int cur) { return obs_data_has_user_value(req, k) ? (int)obs_data_get_int(req, k) : cur; };
+		g_rec.set_volumes(pct("game_volume", c.game_volume), pct("other_volume", c.other_volume), pct("mic_volume", c.mic_volume));
+		respond(id, cli, cmd.c_str());
 	} else if (cmd == "stop_buffer") {
 		g_rec.stop_buffer();
 		respond(id, cli, cmd.c_str());
@@ -363,6 +369,7 @@ static void print_usage()
 			"  --ext mp4|mkv\n"
 			"  --no-game-audio --no-other-audio --no-mic\n"
 			"  --mic <장치 id>     녹음할 마이크 (기본 default = 윈도우 기본 장치)\n"
+			"  --game-volume N --other-volume N --mic-volume N   소리 크기 %% (기본 100, 0~400, 넘치면 리미터)\n"
 			"  --list-mics         녹음 장치 목록을 JSON 한 줄로 내고 끝\n"
 			"  --autostart         바로 리플레이 버퍼 시작\n"
 			"  --verbose           libobs 정보 로그도 stderr 로\n"
@@ -435,6 +442,12 @@ int wmain(int argc, wchar_t **wargv)
 			cfg.mic_audio = false;
 		else if (a == "--mic")
 			cfg.mic_device = next();
+		else if (a == "--game-volume")
+			cfg.game_volume = std::stoi(next());
+		else if (a == "--other-volume")
+			cfg.other_volume = std::stoi(next());
+		else if (a == "--mic-volume")
+			cfg.mic_volume = std::stoi(next());
 		else if (a == "--no-game-audio")
 			cfg.game_audio = false;
 		else if (a == "--autostart")

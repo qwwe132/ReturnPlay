@@ -58,6 +58,10 @@ struct RecorderConfig {
 	bool mic_audio = true;
 	std::string mic_device = "default"; // "default" = 윈도우 기본 장치(따라감), 아니면 장치 id (없으면 기본 장치로 대신)
 	bool mic_mono = false; // 마이크를 모노로 (인터페이스 한쪽 입력에만 꽂힌 마이크가 한쪽에서만 들리는 것 방지)
+	// 소리 크기 (%, 100 = 그대로, 0~400). 100 을 넘기면 리미터가 넘치는 소리를 눌러 준다 (gain_limiter.cpp). 녹화 중에도 set_volumes 로 바뀜
+	int game_volume = 100;
+	int other_volume = 100;
+	int mic_volume = 100;
 
 	void load(obs_data_t *d);    // 들어 있는 값만 덮어쓴다
 	void save(obs_data_t *d) const;
@@ -73,6 +77,7 @@ public:
 	bool start_buffer(std::string &err);
 	void stop_buffer();
 	bool save(std::string &err); // 저장 요청 — 끝나면 on_saved 로 경로가 온다
+	void set_volumes(int game, int other, int mic); // 소리 크기 (%) — 녹화 중에도 바로 반영
 
 	bool buffer_active() const;
 	const RecorderConfig &config() const { return cfg_; }
@@ -111,12 +116,14 @@ private:
 		const char *name; // game, other, mic
 		obs_source_t *source = nullptr;
 		obs_volmeter_t *meter = nullptr;
+		obs_source_t *gain = nullptr; // 소리 크기 필터 (kGainLimiterId)
 		float peak_db = -100.0f;
 		bool got_audio = false;
 		std::atomic<int> updates{0}; // 지난 보고 뒤 음량계 콜백 횟수 (0 이면 소리 데이터가 안 들어옴)
 	};
 
 	void release_pipeline();
+	void apply_volume(AudioSlot &slot, int percent);
 	bool build_sources(std::string &err);
 	bool create_encoders(const std::string &video_id, std::string &err);
 	obs_data_t *video_encoder_settings(const std::string &id) const;

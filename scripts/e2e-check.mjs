@@ -154,8 +154,14 @@ const ev = () => rec.events();
 await stage('앱 시작 — 녹화 프로그램 꺼짐', 40_000, (s) => (!s.recorder.connected && rec.launches().length === 0 ? '대기' : null));
 await stage('트레이 대기', 5000, () => (tray()?.level === 'idle' ? tray().text : null));
 
+// 0) 소리 크기: 녹화 프로그램이 꺼져 있을 때 저장 → 다음 실행의 configure 에 실림
+await cdpEval(`window.api.updateSettings({ micVolume: 250 }).then(() => true)`);
+expect(!ev().some((e) => e.ev === 'volumes'), '꺼져 있는데 volumes 명령을 보냄');
+
 // 1) 게임 꺼진 채 점검 → 모니터 캡처로 5초
 await cdpEval(`(document.getElementById('btnSettings').click(), document.getElementById('btnRecCheck').click(), true)`);
+const volText = await cdpEval(`document.getElementById('setMicVolText').textContent + '/' + document.getElementById('setMicVol').value`);
+expect(volText === '250%/250', `마이크 크기 슬라이더 표시 "${volText}"`);
 await stage('점검 중 — 녹화 프로그램 실행 + 버퍼', 20_000, (s) => (s.recorder.bufferActive && /녹화 중/.test(s.msg ?? '') ? s.msg : null));
 const r1 = await stage('점검 결과 (밝은 화면)', 30_000, (s) => (s.boxShown && !s.btnDisabled ? s.verdict.split('\n')[0] : null));
 expect(/✓ 화면이 녹화됩니다 \(모니터 화면\)/.test(r1.verdict), `판정 "${r1.verdict}"`);
@@ -163,6 +169,8 @@ expect(r1.verdict.includes('게임이 꺼져 있어 모니터 화면으로 대�
 const video1 = r1.video ? decodeURIComponent(new URL(r1.video).pathname.slice(1)) : '';
 expect(video1 && fs.existsSync(video1), `점검 영상 파일 없음 (${r1.video})`);
 const configs = ev().filter((e) => e.ev === 'configure').map((e) => e.capture);
+const cfgVols = ev().filter((e) => e.ev === 'configure').map((e) => JSON.stringify(e.volumes));
+expect(cfgVols.length && cfgVols.every((v) => v === '[100,100,250]'), `configure 소리 크기 ${cfgVols.join(' ')}`);
 expect(configs.includes('monitor'), `모니터 캡처로 바꾸지 않음 ${JSON.stringify(configs)}`);
 await stage('점검 뒤 — 녹화 프로그램 꺼짐 (점검 전 상태)', 15_000, (s) => (!s.recorder.connected && ev().some((e) => e.ev === 'quit') ? '꺼짐' : null));
 const raws = ev().filter((e) => e.ev === 'replay_saved_event').map((e) => e.path);
@@ -174,7 +182,12 @@ expect(trayLevels.includes('rec') && tray()?.level === 'idle', `트레이 상태
 // 2) 까만 화면
 fs.copyFileSync(black, frame);
 await cdpEval(`(document.getElementById('btnRecCheck').click(), true)`);
-await stage('두 번째 점검 시작', 20_000, (s) => (s.btnDisabled ? s.msg : null));
+await stage('두 번째 점검 시작', 20_000, (s) => (s.btnDisabled && s.recorder.bufferActive ? s.msg : null));
+// 녹화(버퍼) 중에 소리 크기를 바꾸면 버퍼를 멈추지 않고 바로 반영
+await cdpEval(`window.api.updateSettings({ gameVolume: 50 }).then(() => true)`);
+await stage('녹화 중 소리 크기 반영', 5000, () => (ev().some((e) => e.ev === 'volumes') ? 'volumes' : null));
+const liveVol = ev().find((e) => e.ev === 'volumes');
+expect(liveVol.game === 50 && liveVol.other === 100 && liveVol.mic === 250 && liveVol.buffer_active === true, `volumes 명령 ${JSON.stringify(liveVol)}`);
 const r2 = await stage('점검 결과 (까만 화면)', 30_000, (s) => (s.boxShown && !s.btnDisabled ? s.verdict.split('\n')[0] : null));
 expect(/✗ 까만 화면만 녹화됩니다/.test(r2.verdict), `까만 화면 판정 "${r2.verdict}"`);
 const video2 = r2.video ? decodeURIComponent(new URL(r2.video).pathname.slice(1)) : '';
@@ -183,4 +196,4 @@ expect(video2 && fs.existsSync(video2) && !fs.existsSync(video1), '지난 점검
 await stage('두 번째 점검 뒤 녹화 프로그램 꺼짐', 15_000, (s) => (!s.recorder.connected ? '꺼짐' : null));
 
 if (problems.length) finish(false, problems.join('; '));
-finish(true, `통과${PACKAGED ? ' [설치본]' : ''} — 밝은 화면 "${r1.verdict.split('\n')[0]}", 까만 화면 "${r2.verdict.split('\n')[0]}", 트레이 ${trayLevels.join('→')}`);
+finish(true, `통과${PACKAGED ? ' [설치본]' : ''} — 밝은 화면 "${r1.verdict.split('\n')[0]}", 까만 화면 "${r2.verdict.split('\n')[0]}", 트레이 ${trayLevels.join('→')}, 소리 크기 configure [100,100,250] · 녹화 중 volumes 게임 50%`);
