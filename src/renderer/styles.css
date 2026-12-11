@@ -281,6 +281,9 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .digit-card select { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; font: inherit; }
 
 /* toasts */
+.update-banner { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 7px 12px; background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 6px; font-size: 13px; flex: none; }
+.update-banner[hidden] { display: none; }
+.update-banner .spacer { flex: 1; }
 .toasts { position: fixed; bottom: 16px; right: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 10; }
 .toast { background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--clip); padding: 8px 12px; border-radius: 6px; max-width: 520px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
 .toast.success { border-left-color: var(--ok); }

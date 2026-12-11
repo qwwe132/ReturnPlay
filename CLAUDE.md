@@ -16,6 +16,7 @@
 | UI 모양, 설정 항목 추가 | `npm run build`(타입 검사) |
 | 감지 로직 `detector/` | `npm run test:detector`, 흐름이 바뀌면 `e2e-detect` |
 | 저장공간 정리·판 제목 | `test:storage`, `test:gamelog` |
+| 새 버전 알림 `updateCheck` | `test:update` + `npm run build` |
 | 게임 감시·클립 저장·녹화 연결 (`autoSession`, `clipManager`, 녹화 백엔드) | `npm run test:e2e` 전체 |
 | 녹화 프로그램 `recorder/` | 헬퍼 재빌드(`npm run build:recorder`) + 스모크, 앱과의 연결부를 건드렸으면 e2e |
 

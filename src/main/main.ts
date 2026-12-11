@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Settings, type StorageInfo } from '../shared/types';
+import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -20,6 +20,7 @@ import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 import { feedbackUrl, flushTelemetry, initTelemetry, reportMatchMetrics, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
 import { buildMatchMetrics, metricsSummary, sampleRateFor, type DetectorMatchKA } from './matchMetrics';
+import { checkForUpdate, compareVersions, isReleasePage, parseVersion, type UpdateInfo } from './updateCheck';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
@@ -77,6 +78,7 @@ function state(): AppState {
     games: store.games,
     dev: DEV,
     telemetry: { available: telemetryAvailable(), feedback: !!feedbackUrl() },
+    update: updateNotice(),
   };
 }
 
@@ -593,6 +595,63 @@ function warnLowSpace(): void {
 }
 let lowSpaceNotification: Notification | null = null;
 
+// ---------- 새 버전 알림 (자동 업데이트 아님: 알려 주고 릴리스 페이지만 엶, docs/decisions.md 2026-12-11) ----------
+const UPDATE_FIRST_CHECK_MS = 30_000;
+const UPDATE_INTERVAL_MS = 6 * 3600_000;
+/** 마지막으로 확인한 더 높은 버전 (실패하면 이전 값 유지) */
+let latestUpdate: UpdateInfo | null = null;
+let updateChecking = false;
+let updateNotification: Notification | null = null;
+
+/** 지금 버전. 개발판에서만 CLIP_ASSIST_FAKE_VERSION=0.3.0 처럼 낮춰서 배너를 볼 수 있다 */
+function currentVersion(): string {
+  const fake = app.isPackaged ? undefined : process.env.CLIP_ASSIST_FAKE_VERSION;
+  return fake && parseVersion(fake) ? fake.trim().replace(/^v/, '') : app.getVersion();
+}
+
+/** 배너에 띄울 새 버전 ([나중에] 누른 버전 이하·확인 꺼짐이면 null) */
+function updateNotice(): UpdateNotice | null {
+  const u = latestUpdate;
+  const s = store?.settings;
+  if (!u || !s?.checkUpdates) return null;
+  if (s.dismissedUpdate && compareVersions(u.version, s.dismissedUpdate) <= 0) return null;
+  return { version: u.version, url: u.url };
+}
+
+/** GitHub 릴리스 목록 확인. 테스트·꺼짐이면 안 하고, 실패(오프라인·GitHub 제한)는 조용히 넘어간다 (오류 보고도 안 보냄) */
+async function runUpdateCheck(): Promise<void> {
+  if (IS_TEST || !store.settings.checkUpdates || updateChecking) return;
+  updateChecking = true;
+  try {
+    // 개발판에서만: 공개 릴리스가 없을 때도 배너를 시험하도록 확인 주소를 바꿀 수 있다 (가짜 목록)
+    const api = app.isPackaged ? undefined : process.env.CLIP_ASSIST_RELEASES_URL;
+    latestUpdate = await checkForUpdate(currentVersion(), 10_000, api || undefined);
+  } catch (e) {
+    console.info('[update] 확인 못 함:', (e as Error).message);
+    return;
+  } finally {
+    updateChecking = false;
+  }
+  send(Events.update, updateNotice());
+  maybeNotifyUpdate();
+}
+
+/** 창이 트레이에 숨어 있으면 윈도우 알림 한 번 (같은 버전은 한 번만). 게임 중이면 다음 기회(게임 감시 상태가 바뀔 때)로 */
+function maybeNotifyUpdate(): void {
+  const u = updateNotice();
+  if (!u || store.settings.notifiedUpdate === u.version) return;
+  if (auto.gameRunning || store.openGame()) return;
+  // 창이 보이면 배너로 충분 — 이 버전은 알린 것으로 친다
+  if (!win || !win.isVisible()) {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title: `새 버전 ${u.version} 가 나왔어요`, body: '눌러서 ReturnPlay 를 열고 [받기] 를 누르면 릴리스 페이지가 열립니다.', icon: iconPath('icon.png') });
+    n.on('click', showWindow);
+    n.show();
+    updateNotification = n; // 가비지 컬렉션되면 클릭 이벤트가 사라짐
+  }
+  store.updateSettings({ notifiedUpdate: u.version });
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1280,
@@ -637,6 +696,10 @@ function applySettings(patch: Partial<Settings>): void {
   if (s.hotkey !== prev.hotkey) registerHotkey(s.hotkey);
   if (s.detectLog !== prev.detectLog) detector.reconfigure();
   if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
+  if (s.checkUpdates !== prev.checkUpdates) {
+    send(Events.update, updateNotice()); // 끄면 배너도 숨김
+    if (s.checkUpdates) void runUpdateCheck();
+  }
   if (s.uncertainKeepCount !== prev.uncertainKeepCount || s.uncertainKeepDays !== prev.uncertainKeepDays) void cleanupUncertain();
   if (s.storageLimitGB !== prev.storageLimitGB || s.clipKeepDays !== prev.clipKeepDays) void cleanupStorage();
   if (s.autoGame !== prev.autoGame || s.gameProcess !== prev.gameProcess) {
@@ -678,6 +741,15 @@ function setupIpc(): void {
   ipcMain.handle(Invoke.openFeedback, async () => {
     const url = feedbackUrl();
     if (url) await shell.openExternal(url);
+  });
+  ipcMain.handle(Invoke.openUpdate, async () => {
+    const u = updateNotice();
+    if (u && isReleasePage(u.url)) await shell.openExternal(u.url);
+  });
+  ipcMain.handle(Invoke.dismissUpdate, () => {
+    const u = updateNotice();
+    if (u) store.updateSettings({ dismissedUpdate: u.version });
+    send(Events.update, null);
   });
   ipcMain.handle(Invoke.connectRecorder, () => connectRecorder());
   ipcMain.handle(Invoke.disconnectRecorder, () => recorder.disconnect());
@@ -864,6 +936,10 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   if (patch.micDevice !== undefined) out.micDevice = String(patch.micDevice).trim() || 'default';
+  if (patch.checkUpdates !== undefined) out.checkUpdates = !!patch.checkUpdates;
+  // 아래 둘은 메인만 정한다 (배너 [나중에]·윈도우 알림)
+  delete out.dismissedUpdate;
+  delete out.notifiedUpdate;
   if (patch.telemetry !== undefined) out.telemetry = (['unset', 'on', 'off'] as const).includes(patch.telemetry) ? patch.telemetry : 'off';
   return out;
 }
@@ -917,6 +993,7 @@ app.whenReady().then(() => {
   auto.on('status', (s) => {
     send(Events.autoStatus, s);
     updateTray();
+    maybeNotifyUpdate(); // 게임 중이라 미룬 새 버전 알림
   });
   auto.on('notice', (n) => send(Events.notice, n));
   // 게임 프로그램 종료: 열린 판이 있으면 닫고 알림, 판으로 안 잡힌 클립만 있으면 그것만 알림
@@ -961,6 +1038,11 @@ app.whenReady().then(() => {
   void cleanupUncertain()
     .then(() => cleanupStorage())
     .then(() => ensurePortraits());
+  // 새 버전 확인: 시작 30초 뒤 한 번 + 켜 둔 동안 6시간마다 (테스트는 네트워크에 기대지 않게 안 함)
+  if (!IS_TEST) {
+    setTimeout(() => void runUpdateCheck(), UPDATE_FIRST_CHECK_MS);
+    setInterval(() => void runUpdateCheck(), UPDATE_INTERVAL_MS);
+  }
 
   // 게임 감시가 꺼져 있으면 바로 녹화 프로그램을 띄운다 (게임 감시 모드면 게임이 뜰 때)
   win?.webContents.once('did-finish-load', () => {

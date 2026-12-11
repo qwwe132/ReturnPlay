@@ -18,6 +18,7 @@ import type {
   PendingCapture,
   RendererApi,
   RoiSet,
+  UpdateNotice,
 } from '../shared/types';
 import { isProtectedClip, isUncertainClip } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
@@ -143,6 +144,7 @@ const el = {
   setGame: $<HTMLInputElement>('setGame'),
   setLogin: $<HTMLInputElement>('setLogin'),
   setTelemetry: $<HTMLInputElement>('setTelemetry'),
+  setUpdateCheck: $<HTMLInputElement>('setUpdateCheck'),
   setStopBuffer: $<HTMLInputElement>('setStopBuffer'),
   setDir: $('setDir'),
   btnDir: $<HTMLButtonElement>('btnDir'),
@@ -995,6 +997,7 @@ function renderSettings(): void {
   el.setGame.value = s.gameProcess;
   el.setLogin.checked = s.launchAtLogin;
   el.setTelemetry.checked = s.telemetry === 'on';
+  el.setUpdateCheck.checked = s.checkUpdates;
   $('telemetryRow').hidden = !state.telemetry.available;
   $('feedbackRow').hidden = !state.telemetry.feedback;
   el.setStopBuffer.checked = s.stopBufferOnGameExit;
@@ -1381,6 +1384,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       detectEnabled: el.setDetect.checked,
       autoGame: el.setAutoGame.checked,
       launchAtLogin: el.setLogin.checked,
+      checkUpdates: el.setUpdateCheck.checked,
       // 아직 안 물어본 상태(unset)는 체크를 안 했다고 '안 보냄'으로 정하지 않는다 (첫 실행 창에서 물어봄)
       ...(state.telemetry.available ? { telemetry: el.setTelemetry.checked ? 'on' : state.settings.telemetry === 'unset' ? 'unset' : 'off' } : {}),
       // 개발용 항목은 개발 버전에서만 바꾼다
@@ -2130,6 +2134,15 @@ $('consentYes').addEventListener('click', () => void guard(() => answerConsent(t
 $('consentNo').addEventListener('click', () => void guard(() => answerConsent(false)));
 $('btnFeedback').addEventListener('click', () => void api.openFeedback());
 
+// ---------- 새 버전 알림 ----------
+function renderUpdate(u: UpdateNotice | null): void {
+  $('updateBanner').hidden = !u;
+  $('updateText').textContent = u ? `새 버전 ${u.version} 가 나왔어요` : '';
+}
+$('updateGet').addEventListener('click', () => void guard(() => api.openUpdate()));
+$('updateLater').addEventListener('click', () => void guard(() => api.dismissUpdate()));
+api.onUpdate(renderUpdate);
+
 // 화면 쪽 처리 안 된 오류 → 메인의 오류 보고로 (동의했을 때만 실제로 나감)
 window.addEventListener('error', (e) => {
   void api.reportError({ message: e.message || String(e.error), stack: (e.error as Error | undefined)?.stack, kind: 'error' }).catch(() => undefined);
@@ -2214,6 +2227,7 @@ void (async () => {
   renderSettings();
   renderDetector(state.detector);
   renderAuto(state.auto);
+  renderUpdate(state.update);
   renderAll();
   if (selectedMatch) selectMatch(selectedMatch);
   maybeAskConsent();
