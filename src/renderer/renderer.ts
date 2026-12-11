@@ -56,6 +56,9 @@ const el = {
   setRecGame: $<HTMLInputElement>('setRecGame'),
   setRecOther: $<HTMLInputElement>('setRecOther'),
   setMicMono: $<HTMLInputElement>('setMicMono'),
+  setGameVol: $<HTMLInputElement>('setGameVol'),
+  setOtherVol: $<HTMLInputElement>('setOtherVol'),
+  setMicVol: $<HTMLInputElement>('setMicVol'),
   setMicDevice: $<HTMLSelectElement>('setMicDevice'),
   btnRecStart: $<HTMLButtonElement>('btnRecStart'),
   recStatusText: $('recStatusText'),
@@ -1166,6 +1169,23 @@ for (const x of [el.setRecRes, el.setRecFps, el.setRecQuality, el.setBitrate, el
   x.addEventListener('input', renderRecordEstimate);
 }
 
+/** 소리 크기 슬라이더: 옆 % 글자, 끈 소리는 흐리게 */
+const volRows = [
+  [el.setGameVol, el.setRecGame],
+  [el.setOtherVol, el.setRecOther],
+  [el.setMicVol, el.setRecMic],
+] as const;
+function renderVolumes(): void {
+  for (const [range, on] of volRows) {
+    $(`${range.id}Text`).textContent = `${range.value}%`;
+    range.parentElement?.classList.toggle('off', !on.checked);
+  }
+}
+for (const [range, on] of volRows) {
+  range.addEventListener('input', renderVolumes);
+  on.addEventListener('change', renderVolumes);
+}
+
 function renderSettings(): void {
   const s = state.settings;
   el.setCapture.value = s.captureMode;
@@ -1175,6 +1195,10 @@ function renderSettings(): void {
   el.setRecGame.checked = s.recordGame;
   el.setRecOther.checked = s.recordOther;
   el.setMicMono.checked = s.micMono;
+  el.setGameVol.value = String(s.gameVolume);
+  el.setOtherVol.value = String(s.otherVolume);
+  el.setMicVol.value = String(s.micVolume);
+  renderVolumes();
   el.setPre.value = String(s.preSeconds);
   el.setPost.value = String(s.postSeconds);
   el.setManualPre.value = String(s.manualPreSeconds);
@@ -1548,6 +1572,7 @@ const micTest = new MicTest(
     btnRecord: $<HTMLButtonElement>('btnMicRecord'),
     msg: $('micTestMsg'),
     mono: el.setMicMono,
+    volume: el.setMicVol,
   },
   () => api.listMics(),
 );
@@ -1599,6 +1624,9 @@ el.btnSaveSettings.addEventListener('click', () =>
       recordOther: el.setRecOther.checked,
       micMono: el.setMicMono.checked,
       micDevice: micTest.value(),
+      gameVolume: Number(el.setGameVol.value),
+      otherVolume: Number(el.setOtherVol.value),
+      micVolume: Number(el.setMicVol.value),
       preSeconds: Number(el.setPre.value),
       postSeconds: Number(el.setPost.value),
       manualPreSeconds: Number(el.setManualPre.value),

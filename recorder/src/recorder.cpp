@@ -1,5 +1,6 @@
 #include "recorder.h"
 #include "exclude_audio.h"
+#include "gain_limiter.h"
 
 #include <windows.h>
 #include <dxgi1_6.h>
@@ -117,6 +118,11 @@ void RecorderConfig::load(obs_data_t *d)
 	flag("mic_audio", mic_audio);
 	str("mic_device", mic_device);
 	flag("mic_mono", mic_mono);
+	num("game_volume", game_volume);
+	num("other_volume", other_volume);
+	num("mic_volume", mic_volume);
+	for (int *v : {&game_volume, &other_volume, &mic_volume})
+		*v = std::clamp(*v, 0, 400);
 }
 
 void RecorderConfig::save(obs_data_t *d) const
@@ -144,6 +150,9 @@ void RecorderConfig::save(obs_data_t *d) const
 	obs_data_set_bool(d, "mic_audio", mic_audio);
 	obs_data_set_string(d, "mic_device", mic_device.c_str());
 	obs_data_set_bool(d, "mic_mono", mic_mono);
+	obs_data_set_int(d, "game_volume", game_volume);
+	obs_data_set_int(d, "other_volume", other_volume);
+	obs_data_set_int(d, "mic_volume", mic_volume);
 }
 
 // ---------------------------------------------------------------- 시작·종료
@@ -494,6 +503,7 @@ bool Recorder::startup(const std::string &exe_dir, const std::string &config_dir
 	}
 
 	register_exclude_audio_source();
+	register_gain_limiter_filter();
 
 	obs_audio_info ai = {};
 	ai.samples_per_sec = 48000;
@@ -592,6 +602,12 @@ void Recorder::release_pipeline()
 			obs_volmeter_destroy(slot.meter);
 			slot.meter = nullptr;
 		}
+		if (slot.gain) {
+			if (slot.source)
+				obs_source_filter_remove(slot.source, slot.gain);
+			obs_source_release(slot.gain);
+			slot.gain = nullptr;
+		}
 		if (slot.source) {
 			obs_source_release(slot.source);
 			slot.source = nullptr;
@@ -675,10 +691,39 @@ void Recorder::add_audio(int slot_idx, const char *id, obs_data_t *settings, uin
 		return;
 	}
 	obs_source_set_audio_mixers(slot.source, mixers);
+	// 소리 크기 필터는 늘 붙여 둔다 (100% 면 아무것도 안 함) — 녹화 중에 크기를 바꿀 수 있게
+	obs_data_t *g = obs_data_create();
+	obs_data_set_double(g, "gain", 1.0);
+	slot.gain = obs_source_create_private(kGainLimiterId, (name + "-gain").c_str(), g);
+	obs_data_release(g);
+	if (slot.gain)
+		obs_source_filter_add(slot.source, slot.gain);
+	apply_volume(slot, slot_idx == 0 ? cfg_.game_volume : slot_idx == 1 ? cfg_.other_volume : cfg_.mic_volume);
 	obs_set_output_source(channel, slot.source);
 	slot.meter = obs_volmeter_create(OBS_FADER_LOG);
 	obs_volmeter_attach_source(slot.meter, slot.source);
 	obs_volmeter_add_callback(slot.meter, meter_cb, &slot);
+}
+
+void Recorder::apply_volume(AudioSlot &slot, int percent)
+{
+	if (!slot.gain)
+		return;
+	obs_data_t *g = obs_data_create();
+	obs_data_set_double(g, "gain", std::clamp(percent, 0, 400) / 100.0);
+	obs_source_update(slot.gain, g);
+	obs_data_release(g);
+}
+
+void Recorder::set_volumes(int game, int other, int mic)
+{
+	cfg_.game_volume = std::clamp(game, 0, 400);
+	cfg_.other_volume = std::clamp(other, 0, 400);
+	cfg_.mic_volume = std::clamp(mic, 0, 400);
+	apply_volume(audio_[0], cfg_.game_volume);
+	apply_volume(audio_[1], cfg_.other_volume);
+	apply_volume(audio_[2], cfg_.mic_volume);
+	blog(LOG_INFO, "[recorder] 소리 크기: 게임 %d%%, 게임 외 %d%%, 마이크 %d%%", cfg_.game_volume, cfg_.other_volume, cfg_.mic_volume);
 }
 
 bool Recorder::build_sources(std::string &err)

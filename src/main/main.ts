@@ -944,6 +944,9 @@ function applySettings(patch: Partial<Settings>): void {
   ) {
     void recorder.reconfigure();
   }
+  if (s.gameVolume !== prev.gameVolume || s.otherVolume !== prev.otherVolume || s.micVolume !== prev.micVolume) {
+    void recorder.applyVolumes();
+  }
   if (s.detectEnabled !== prev.detectEnabled || s.pythonPath !== prev.pythonPath || s.autoGame !== prev.autoGame) {
     void detector.stop().then(() => {
       if (shouldDetect()) detector.start();
@@ -1185,6 +1188,9 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   if (patch.micDevice !== undefined) out.micDevice = String(patch.micDevice).trim() || 'default';
+  for (const k of ['gameVolume', 'otherVolume', 'micVolume'] as const) {
+    if (patch[k] !== undefined) out[k] = Number.isFinite(Number(patch[k])) ? Math.round(Math.min(300, Math.max(0, Number(patch[k])))) : 100;
+  }
   if (patch.checkUpdates !== undefined) out.checkUpdates = !!patch.checkUpdates;
   if (patch.barColors !== undefined) out.barColors = (['default', 'protan', 'deutan', 'tritan', 'custom'] as const).includes(patch.barColors) ? patch.barColors : 'default';
   if (patch.barCustomColors !== undefined) out.barCustomColors = sanitizeBarColors(patch.barCustomColors);

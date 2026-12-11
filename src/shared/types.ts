@@ -67,6 +67,11 @@ export interface Settings {
   micMono: boolean;
   /** 내장 녹화 마이크 장치: 'default' = 윈도우 기본 장치(바뀌면 따라감), 아니면 WASAPI 장치 id (빠져 있으면 기본 장치로 대신) */
   micDevice: string;
+  /** 내장 녹화 소리 크기 (%, 0~300, 100 = 그대로). 100 을 넘기면 녹화 프로그램의 리미터가 넘치는 소리를 눌러 찢어지지 않게 한다.
+   *  저장하면 녹화 중에도 바로 반영 */
+  gameVolume: number;
+  otherVolume: number;
+  micVolume: number;
   /** 마커 이전 구간 (초) */
   preSeconds: number;
   /** 마커 이후 구간 (초) */

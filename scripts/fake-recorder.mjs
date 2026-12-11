@@ -74,7 +74,7 @@ toApp.once('connect', () => {
 const handlers = {
   configure: (req) => {
     config = { ...config, ...(req.config ?? {}) };
-    trace('configure', { capture: config.capture });
+    trace('configure', { capture: config.capture, volumes: [config.game_volume, config.other_volume, config.mic_volume] });
     setImmediate(status);
     return {};
   },
@@ -118,6 +118,10 @@ const handlers = {
     if (frameIdx === 1 || frameIdx % 20 === 0) trace('screenshot', { n: frameIdx, requested: `${req.width}x${req.height}` });
     const mime = /\.png$/i.test(f) ? 'image/png' : 'image/jpeg';
     return { data_url: `data:${mime};base64,${fs.readFileSync(f).toString('base64')}`, game_minimized: false };
+  },
+  volumes: (req) => {
+    trace('volumes', { game: req.game_volume, other: req.other_volume, mic: req.mic_volume, buffer_active: bufferActive });
+    return {};
   },
   status: () => ({ base_width: base.width, base_height: base.height, buffer_active: bufferActive }),
   quit: () => {

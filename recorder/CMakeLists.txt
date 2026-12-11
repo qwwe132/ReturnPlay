@@ -21,6 +21,8 @@ set(RECORDER_SOURCES
   src/jpeg.h
   src/exclude_audio.cpp
   src/exclude_audio.h
+  src/gain_limiter.cpp
+  src/gain_limiter.h
 )
 
 # 같은 소스로 두 개를 만든다:

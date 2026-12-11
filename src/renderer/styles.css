@@ -263,6 +263,12 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .settings-body .path { max-width: 320px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .settings-body .ctl select.inp.wide { width: 300px; }
 .settings-body .mic-box { margin: 0 0 4px 26px; }
+.settings-body .aud-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-body .aud-row .vol { display: flex; align-items: center; gap: 8px; }
+.settings-body .aud-row .vol input[type="range"] { width: 160px; accent-color: var(--accent); }
+.settings-body .aud-row .vol output { width: 40px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.settings-body .aud-row .vol.off { opacity: .4; }
+.settings-body .vol-note { margin: 2px 0 6px; }
 .settings-body .mic-test { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .mic-meter { flex: 1; height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
 .mic-meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width 60ms linear; }

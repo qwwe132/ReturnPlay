@@ -261,16 +261,17 @@
                 <span id="recStatusText" class="muted"></span>
               </div>
               <h3 class="sub" title="클립에는 체크한 소리가 합쳐져 들어갑니다. 편집 프로그램에서는 트랙별로 따로 쓸 수 있습니다 (트랙 2 게임 · 3 게임 외 소리 · 4 마이크)">녹음할 소리</h3>
-              <label class="check"><input id="setRecGame" type="checkbox" /> 게임 소리</label>
-              <label class="check" title="게임을 뺀 PC 의 다른 소리 전부 (디스코드 음성, 음악 등). Windows 10 2004 이상"><input id="setRecOther" type="checkbox" /> 게임 외 소리 <span class="muted small">디스코드·음악 등</span></label>
-              <label class="check"><input id="setRecMic" type="checkbox" /> 내 마이크</label>
+              <div class="aud-row"><label class="check"><input id="setRecGame" type="checkbox" /> 게임 소리</label><span class="vol" title="게임 소리 크기 — 100% 가 그대로입니다. 100% 를 넘기면 큰 소리는 찢어지지 않게 자동으로 눌러 줍니다"><input id="setGameVol" type="range" min="0" max="300" step="10" value="100" /><output id="setGameVolText">100%</output></span></div>
+              <div class="aud-row"><label class="check" title="게임을 뺀 PC 의 다른 소리 전부 (디스코드 음성, 음악 등). Windows 10 2004 이상"><input id="setRecOther" type="checkbox" /> 게임 외 소리 <span class="muted small">디스코드·음악 등</span></label><span class="vol" title="게임 외 소리 크기 — 100% 가 그대로입니다. 100% 를 넘기면 큰 소리는 찢어지지 않게 자동으로 눌러 줍니다"><input id="setOtherVol" type="range" min="0" max="300" step="10" value="100" /><output id="setOtherVolText">100%</output></span></div>
+              <div class="aud-row"><label class="check"><input id="setRecMic" type="checkbox" /> 내 마이크</label><span class="vol" title="마이크 크기 — 100% 가 그대로입니다. 100% 를 넘기면 큰 소리는 찢어지지 않게 자동으로 눌러 줍니다"><input id="setMicVol" type="range" min="0" max="300" step="10" value="100" /><output id="setMicVolText">100%</output></span></div>
+              <p class="note vol-note">소리 크기는 저장하면 녹화 중에도 바로 바뀝니다. 목소리가 작으면 마이크를 올리거나 게임 소리를 내려 보세요. 100% 를 넘겨도 큰 소리는 찢어지지 않게 자동으로 눌러 줍니다.</p>
               <div class="mic-box">
                 <label class="field" title="윈도우 기본 장치를 고르면 윈도우에서 기본 장치를 바꿀 때 따라갑니다. 고른 마이크를 빼 두면 그동안은 기본 장치로 녹음합니다"><span class="fl">마이크 장치</span><span class="ctl"><select id="setMicDevice" class="inp wide"></select></span></label>
                 <div class="mic-test">
                   <div class="mic-meter"><i id="micLevel"></i></div>
                   <span id="micLevelText" class="mic-db muted small"></span>
                   <button id="btnMicListen" class="btn small" title="고른 마이크의 소리 크기를 실시간으로 봅니다">테스트</button>
-                  <button id="btnMicRecord" class="btn small" title="5초 녹음해서 바로 들려줍니다 (모노를 켜면 모노로)">5초 녹음해서 듣기</button>
+                  <button id="btnMicRecord" class="btn small" title="5초 녹음해서 바로 들려줍니다 (마이크 크기·모노 설정대로)">5초 녹음해서 듣기</button>
                 </div>
                 <div id="micTestMsg" class="muted small"></div>
                 <label class="check" title="오디오 인터페이스의 한쪽 입력(예: 1번)에만 마이크를 꽂으면 왼쪽에서만 들립니다. 켜면 양쪽에서 똑같이 들립니다"><input id="setMicMono" type="checkbox" /> 모노로 받기</label>

@@ -4,6 +4,7 @@
  * 장치 목록은 녹화 프로그램이 읽은 WASAPI 장치(id 를 그대로 설정에 저장 → 녹화 프로그램이 그 장치를 녹음).
  * 테스트는 앱 화면이 같은 장치를 직접 연다: 윈도우 장치 이름 = 크로뮴 장치 이름(label)으로 짝을 찾는다.
  * 녹화 프로그램이나 게임이 켜져 있지 않아도 된다.
+ * 마이크 크기 슬라이더도 반영한다: 녹화 프로그램처럼 키운 뒤 -1dB 를 넘는 소리는 리미터로 누른다 (recorder/src/gain_limiter.h).
  */
 import type { MicDevice } from '../shared/types';
 
@@ -15,6 +16,7 @@ export interface MicTestElements {
   btnRecord: HTMLButtonElement;
   msg: HTMLElement;
   mono: HTMLInputElement;
+  volume: HTMLInputElement; // 마이크 크기 % (0~300)
 }
 
 const RECORD_SEC = 5;
@@ -23,6 +25,8 @@ export class MicTest {
   private mics: MicDevice[] = [];
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
+  private gain: GainNode | null = null;
+  private out: AudioNode | null = null; // 크기·리미터를 거친 소리 (음량 막대·녹음이 이걸 씀)
   private raf = 0;
   private recorder: MediaRecorder | null = null;
   private player: HTMLAudioElement | null = null;
@@ -38,6 +42,15 @@ export class MicTest {
     el.btnRecord.addEventListener('click', () => void this.recordAndPlay());
     // 장치를 바꾸면 듣던 것을 멈춘다 (새 장치로 다시 누르게)
     el.select.addEventListener('change', () => this.close());
+    // 슬라이더를 움직이면 듣는 중에도 바로 반영
+    el.volume.addEventListener('input', () => {
+      if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(this.volume(), this.ctx.currentTime, 0.02);
+    });
+  }
+
+  private volume(): number {
+    const v = Number(this.el.volume.value);
+    return Number.isFinite(v) ? Math.min(3, Math.max(0, v / 100)) : 1;
   }
 
   /** 설정을 열 때: 장치 목록을 다시 읽어 채우고 저장된 값을 고른다 */
@@ -110,9 +123,20 @@ export class MicTest {
       this.stream = stream;
       this.ctx = new AudioContext();
       const src = this.ctx.createMediaStreamSource(stream);
+      this.gain = this.ctx.createGain();
+      this.gain.gain.value = this.volume();
+      // 녹화 프로그램의 리미터와 비슷하게: -1dB 넘는 소리를 바로 누르고 0.15초에 걸쳐 푼다
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -1;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0;
+      limiter.release.value = 0.15;
+      src.connect(this.gain).connect(limiter);
+      this.out = limiter;
       const an = this.ctx.createAnalyser();
       an.fftSize = 2048;
-      src.connect(an);
+      limiter.connect(an);
       const buf = new Float32Array(an.fftSize);
       let hold = 0;
       const draw = () => {
@@ -143,16 +167,16 @@ export class MicTest {
     this.stopPlayback();
     const wasListening = !!this.stream;
     if (!wasListening) await this.listen();
-    if (!this.stream || !this.ctx) return;
-    let rec: MediaStream = this.stream;
+    if (!this.stream || !this.ctx || !this.out) return;
+    // 크기·리미터를 거친 소리를 녹음한다
+    const dest = this.ctx.createMediaStreamDestination();
     if (this.el.mono.checked) {
       // 녹화 프로그램의 모노처럼 좌우를 합쳐 한 채널로
-      const dest = this.ctx.createMediaStreamDestination();
       dest.channelCount = 1;
       dest.channelCountMode = 'explicit';
-      this.ctx.createMediaStreamSource(this.stream).connect(dest);
-      rec = dest.stream;
     }
+    this.out.connect(dest);
+    const rec = dest.stream;
     this.discard = false;
     const chunks: Blob[] = [];
     const mr = new MediaRecorder(rec);
@@ -202,6 +226,8 @@ export class MicTest {
     this.stream = null;
     void this.ctx?.close();
     this.ctx = null;
+    this.gain = null;
+    this.out = null;
     this.el.level.style.width = '0%';
     this.el.level.classList.remove('hot');
     this.el.levelText.textContent = '';
