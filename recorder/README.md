@@ -37,6 +37,12 @@ powershell -ExecutionPolicy Bypass -File recorder\scripts\build.ps1
 
 후킹 실패·검은 화면으로 게임 캡처를 떠난 경우는 그 헬퍼가 끝날 때까지 돌아오지 않는다.
 
+## 그래픽카드
+
+노트북(내장 + 외장)에서 게임과 다른 GPU 로 합성하면 매 프레임 GPU 사이 복사가 생겨 게임이 버벅인다. 그래서
+exe 가 `NvOptimusEnablement`·`AmdPowerXpressRequestHighPerformance` 를 내보내 외장 GPU 를 요청하고, DXGI 고성능 선호 카드를
+libobs 어댑터로 쓴다 (못 고르면 0번). 인코더는 그 카드 제조사 것부터 고른다. 로그에 카드 목록·고른 카드, `status` 에 `adapter`.
+
 ## 오디오 트랙
 
 1 켠 소리 합본(재생·공유용) · 2 게임 프로세스 · 3 게임 외 소리(게임 프로세스만 뺀 PC 전체 소리, 윈도우 프로세스 루프백 exclude 모드 — Windows 10 2004 이상) · 4 마이크. 끈 소리는 소스를 만들지 않아 합본에도 들어가지 않는다.

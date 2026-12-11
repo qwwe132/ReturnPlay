@@ -33,6 +33,13 @@
 
 static const char *kVersion = "0.1.0";
 
+// 노트북(내장 + 외장 그래픽): 드라이버에 이 exe 를 고성능(외장) GPU 로 돌려 달라고 알린다.
+// 게임은 보통 외장 GPU 에서 도는데 녹화가 내장 GPU 에서 돌면 매 프레임 GPU 사이 복사가 생겨 게임이 버벅인다
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+
 // ---------------------------------------------------------------- 메인 스레드 작업 큐
 
 static std::mutex g_q_mutex;

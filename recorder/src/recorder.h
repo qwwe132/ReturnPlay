@@ -140,6 +140,10 @@ private:
 	RecorderConfig cfg_;
 	bool started_ = false;
 	uint32_t base_w_ = 0, base_h_ = 0, out_w_ = 0, out_h_ = 0;
+	// 영상 합성·인코딩에 쓰는 그래픽카드 (DXGI EnumAdapters1 순번, 이름, PCI 제조사 id)
+	uint32_t adapter_index_ = 0;
+	std::string adapter_name_;
+	uint32_t adapter_vendor_ = 0;
 	std::string root_dir_;
 
 	obs_scene_t *scene_ = nullptr;

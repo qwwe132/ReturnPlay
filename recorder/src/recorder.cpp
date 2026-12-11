@@ -2,6 +2,7 @@
 #include "exclude_audio.h"
 
 #include <windows.h>
+#include <dxgi1_6.h>
 #include <tlhelp32.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
@@ -11,6 +12,71 @@
 #include <cmath>
 #include <cstring>
 #include <type_traits>
+
+// ---------------------------------------------------------------- 그래픽카드 고르기
+
+struct AdapterPick {
+	uint32_t index = 0;
+	std::string name;
+	uint32_t vendor = 0;
+};
+
+static std::string narrow(const wchar_t *w)
+{
+	int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+	std::string s(n > 0 ? n - 1 : 0, '\0');
+	if (n > 1)
+		WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+	return s;
+}
+
+// 고성능 GPU(노트북이면 외장)를 골라 libobs 가 쓰는 EnumAdapters1 순번으로 돌려준다.
+// 데스크톱(모니터가 외장에 꽂힘)은 보통 예전과 같은 0번. 못 고르면 0번
+static AdapterPick pick_adapter()
+{
+	AdapterPick pick;
+	IDXGIFactory1 *f1 = nullptr;
+	if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&f1)) || !f1)
+		return pick;
+
+	LUID want = {};
+	bool have_want = false;
+	IDXGIFactory6 *f6 = nullptr;
+	if (SUCCEEDED(f1->QueryInterface(__uuidof(IDXGIFactory6), (void **)&f6)) && f6) {
+		IDXGIAdapter1 *a = nullptr;
+		if (SUCCEEDED(f6->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), (void **)&a)) && a) {
+			DXGI_ADAPTER_DESC1 d;
+			if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+				want = d.AdapterLuid;
+				have_want = true;
+			}
+			a->Release();
+		}
+		f6->Release();
+	}
+
+	bool found = false;
+	IDXGIAdapter1 *a = nullptr;
+	for (UINT i = 0; f1->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; i++) {
+		DXGI_ADAPTER_DESC1 d;
+		if (SUCCEEDED(a->GetDesc1(&d))) {
+			std::string name = narrow(d.Description);
+			blog(LOG_INFO, "[recorder] 그래픽카드 %u: %s (제조사 %04x, 전용 메모리 %llu MB%s)", i, name.c_str(), d.VendorId,
+			     (unsigned long long)(d.DedicatedVideoMemory >> 20), (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ? ", 소프트웨어" : "");
+			bool match = have_want && d.AdapterLuid.LowPart == want.LowPart && d.AdapterLuid.HighPart == want.HighPart;
+			if (i == 0 || (match && !found)) {
+				pick.index = i;
+				pick.name = name;
+				pick.vendor = d.VendorId;
+				if (match)
+					found = true;
+			}
+		}
+		a->Release();
+	}
+	f1->Release();
+	return pick;
+}
 
 // ---------------------------------------------------------------- 설정
 
@@ -452,7 +518,14 @@ bool Recorder::startup(const std::string &exe_dir, const std::string &config_dir
 	ovi.output_width = out_w_;
 	ovi.output_height = out_h_;
 	ovi.output_format = VIDEO_FORMAT_NV12;
-	ovi.adapter = 0;
+	{
+		AdapterPick ap = pick_adapter();
+		adapter_index_ = ap.index;
+		adapter_name_ = ap.name;
+		adapter_vendor_ = ap.vendor;
+		blog(LOG_INFO, "[recorder] 쓸 그래픽카드: %u번 %s", ap.index, ap.name.c_str());
+	}
+	ovi.adapter = adapter_index_;
 	ovi.gpu_conversion = true;
 	ovi.colorspace = VIDEO_CS_709;
 	ovi.range = VIDEO_RANGE_PARTIAL;
@@ -693,9 +766,16 @@ std::vector<std::string> Recorder::encoder_candidates() const
 		out.push_back(cfg_.encoder);
 		return out;
 	}
-	// 하드웨어 우선: NVIDIA → AMD → 인텔 → CPU(x264)
+	// 하드웨어 우선: 쓰는 그래픽카드의 인코더 먼저 (텍스처 인코더는 같은 GPU 여야 복사 없이 넘어감),
+	// 그다음 NVIDIA → AMD → 인텔 → CPU(x264)
+	const char *own = adapter_vendor_ == 0x10DE ? "obs_nvenc_h264_tex"
+			  : adapter_vendor_ == 0x1002 ? "h264_texture_amf"
+			  : adapter_vendor_ == 0x8086 ? "obs_qsv11_v2"
+						      : nullptr;
+	if (own && has(own))
+		out.push_back(own);
 	for (const char *id : {"obs_nvenc_h264_tex", "h264_texture_amf", "obs_qsv11_v2", "obs_x264"})
-		if (has(id))
+		if (has(id) && std::find(out.begin(), out.end(), id) == out.end())
 			out.push_back(id);
 	return out;
 }
@@ -939,6 +1019,7 @@ void Recorder::fill_status(obs_data_t *d) const
 	obs_data_set_string(d, "hooked_exe", hooked_exe_.c_str());
 	obs_data_set_int(d, "base_width", base_w_);
 	obs_data_set_int(d, "base_height", base_h_);
+	obs_data_set_string(d, "adapter", adapter_name_.c_str());
 	obs_data_set_int(d, "out_width", out_w_);
 	obs_data_set_int(d, "out_height", out_h_);
 	obs_data_t *c = obs_data_create();
