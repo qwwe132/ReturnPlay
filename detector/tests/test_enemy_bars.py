@@ -13,7 +13,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from enemy_bars import PALETTE, enemy_teams, read_bars  # noqa: E402
+from enemy_bars import PALETTE, PRESETS, cb_ally_like, enemy_teams, palette_for, read_bars  # noqa: E402
 from engine import Engine  # noqa: E402
 from test_engine import PROFILE, frame, run  # noqa: E402
 
@@ -29,6 +29,22 @@ def draw_bar(img, x, y, color, box=(22, 25), level="12", hp=0.7):
     cv2.rectangle(img, (bx0 - 1, cy - 10), (bx1 + 1, cy + 10), (150, 150, 150), 1)
     img[cy - 9:cy + 10, bx0:bx1] = 10
     img[cy - 9:cy + 10, bx0:bx0 + int(110 * hp)] = color
+    return img
+
+
+def draw_real_bar(img, x, y, color, hp=0.7, line=(235, 235, 235), line_len=0.8, level="12", border=None):
+    """녹화에서 잰 모양 그대로 (레벨 상자 위쪽 기준 줄): 0~1 회색 테두리, 4~13 체력 칸, 16~18 보조 줄(흰색),
+    22~23 회색 테두리, 나머지 안쪽은 검정. 레벨 상자 테두리는 팀 색(border)."""
+    bw, bh = 22, 25
+    cv2.rectangle(img, (x - 2, y - 2), (x + bw + 1, y + bh + 1), border or color, 2)
+    img[y:y + bh, x:x + bw] = 20
+    cv2.putText(img, level, (x + 2, y + bh - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+    bx0 = x + bw + 4
+    img[y:y + 2, bx0 - 2:bx0 + 100] = 165
+    img[y + 22:y + 24, bx0 - 2:bx0 + 100] = 165
+    img[y + 2:y + 22, bx0:bx0 + 96] = 5
+    img[y + 4:y + 14, bx0:bx0 + int(96 * hp)] = color
+    img[y + 16:y + 19, bx0:bx0 + int(96 * line_len)] = line
     return img
 
 
@@ -74,6 +90,89 @@ class ReadBarsTest(unittest.TestCase):
         self.assertEqual(enemy_teams(read_bars(big)), frozenset({"t6"}))
 
 
+class PresetTest(unittest.TestCase):
+    """게임 색상 커스텀의 색약 간단 설정 (ROADMAP 6번): 짙은 팀 색, 기본값 아군 파랑 = 팀6"""
+
+    def test_dark_preset_colors(self):
+        for preset in ("protan", "deutan", "tritan"):
+            cols = PRESETS[preset]
+            pal = palette_for(preset)
+            img = np.full((1080, 1920, 3), 70, np.uint8)  # 어두운 맵 바닥
+            spots = [(887, 362), (300, 200), (520, 200), (740, 200), (1100, 200), (300, 600), (520, 600), (740, 600), (1100, 600), (1320, 600)]
+            keys = ["self", "ally", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]
+            for (x, y), k in zip(spots, keys):
+                draw_real_bar(img, x, y, cols[k])
+            got = {(b.x, b.y): b.team for b in read_bars(img, pal)}
+            self.assertEqual(sorted(got.values()), sorted(keys), preset)
+            self.assertEqual(enemy_teams(read_bars(img, pal)), frozenset(f"t{i}" for i in range(1, 9)), preset)
+
+    def test_team6_blue_is_enemy_only_with_preset(self):
+        img = blank()
+        draw_real_bar(img, 1000, 500, PRESETS["protan"]["t6"])
+        self.assertEqual(enemy_teams(read_bars(img)), frozenset())  # 기본값 팔레트에선 아군 파랑
+        self.assertEqual(enemy_teams(read_bars(img, palette_for("protan"))), frozenset({"t6"}))
+
+    def test_default_fill_threshold_unchanged(self):
+        """기본 색은 전부 밝아 찬 칸 기준(밝기 100)이 그대로여야 한다 — 기본 색 사용자의 판독을 바꾸지 않게"""
+        self.assertEqual(palette_for("default").fill_v, 100)
+        self.assertLess(palette_for("protan").fill_v, 74)
+
+    def test_low_hp_ally_with_white_line(self):
+        """체력이 적은 아군 바: 아래 흰 보조 줄을 섞으면 팀8(연보라)로 읽혔다 (2026-12-11 녹화)"""
+        img = blank()
+        draw_real_bar(img, 1000, 500, PALETTE["ally"], hp=0.12, line_len=0.6)
+        self.assertEqual([b.team for b in read_bars(img)], ["ally"])
+
+    def test_custom_colors(self):
+        pal = palette_for("custom", {"t3": (10, 200, 200), "monster": (250, 250, 0)})
+        self.assertEqual(pal.colors["t3"], (10, 200, 200))
+        self.assertEqual(pal.colors["t1"], PALETTE["t1"])  # 빠진 칸은 기본값
+        img = blank()
+        draw_real_bar(img, 1000, 500, (10, 200, 200))
+        draw_real_bar(img, 600, 500, (250, 250, 0))
+        bars = {b.x: b.team for b in read_bars(img, pal)}
+        self.assertEqual(bars[1000], "t3")
+        self.assertEqual(bars[600], "monster")  # 몬스터 색은 무시
+        self.assertEqual(enemy_teams(read_bars(img, pal)), frozenset({"t3"}))
+        self.assertEqual(palette_for("unknown").colors, palette_for("default").colors)
+
+    def test_cb_hint(self):
+        """설정은 기본값인데 색약 프리셋 아군 초록 바가 내 자리 밖에 보임 → 안내 후보"""
+        img = blank()
+        draw_real_bar(img, 887, 362, PALETTE["self"])
+        self.assertFalse(cb_ally_like(read_bars(img)))
+        draw_real_bar(img, 300, 600, PRESETS["protan"]["ally"])
+        self.assertEqual(sorted(b.team for b in read_bars(img)), ["self", "self"])
+        self.assertTrue(cb_ally_like(read_bars(img)))
+        # 기본 색 팀원(파랑)·적은 안내하지 않음
+        img = blank()
+        draw_real_bar(img, 887, 362, PALETTE["self"])
+        draw_real_bar(img, 300, 600, PALETTE["ally"])
+        draw_real_bar(img, 1300, 600, PALETTE["t3"])
+        self.assertFalse(cb_ally_like(read_bars(img)))
+
+    def test_app_colors_match(self):
+        """앱 설정 화면의 색 표(src/shared/types.ts BAR_PRESET_COLORS)와 감지기 값이 같아야 한다"""
+        ts = (Path(__file__).resolve().parents[2] / "src" / "shared" / "types.ts").read_text(encoding="utf-8")
+        block = ts[ts.index("export const BAR_PRESET_COLORS"):]
+        block = block[:block.index("})();")]
+        import re
+
+        def parse(body):
+            return {k: (int(r), int(g), int(b)) for k, r, g, b in re.findall(r"(\w+): \[(\d+), (\d+), (\d+)\]", body)}
+
+        def_body = block[block.index("const def"):block.index("const cb")]
+        cb_body = block[block.index("const cb"):block.index("return {")]
+        tail = block[block.index("return {"):]
+        app = {"default": parse(def_body), "protan": parse(cb_body)}
+        app["deutan"] = {**app["protan"], **parse(tail[tail.index("deutan"):tail.index("tritan")])}
+        app["tritan"] = {**app["protan"], **parse(tail[tail.index("tritan"):])}
+        for preset, cols in PRESETS.items():
+            for k, c in cols.items():
+                self.assertEqual(app[preset][k], c, f"{preset}.{k}")
+            self.assertEqual(app[preset]["monster"], cols["t1"], preset)
+
+
 def with_enemy(img, me=True):
     """적 체력바 + (기본) 화면 가운데 내 체력바"""
     if me:
@@ -82,6 +181,24 @@ def with_enemy(img, me=True):
 
 
 class EngineEnemyTest(unittest.TestCase):
+    def test_palette_and_hint_in_engine(self):
+        """색약 프리셋 팔레트면 팀6 파랑이 적 보임. 기본값 팔레트면 같은 화면에서 안내 프레임을 센다"""
+        def scene(img):
+            draw_real_bar(img, 887, 362, PRESETS["protan"]["self"])
+            draw_real_bar(img, 300, 600, PRESETS["protan"]["ally"])
+            return draw_real_bar(img, 1100, 500, PRESETS["protan"]["t6"])
+
+        frames = [frame() for _ in range(20)] + [scene(frame(combat=True)) for _ in range(6)] + [frame() for _ in range(40)]
+        e = Engine(PROFILE, bar_palette=palette_for("protan"))
+        out, _ = run(e, frames)
+        self.assertIn("enemy_visible", out[0].signals)
+        self.assertEqual(out[0].extra["enemy_teams"], ["t6"])
+        self.assertEqual(e.cb_hint_frames, 0)
+        e = Engine(PROFILE)
+        out, _ = run(e, frames)
+        self.assertNotIn("enemy_visible", out[0].signals)  # 기본값으론 팀6 이 아군 파랑
+        self.assertEqual(e.cb_hint_frames, 6)
+
     def test_enemy_visible_promotes_score(self):
         e = Engine(PROFILE)
         frames = [frame() for _ in range(20)] + [with_enemy(frame(combat=True)) for _ in range(6)] + [frame() for _ in range(40)]

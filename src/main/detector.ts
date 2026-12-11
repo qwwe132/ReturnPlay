@@ -7,6 +7,7 @@ import type {
   DetectorStatus,
   DigitCollection,
   EngagementTag,
+  Settings,
   TemplateBuildResult,
 } from '../shared/types';
 import type { BuiltinRecorder } from './builtinRecorder';
@@ -15,7 +16,12 @@ import { DETECT_CAPTURE, detectCaptureSize, detectorConfig } from './rois';
 interface Options {
   appRoot: string;
   dataDir: string;
-  settings: () => { detectEnabled: boolean; detectFps: number; pythonPath: string; detectLog: boolean };
+  settings: () => Pick<Settings, 'detectEnabled' | 'detectFps' | 'pythonPath' | 'detectLog' | 'barColors' | 'barCustomColors'>;
+}
+
+/** 감지기에 보내는 "게임 체력바 색" (detector/main.py bar_palette) */
+export function barColorsMessage(s: Pick<Settings, 'barColors' | 'barCustomColors'>): { preset: string; custom: Settings['barCustomColors'] | null } {
+  return { preset: s.barColors, custom: s.barColors === 'custom' ? (s.barCustomColors ?? null) : null };
 }
 
 type Waiter = { type: string; resolve: (msg: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
@@ -76,6 +82,12 @@ export class Detector extends EventEmitter {
   /** 설정(감지 기록 등)이 바뀌었을 때 다음 프레임 전에 다시 config 를 보낸다 */
   reconfigure(): void {
     this.configuredFor = null;
+  }
+
+  /** "게임 체력바 색"만 바뀜: 판·교전 상태는 그대로 두고 팔레트만 바꾼다 (아직 config 전이면 config 에 실려 감) */
+  updateBarColors(): void {
+    if (!this.proc || !this.configuredFor) return;
+    this.send({ type: 'bar_colors', ...barColorsMessage(this.opts.settings()) });
   }
 
   /** 버퍼 정지 직전: 열려 있는 교전 구간을 지금까지 분량으로 닫는다 */
@@ -240,6 +252,10 @@ export class Detector extends EventEmitter {
       case 'log':
         this.emit('log', msg.message);
         break;
+      case 'bar_hint':
+        // 설정은 기본값인데 색약 프리셋 체력바 색으로 보이는 바가 자주 보임
+        this.emit('bar-hint');
+        break;
       default:
         this.resolveWaiter(msg.type, msg);
     }
@@ -322,6 +338,7 @@ export class Detector extends EventEmitter {
           dataDir: this.opts.dataDir,
           collect: true,
           log: this.opts.settings().detectLog,
+          barColors: barColorsMessage(this.opts.settings()),
         },
         'configured',
       );

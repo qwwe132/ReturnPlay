@@ -31,7 +31,7 @@ from lumia_detect.pvp import DEFAULT_WEIGHTS, score_interval
 from lumia_detect.teammate import combat_slots, dead_slots, new_deaths
 from lumia_detect.types import CombatInterval
 from hud_signals import EXIT_ROI_1080, MIN_INK, ClockStill, ShapeChange, exit_button_score, ink_mask
-from enemy_bars import enemy_teams, read_bars
+from enemy_bars import DEFAULT_PALETTE, Palette, cb_ally_like, enemy_teams, read_bars
 from match_metrics import MatchKA
 from match_state import MatchEvent, MatchTracker
 from swords import HOLD_SEC, SwordModel, badge_patch
@@ -109,7 +109,7 @@ class Sample:
     tk: int | None = None
     dead_teammates: tuple[int, ...] | None = None
     team_combat: bool | None = None
-    enemy_teams: frozenset[str] | None = None  # 내 캐릭터와 같은 화면에 체력바가 보인 적 팀 색 (enemy_bars.PALETTE 키)
+    enemy_teams: frozenset[str] | None = None  # 내 캐릭터와 같은 화면에 체력바가 보인 적 팀 색 (enemy_bars 팔레트 키)
     team_trigger: bool = False  # 내 배지는 꺼져 있지만 팀원 전투 + 적이 보임
     # 숫자 본보기가 없을 때: K/A 칸 글자 모양이 바뀐 시각 (이 샘플에서 확정된 변화)
     k_shape_event: float | None = None
@@ -153,8 +153,13 @@ class Engine:
         digit_templates: dict[int, np.ndarray] | None = None,
         weights: dict[str, float] | None = None,
         swords: SwordModel | None = None,
+        bar_palette: Palette | None = None,
     ):
         self.profile = profile
+        # 게임 체력바 색 (앱 설정 "게임 체력바 색"). 판 중에 바꿔도 엔진을 새로 만들지 않고 이것만 바꾼다
+        self.bar_palette = bar_palette or DEFAULT_PALETTE
+        # 기본 팔레트인데 색약 프리셋 아군 초록 바가 보인 프레임 수 (main.py 가 '색약 설정을 쓰시나요?' 안내를 띄운다)
+        self.cb_hint_frames = 0
         self.swords = swords or SwordModel.default()
         self.weights = dict(DEFAULT_WEIGHTS) | EXTRA_WEIGHTS | (weights or {})
         self.k_shape = ShapeChange()
@@ -217,7 +222,9 @@ class Engine:
         rings = [p.crop(frame, "team_ring1"), p.crop(frame, "team_ring2")]
         s.dead_teammates = tuple(dead_slots(bars))
         s.team_combat = bool(combat_slots(rings, bars))
-        bars_on_screen = read_bars(frame)
+        bars_on_screen = read_bars(frame, self.bar_palette)
+        if self.bar_palette == DEFAULT_PALETTE and cb_ally_like(bars_on_screen):
+            self.cb_hint_frames += 1
         # 내 체력바(자신 색)가 같은 화면에 있을 때만 적을 센다 — 카메라만 옮겨 멀리 있는 팀원 교전을 구경하는 장면은
         # 내가 갈 수 없는 싸움이라 내 교전이 아님 (2026-12-09 사용자 판정 #4). 킬 교전 25개에서 이 조건으로 잃은 것 없음
         me_on_screen = any(b.team == "self" for b in bars_on_screen)

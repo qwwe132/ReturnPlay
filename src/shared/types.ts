@@ -1,6 +1,46 @@
 /** 내장 녹화의 화면 캡처 방식 (auto = 게임 캡처 → 창 캡처 → 모니터 캡처 자동 전환) */
 export type CaptureMode = 'auto' | 'game' | 'window' | 'monitor';
 
+/** 게임 설정 → 색상 커스텀 → 색약 간단 설정과 같은 이름·순서: 기본값 / 적색약 / 녹색약 / 청색약 / 맞춤 설정 */
+export type BarColorPreset = 'default' | 'protan' | 'deutan' | 'tritan' | 'custom';
+/** 게임 색상 커스텀의 체력바 색 칸 (게임 화면 순서) */
+export const BAR_COLOR_KEYS = ['self', 'ally', 'env', 'monster', 't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'] as const;
+export type BarColorKey = (typeof BAR_COLOR_KEYS)[number];
+export type Rgb = [number, number, number];
+export const BAR_COLOR_LABELS: Record<BarColorKey, string> = {
+  self: '자신',
+  ally: '아군',
+  env: '환경 오브젝트',
+  monster: '몬스터',
+  t1: '팀1',
+  t2: '팀2',
+  t3: '팀3',
+  t4: '팀4',
+  t5: '팀5',
+  t6: '팀6',
+  t7: '팀7',
+  t8: '팀8',
+};
+/** 프리셋 색 (화면 표시·맞춤 설정 시작값). 감지기 detector/enemy_bars.py PALETTE·PRESETS 와 같아야 함 (test_enemy_bars 가 확인) */
+export const BAR_PRESET_COLORS: Record<Exclude<BarColorPreset, 'custom'>, Record<BarColorKey, Rgb>> = (() => {
+  const def: Record<BarColorKey, Rgb> = {
+    self: [65, 203, 29], ally: [23, 140, 215], env: [214, 175, 114], monster: [190, 33, 61],
+    t1: [190, 33, 61], t2: [198, 111, 41], t3: [195, 157, 39], t4: [208, 183, 148],
+    t5: [224, 127, 145], t6: [198, 59, 160], t7: [163, 73, 98], t8: [204, 198, 239],
+  };
+  const cb: Record<BarColorKey, Rgb> = {
+    self: [58, 203, 29], ally: [72, 236, 35], env: [213, 175, 115], monster: [190, 33, 60],
+    t1: [190, 33, 60], t2: [13, 89, 143], t3: [62, 38, 99], t4: [82, 55, 21],
+    t5: [224, 127, 146], t6: [23, 141, 215], t7: [62, 59, 74], t8: [205, 198, 239],
+  };
+  return {
+    default: def,
+    protan: cb,
+    deutan: { ...cb, t2: [60, 121, 98] },
+    tritan: { ...cb, self: [57, 204, 29], t2: [8, 57, 93], t7: [115, 111, 135] },
+  };
+})();
+
 /** 녹음 장치 (설정 화면 마이크 목록) */
 export interface MicDevice {
   /** WASAPI 장치 id — Settings.micDevice 에 그대로 저장 */
@@ -53,6 +93,14 @@ export interface Settings {
   pythonPath: string;
   /** 감지 기록: 프레임마다 배지 조각·색 수·축소 화면을 저장 (디버그용) */
   detectLog: boolean;
+  /** 게임 체력바 색 (게임 설정과 같게 골라야 '적 보임' 감지가 맞음) */
+  barColors: BarColorPreset;
+  /** 맞춤 설정 색 (barColors 가 'custom' 일 때). 빠진 칸은 기본값 */
+  barCustomColors?: Partial<Record<BarColorKey, Rgb>>;
+  /** 설정은 기본값인데 색약 프리셋 체력바가 보였던 때 (안내 배너를 띄움, 메인만 정함) */
+  barHintAt?: number;
+  /** 색약 설정 안내를 "아니요"로 닫음 — 다시 안 띄움 (메인만 정함) */
+  barHintDismissed?: boolean;
   /** 윈도우 시작 시 트레이로 자동 실행 (설치본에서만 적용) */
   launchAtLogin: boolean;
   /** 익명 기록(오류 기록·판 감지 요약) 전송 동의: 'unset' = 아직 안 물어봄(첫 실행 때 물어봄), 'on' 보냄, 'off' 안 보냄 */

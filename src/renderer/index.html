@@ -31,6 +31,13 @@
           <button id="updateGet" class="btn small accent" title="릴리스 페이지를 브라우저로 엽니다. 새 설치 파일을 받아 덮어 설치하면 클립과 설정은 그대로 남아요">받기</button>
           <button id="updateLater" class="btn small" title="이 버전은 다시 알리지 않습니다 (더 새 버전이 나오면 다시 알림)">나중에</button>
         </div>
+        <!-- 색약 설정 안내 (감지기가 기본값 설정인데 색약 프리셋 체력바를 자주 봤을 때) -->
+        <div id="barHintBanner" class="update-banner hint" hidden role="status">
+          <span>게임에서 체력바 색을 색약 설정으로 바꾸셨나요? 앱 설정도 같게 맞춰야 교전을 제대로 잡아요.</span>
+          <div class="spacer"></div>
+          <button id="barHintOpen" class="btn small accent" title="설정 → 교전 감지 → 게임 체력바 색">설정 열기</button>
+          <button id="barHintNo" class="btn small" title="이 안내를 다시 띄우지 않습니다">아니요, 기본값이에요</button>
+        </div>
         <!-- 위: 상태 + 마커 -->
         <header class="topbar">
           <div class="crumbs">
@@ -277,6 +284,16 @@
           <section>
             <h3>교전 감지</h3>
             <label class="check" title="교전이 끝나면 앞뒤를 자동으로 저장합니다"><input id="setDetect" type="checkbox" /> 실시간 교전 감지</label>
+            <label class="field" title="게임 안 설정 → 색상 커스텀 → 색약 간단 설정과 같은 것을 고르세요. 캐릭터 머리 위 체력바 색으로 적이 보이는지 판단하므로, 다르면 교전을 놓치거나 잘못 잡습니다"><span class="fl">게임 체력바 색<small>게임 설정 → 색상 커스텀과 같게</small></span><span class="ctl">
+                <select id="setBarColors" class="inp">
+                  <option value="default">기본값</option>
+                  <option value="protan">적색약</option>
+                  <option value="deutan">녹색약</option>
+                  <option value="tritan">청색약</option>
+                  <option value="custom">맞춤 설정</option>
+                </select></span></label>
+            <div id="barColorGrid" class="bar-colors"></div>
+            <p id="barCustomNote" class="note" hidden>게임 색상 커스텀 화면의 "컬러 코드"를 칸마다 넣어 주세요 (예: 41CB1D). 비운 칸은 기본값으로 봅니다.</p>
             <label class="field dev-only"><span class="fl">최소 PvP 점수<small>0 = 교전 전부 저장</small></span><span class="ctl"><input id="setMinScore" class="inp tiny" type="number" min="0" max="1" step="0.05" /><span class="unit"></span></span></label>
             <label class="field" title="영상 위 ✓ 교전 맞음 · ✗ 교전 아님 · ＋ 여기 교전 있음으로 남긴 판정을 저장 폴더 아래 feedback 폴더에 .md(표)와 .json 으로 만듭니다. 두 파일을 개발자에게 보내 주시면 감지를 고칩니다. 클립 파일 이름과 감지 수치만 들어 있고 영상·폴더 경로는 들어가지 않습니다"><span class="fl">감지 판정 리포트<small id="fbCount"></small></span><span class="ctl"><button id="btnFbReport" class="btn small">만들기</button></span></label>
           </section>

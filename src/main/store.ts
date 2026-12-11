@@ -36,6 +36,7 @@ function defaultSettings(): Settings {
     saveUncertain: false,
     pythonPath: '',
     detectLog: false,
+    barColors: 'default',
     launchAtLogin: false,
     telemetry: 'unset',
     autoGame: true,

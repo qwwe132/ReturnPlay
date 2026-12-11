@@ -1,6 +1,8 @@
 import type {
   AutoStatus,
   AppState,
+  BarColorKey,
+  BarColorPreset,
   BadgeCalibStatus,
   CalibProgress,
   CalibResult,
@@ -18,10 +20,11 @@ import type {
   PendingCapture,
   RendererApi,
   RoiSet,
+  Rgb,
   UpdateNotice,
   Settings,
 } from '../shared/types';
-import { isProtectedClip, isUncertainClip } from '../shared/types';
+import { BAR_COLOR_KEYS, BAR_COLOR_LABELS, BAR_PRESET_COLORS, isProtectedClip, isUncertainClip } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { audioTrackCount, megabytesPerMinute, recordSize, videoBitrateFor } from '../shared/recordQuality';
 import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
@@ -154,6 +157,7 @@ const el = {
   setLogin: $<HTMLInputElement>('setLogin'),
   setTelemetry: $<HTMLInputElement>('setTelemetry'),
   setUpdateCheck: $<HTMLInputElement>('setUpdateCheck'),
+  setBarColors: $<HTMLSelectElement>('setBarColors'),
   setStopBuffer: $<HTMLInputElement>('setStopBuffer'),
   setDir: $('setDir'),
   btnDir: $<HTMLButtonElement>('btnDir'),
@@ -1037,6 +1041,9 @@ function renderSettings(): void {
   el.setLogin.checked = s.launchAtLogin;
   el.setTelemetry.checked = s.telemetry === 'on';
   el.setUpdateCheck.checked = s.checkUpdates;
+  el.setBarColors.value = s.barColors;
+  renderBarColors();
+  renderBarHint();
   $('telemetryRow').hidden = !state.telemetry.available;
   $('feedbackRow').hidden = !state.telemetry.feedback;
   el.setStopBuffer.checked = s.stopBufferOnGameExit;
@@ -1429,6 +1436,8 @@ el.btnSaveSettings.addEventListener('click', () =>
       autoGame: el.setAutoGame.checked,
       launchAtLogin: el.setLogin.checked,
       checkUpdates: el.setUpdateCheck.checked,
+      barColors: el.setBarColors.value as BarColorPreset,
+      ...(el.setBarColors.value === 'custom' ? { barCustomColors: readBarCustom() } : {}),
       // 아직 안 물어본 상태(unset)는 체크를 안 했다고 '안 보냄'으로 정하지 않는다 (첫 실행 창에서 물어봄)
       ...(state.telemetry.available ? { telemetry: el.setTelemetry.checked ? 'on' : state.settings.telemetry === 'unset' ? 'unset' : 'off' } : {}),
       // 개발용 항목은 개발 버전에서만 바꾼다
@@ -2177,6 +2186,75 @@ async function answerConsent(on: boolean): Promise<void> {
 $('consentYes').addEventListener('click', () => void guard(() => answerConsent(true)));
 $('consentNo').addEventListener('click', () => void guard(() => answerConsent(false)));
 $('btnFeedback').addEventListener('click', () => void api.openFeedback());
+
+// ---------- 게임 체력바 색 ----------
+const hex = (c: Rgb): string => c.map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+function parseHex(t: string): Rgb | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(t.trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+/** 고른 프리셋의 색을 칸으로 보여 줌. 맞춤 설정이면 칸마다 컬러 코드 입력 */
+function renderBarColors(): void {
+  const preset = el.setBarColors.value as BarColorPreset;
+  const grid = $('barColorGrid');
+  grid.replaceChildren();
+  $('barCustomNote').hidden = preset !== 'custom';
+  grid.classList.toggle('custom', preset === 'custom');
+  const base = BAR_PRESET_COLORS[preset === 'custom' ? 'default' : preset];
+  const custom = state.settings.barCustomColors ?? {};
+  for (const k of BAR_COLOR_KEYS) {
+    const c = preset === 'custom' ? (custom[k] ?? base[k]) : base[k];
+    const cell = h('label', 'bar-color');
+    const sw = h('i', 'swatch');
+    sw.style.background = `rgb(${c.join(',')})`;
+    cell.append(sw, h('span', '', BAR_COLOR_LABELS[k]));
+    if (preset === 'custom') {
+      const inp = h('input', 'inp hex');
+      inp.dataset.key = k;
+      inp.maxLength = 7;
+      inp.spellcheck = false;
+      inp.placeholder = hex(base[k]);
+      if (custom[k]) inp.value = hex(custom[k]!);
+      inp.addEventListener('input', () => {
+        const v = parseHex(inp.value);
+        inp.classList.toggle('bad', !!inp.value.trim() && !v);
+        sw.style.background = `rgb(${(v ?? base[k]).join(',')})`;
+      });
+      cell.append(inp);
+    }
+    grid.append(cell);
+  }
+}
+function readBarCustom(): Partial<Record<BarColorKey, Rgb>> {
+  const out: Partial<Record<BarColorKey, Rgb>> = {};
+  for (const inp of $('barColorGrid').querySelectorAll<HTMLInputElement>('input.hex')) {
+    const v = parseHex(inp.value);
+    if (v) out[inp.dataset.key as BarColorKey] = v;
+  }
+  return out;
+}
+el.setBarColors.addEventListener('change', renderBarColors);
+
+/** 색약 설정 안내 배너: 설정은 기본값인데 감지기가 색약 프리셋 체력바를 자주 봤을 때 */
+function renderBarHint(): void {
+  const s = state.settings;
+  $('barHintBanner').hidden = !(s.barColors === 'default' && s.barHintAt && !s.barHintDismissed);
+}
+$('barHintOpen').addEventListener('click', () => {
+  renderSettings();
+  el.settingsModal.hidden = false;
+  void micTest.load(state.settings.micDevice);
+  el.setBarColors.scrollIntoView({ block: 'center' });
+  el.setBarColors.focus();
+});
+$('barHintNo').addEventListener('click', () =>
+  void guard(async () => {
+    state = await api.updateSettings({ barHintDismissed: true });
+    renderSettings();
+  }),
+);
 
 // ---------- 새 버전 알림 ----------
 function renderUpdate(u: UpdateNotice | null): void {
