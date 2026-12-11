@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
+import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -695,6 +695,7 @@ function applySettings(patch: Partial<Settings>): void {
   const s = store.settings;
   if (s.hotkey !== prev.hotkey) registerHotkey(s.hotkey);
   if (s.detectLog !== prev.detectLog) detector.reconfigure();
+  if (s.barColors !== prev.barColors || JSON.stringify(s.barCustomColors) !== JSON.stringify(prev.barCustomColors)) detector.updateBarColors();
   if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
   if (s.checkUpdates !== prev.checkUpdates) {
     send(Events.update, updateNotice()); // 끄면 배너도 숨김
@@ -922,6 +923,19 @@ function setupIpc(): void {
   });
 }
 
+/** 맞춤 체력바 색: 아는 칸만, 0~255 정수 RGB 만 남긴다 */
+function sanitizeBarColors(v: unknown): Settings['barCustomColors'] {
+  const out: NonNullable<Settings['barCustomColors']> = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const k of BAR_COLOR_KEYS) {
+    const c = (v as Record<string, unknown>)[k];
+    if (Array.isArray(c) && c.length === 3 && c.every((x) => Number.isFinite(Number(x)))) {
+      out[k] = c.map((x) => Math.min(255, Math.max(0, Math.round(Number(x))))) as Rgb;
+    }
+  }
+  return out;
+}
+
 function sanitize(patch: Partial<Settings>): Partial<Settings> {
   const out: Partial<Settings> = { ...patch };
   const num = (v: unknown, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number(v) || lo)));
@@ -945,6 +959,10 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   if (patch.micDevice !== undefined) out.micDevice = String(patch.micDevice).trim() || 'default';
   if (patch.checkUpdates !== undefined) out.checkUpdates = !!patch.checkUpdates;
+  if (patch.barColors !== undefined) out.barColors = (['default', 'protan', 'deutan', 'tritan', 'custom'] as const).includes(patch.barColors) ? patch.barColors : 'default';
+  if (patch.barCustomColors !== undefined) out.barCustomColors = sanitizeBarColors(patch.barCustomColors);
+  if (patch.barHintDismissed !== undefined) out.barHintDismissed = !!patch.barHintDismissed;
+  delete out.barHintAt; // 메인만 정한다 (감지기 안내)
   // 아래 둘은 메인만 정한다 (배너 [나중에]·윈도우 알림)
   delete out.dismissedUpdate;
   delete out.notifiedUpdate;
@@ -993,6 +1011,13 @@ app.whenReady().then(() => {
   detector.on('failure', (f: { message: string; stderr: string[] }) =>
     reportProblem(`감지기 오류: ${f.message.replace(/\(Python 경로:.*\)$/, '').trim()}`, { source: 'detector', extra: { stderr: f.stderr.join('\n') } }),
   );
+  detector.on('bar-hint', () => {
+    // 설정은 기본값인데 색약 프리셋 체력바(아군 밝은 초록)가 자주 보임 → 화면 위 안내 ("아니요"로 닫으면 다시 안 띄움)
+    const st = store.settings;
+    if (st.barColors !== 'default' || st.barHintDismissed || st.barHintAt) return;
+    store.updateSettings({ barHintAt: Date.now() });
+    send(Events.settings, store.settings);
+  });
   detector.on('engagement', (tag: EngagementTag) => {
     if (store.openGame()) matchTags.push(tag);
     clips.addEngagement(tag);
