@@ -344,11 +344,12 @@ const leftover = raws.filter((p) => fs.existsSync(p));
 if (!raws.length) problems.push('저장된 리플레이 없음');
 else if (leftover.length) problems.push(`원본 리플레이 ${leftover.length}/${raws.length}개가 남아 있음`);
 const fight = ended.clips.find((c) => c.engagements > 0);
-if (!/^쇼이치 TK \d+ K \d+ — 이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
+if (!/^쇼이치 TK \d+ K \d+ — 이번 판 교전 클립 [1-9]개 저장 \(\d+(\.\d)?(MB|GB)\)$/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
+if (noti.skip !== null) problems.push(`판 끝 윈도우 알림을 건너뜀 (${noti.skip})`);
 // 개발판은 PvP 점수·신호까지, 설치본은 "교전 N" 만
 if (PACKAGED ? !/교전 [1-9]/.test(noti.body) || noti.body.includes('PvP') : !noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망'))
   problems.push(`알림 내용 "${noti.body}"`);
-if (!ended.toasts.some((t) => t.includes('이번 판 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
+if (!ended.toasts.some((t) => t.includes('이번 판 교전 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
 if (!metricsLines.length || !/교전 [1-9]/.test(metricsLines[0])) problems.push(`판 끝 감지 지표 로그 ${JSON.stringify(metricsLines)}`);
 if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 판 끝에 즉시 저장되지 않음 (postSeconds 120)`);
 // 판 기록: 첫 판은 결과 화면으로, 두 번째 판은 게임 종료로 끝남. 판 카드에 교전 수 표시

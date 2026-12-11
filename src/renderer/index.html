@@ -245,6 +245,16 @@
                 </select></span></label>
               <label id="setBitrateRow" class="field"><span class="fl">영상 비트레이트</span><span class="ctl"><input id="setBitrate" class="inp tiny" type="number" min="2000" max="100000" step="1000" /><span class="unit">kbps</span></span></label>
               <div id="recSizeEstimate" class="muted small" title="켠 소리 트랙까지 더한 값입니다. 실제 크기는 장면에 따라 조금 다릅니다"></div>
+              <div class="rec-check">
+                <div class="row">
+                  <button id="btnRecCheck" class="btn small" title="5초 녹화해서 화면이 나오는지(까만 화면이 아닌지) 보여 줍니다. 게임이 켜져 있으면 게임 화면을, 꺼져 있으면 모니터 화면으로 대신 확인합니다. 판 진행 중에는 할 수 없습니다">녹화 점검</button>
+                  <span id="recCheckMsg" class="muted small">5초 녹화해서 화면이 잘 찍히는지 확인합니다</span>
+                </div>
+                <div id="recCheckBox" class="rec-check-box" hidden>
+                  <video id="recCheckVideo" controls playsinline></video>
+                  <div id="recCheckVerdict" class="rec-check-verdict"></div>
+                </div>
+              </div>
               <label class="check" title="이터널 리턴을 관리자 권한으로 실행하면 녹화 프로그램도 관리자 권한이어야 게임 캡처가 됩니다. 처음 한 번 윈도우 확인 창이 뜨고(작업 스케줄러에 등록), 그 뒤로는 뜨지 않습니다. 녹화가 안 되면 앱이 알려 줍니다"><input id="setRecAdmin" type="checkbox" /> 관리자 권한으로 녹화 <span class="muted small">게임을 관리자 권한으로 실행할 때만</span></label>
               <div class="row dev-only">
                 <button id="btnRecStart" class="btn">녹화 프로그램 시작</button>
@@ -317,6 +327,7 @@
             <label class="field dev-only"><span class="fl">게임 프로세스</span><span class="ctl"><input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></span></label>
             <label class="check dev-only" title="버퍼 버튼으로 직접 켜 둔 버퍼는 끄지 않습니다"><input id="setStopBuffer" type="checkbox" /> 게임이 꺼지면 리플레이 버퍼 끄기 (앱이 켠 버퍼만, 클립 저장 후)</label>
             <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
+            <label class="check" title="판이 끝나 로비로 돌아오면 이번 판에 저장한 교전 클립 수와 크기를 윈도우 알림으로 한 번 알려 줍니다. 연습 판은 알리지 않습니다"><input id="setNotifyMatch" type="checkbox" /> 판이 끝나면 저장한 클립 알림</label>
             <label class="check" title="앱을 켜고 30초 뒤, 그 뒤로 6시간마다 GitHub 릴리스 목록을 확인해 새 버전이 나오면 알려 줍니다. 앱 버전 외에는 아무것도 보내지 않습니다. 끄면 확인하지 않습니다"><input id="setUpdateCheck" type="checkbox" /> 새 버전 확인</label>
             <label id="telemetryRow" class="check" hidden title="앱·녹화 프로그램·감지기 오류와 비정상 종료 기록, 판마다 감지 요약(킬·어시 수, 놓친 시점의 신호)을 익명으로 보냅니다. 영상, 파일 경로, 사용자 이름은 보내지 않습니다"><input id="setTelemetry" type="checkbox" /> 익명 기록 보내기 (베타 개선용)</label>
             <div id="feedbackRow" class="row" hidden><button id="btnFeedback" class="btn small" title="의견·제안 폼을 브라우저로 엽니다">피드백 보내기</button></div>

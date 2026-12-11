@@ -28,6 +28,7 @@ const api: RendererApi = {
   setClipFeedback: (id, feedback) => ipcRenderer.invoke(Invoke.setClipFeedback, id, feedback),
   deleteClipsPermanently: (ids) => ipcRenderer.invoke(Invoke.deleteClipsPermanently, ids),
   deleteMatches: (list) => ipcRenderer.invoke(Invoke.deleteMatches, list),
+  recordCheck: () => ipcRenderer.invoke(Invoke.recordCheck),
   feedbackReport: () => ipcRenderer.invoke(Invoke.feedbackReport),
   setGameCharacter: (gameId: string, name: string) => ipcRenderer.invoke(Invoke.setGameCharacter, gameId, name),
   captureFrame: () => ipcRenderer.invoke(Invoke.captureFrame),

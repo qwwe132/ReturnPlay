@@ -48,6 +48,7 @@ function defaultSettings(): Settings {
     clipKeepDays: 0,
     lowSpaceWarnGB: 50,
     checkUpdates: true,
+    notifyMatchEnd: true,
     recordResolution: '1080p',
     recordFps: 60,
     recordQuality: 'normal',

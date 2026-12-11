@@ -3,13 +3,14 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
+import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type RecordCheckResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
 import { ClipManager } from './clipManager';
 import { Detector } from './detector';
-import { BuiltinRecorder } from './builtinRecorder';
+import { BuiltinRecorder, CAPTURE_LABEL } from './builtinRecorder';
+import { trimTail } from './ffmpeg';
 import { roisFor } from './rois';
 import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
@@ -20,6 +21,7 @@ import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 import { feedbackUrl, flushTelemetry, initTelemetry, reportMatchMetrics, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
 import { buildMatchMetrics, metricsSummary, sampleRateFor, type DetectorMatchKA } from './matchMetrics';
+import { trayState, type TrayLevel } from './trayState';
 import { checkForUpdate, compareVersions, isReleasePage, parseVersion, type UpdateInfo } from './updateCheck';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
@@ -203,25 +205,90 @@ function quitApp(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(nativeImage.createFromPath(iconPath('tray.png')));
+  tray = new Tray(trayIcon('idle'));
   tray.setToolTip(APP_NAME);
   tray.on('click', showWindow);
   updateTray();
+  // 까만 화면이 이어진 시간처럼 이벤트 없이 바뀌는 상태도 반영
+  setInterval(updateTrayState, 5000).unref();
 }
 
-const PHASE_LABEL: Record<string, string> = {
-  off: '게임 감시 꺼짐',
-  waiting: '게임 기다리는 중',
-  connecting: '녹화 준비 중',
-  detecting: '게임 중 — 감지 중',
-  finishing: '클립 정리 중',
-  error: '오류',
-};
+/** 트레이 아이콘에 상태 색 점: 녹화 중 빨강, 문제 노랑, 대기는 점 없음 */
+const TRAY_DOT: Record<TrayLevel, [number, number, number] | null> = { idle: null, rec: [229, 72, 77], problem: [245, 181, 36] };
+const trayIcons = new Map<TrayLevel, Electron.NativeImage>();
+function trayIcon(level: TrayLevel): Electron.NativeImage {
+  const cached = trayIcons.get(level);
+  if (cached) return cached;
+  const base = nativeImage.createFromPath(iconPath('tray.png'));
+  const dot = TRAY_DOT[level];
+  let img = base;
+  if (dot) {
+    img = nativeImage.createEmpty();
+    for (const scaleFactor of [1, 2]) {
+      const { width: w, height: h } = base.getSize(scaleFactor);
+      const px = Buffer.from(base.toBitmap({ scaleFactor })); // BGRA
+      if (!w || px.length < w * h * 4) continue;
+      // 오른쪽 아래 원 (테두리는 어둡게 — 밝은 작업표시줄에서도 보이게)
+      const r = w * 0.27;
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const d = Math.hypot(x + 0.5 - (w - r), y + 0.5 - (h - r));
+          if (d > r + 0.5) continue;
+          const i = (y * w + x) * 4;
+          const [R, G, B] = d > r - Math.max(1, scaleFactor) ? [20, 22, 26] : dot;
+          px[i] = B;
+          px[i + 1] = G;
+          px[i + 2] = R;
+          px[i + 3] = 255;
+        }
+      img.addRepresentation({ scaleFactor, width: w, height: h, buffer: px });
+    }
+    if (img.isEmpty()) img = base;
+  }
+  trayIcons.set(level, img);
+  return img;
+}
+
+/** 녹화 화면이 까맣게 이어진 시작 시각 (녹화 프로그램 상태로 잰다) */
+let blackSince: number | null = null;
+let lastTrayKey = '';
+function currentTrayState(): { level: TrayLevel; text: string } {
+  return trayState({
+    auto: auto.status,
+    recorder: recorder.status,
+    detector: detector.status,
+    gameRunning: auto.gameRunning,
+    autoGame: store.settings.autoGame,
+    autoStartBuffer: store.settings.autoStartBuffer,
+    detectWanted: shouldDetect(),
+    blackForMs: blackSince === null ? 0 : Date.now() - blackSince,
+  });
+}
+
+/** 아이콘·툴팁만 (상태가 바뀔 때만 다시 그림). 메뉴는 updateTray */
+function updateTrayState(): void {
+  if (!tray) return;
+  const black = !!recorder.status.bufferActive && !!recorder.status.capture?.black;
+  if (!black) blackSince = null;
+  else blackSince ??= Date.now();
+  const st = currentTrayState();
+  const key = `${st.level}|${st.text}`;
+  if (key === lastTrayKey) return;
+  lastTrayKey = key;
+  tray.setImage(trayIcon(st.level));
+  tray.setToolTip(`${APP_NAME} — ${st.text}`);
+  // E2E 는 트레이를 볼 수 없어 상태를 파일로 확인한다
+  if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-tray.json'), JSON.stringify(st));
+  updateTrayMenu(st.text);
+}
 
 function updateTray(): void {
+  lastTrayKey = '';
+  updateTrayState();
+}
+
+function updateTrayMenu(label: string): void {
   if (!tray) return;
-  const label = PHASE_LABEL[auto.status.phase] ?? auto.status.phase;
-  tray.setToolTip(`${APP_NAME} — ${label}`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '열기', click: showWindow },
@@ -274,20 +341,32 @@ function clipLine(c: Clip): string {
   return `${time} 교전 PvP ${best.score.toFixed(1)}${sig ? ` (${sig})` : ''}`;
 }
 
-/** 판 끝 → 이번 판 클립 알림 (누르면 앱 열림). 사냥/불확실(0점) 클립은 개수만 */
+/** 클립 파일 합계 (같은 파일을 쓰는 클립은 한 번만) */
+function clipsBytes(list: Clip[]): number {
+  return [...new Set(list.map((c) => c.filePath))].reduce((a, f) => a + fileSize(f), 0);
+}
+const sizeLabel = (b: number) => (b >= GB ? `${(b / GB).toFixed(1)}GB` : `${Math.max(0.1, b / 1024 ** 2).toFixed(b >= 100 * 1024 ** 2 ? 0 : 1)}MB`);
+
+/**
+ * 판 끝(로비로 돌아옴·게임 종료) → "이번 판 교전 클립 n개 저장 (크기)" 알림 (누르면 앱 열림). 사냥/불확실(0점) 클립은 개수만.
+ * 앱 안 알림은 늘, 윈도우 알림은 설정(notifyMatchEnd)이 켜져 있고 연습 판이 아니고 다음 판이 아직 안 열렸을 때만
+ */
 function notifySession(list: Clip[], g?: GameRecord): void {
   const sure = list.filter((c) => !isUncertainClip(c));
   const unsure = list.length - sure.length;
   const head = g ? `${gameLabel(g, list)} — ` : '';
-  send(Events.notice, { level: 'info', message: `판 끝 — ${head}이번 판 클립 ${sure.length}개${unsure ? ` (사냥/불확실 ${unsure}개 접어 둠)` : ''}` });
+  const size = list.length ? ` (${sizeLabel(clipsBytes(list))})` : '';
+  const saved = sure.length ? `이번 판 교전 클립 ${sure.length}개 저장${size}` : '이번 판 교전 클립 없음';
+  send(Events.notice, { level: 'info', message: `판 끝 — ${head}${saved}${unsure ? ` · 사냥/불확실 ${unsure}개 접어 둠` : ''}` });
   const lines = sure.slice(0, 4).map(clipLine);
   if (sure.length > 4) lines.push(`외 ${sure.length - 4}개`);
   if (unsure) lines.push(`사냥/불확실 ${unsure}개는 접어 둠`);
-  const title = head + (sure.length ? `이번 판 클립 ${sure.length}개` : '이번 판 교전 클립 없음');
+  const title = head + saved;
   const body = lines.join('\n') || '교전 감지나 F9 마커로 저장된 클립이 없습니다.';
+  const skip = !store.settings.notifyMatchEnd ? 'off' : g?.practice ? 'practice' : store.openGame() ? 'in-match' : null;
   // E2E(scripts/e2e-auto.mjs)는 윈도우 알림 센터를 볼 수 없어 내용을 파일로 확인한다
-  if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-notification.json'), JSON.stringify({ title, body, supported: Notification.isSupported() }));
-  if (!Notification.isSupported()) return;
+  if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-notification.json'), JSON.stringify({ title, body, supported: Notification.isSupported(), skip }));
+  if (skip || !Notification.isSupported()) return;
   const n = new Notification({ title, body, icon: iconPath('icon.png') });
   n.on('click', showWindow);
   n.show();
@@ -600,6 +679,101 @@ async function deleteMatches(reqs: DeleteMatchRequest[]): Promise<DeleteMatchesR
   return { ...r, matchesRemoved, keptLeft: groups.reduce((a, g) => a + g.kept, 0) };
 }
 
+// ---------- 녹화 점검 (설정 → 녹화): 5초 녹화해서 화면이 나오는지 보여 줌 ----------
+const CHECK_SECONDS = 5;
+let recordChecking = false;
+
+/**
+ * 게임이 켜져 있으면 지금 녹화(게임 캡처 등) 그대로, 꺼져 있으면 잠깐 모니터 캡처로 바꿔 5초 녹화한다
+ * (게임 없이는 게임 캡처가 아무것도 못 찍으므로 — 녹화 프로그램·인코더·저장이 되는지를 대신 확인).
+ * 리플레이 버퍼를 저장해 끝 5초만 잘라 userData/record-check 에 두고, 원본 리플레이는 지운다.
+ * 판 진행 중에는 하지 않는다 (클립 저장과 겹치지 않게). 끝나면 녹화 프로그램·버퍼를 점검 전 상태로 돌린다
+ */
+async function recordCheck(): Promise<RecordCheckResult> {
+  if (recordChecking) throw new Error('이미 점검 중입니다');
+  if (store.openGame()) throw new Error('판 진행 중에는 점검하지 않습니다 — 판이 끝난 뒤(로비에서) 눌러 주세요');
+  recordChecking = true;
+  const gameOn = auto.gameRunning;
+  const wasConnected = recorder.status.connected;
+  const wasBuffer = recorder.status.bufferActive;
+  const wasByApp = recorder.bufferStartedByApp;
+  let startedBuffer = false;
+  try {
+    if (!gameOn) {
+      // 게임 캡처 설정 그대로 버퍼가 돌고 있으면(게임 감시 끔) 잠깐 끄고 모니터 캡처로 바꾼다 — 게임이 없어 버릴 장면도 없음
+      if (wasBuffer) await recorder.stopBuffer();
+      recorder.captureOverride = 'monitor';
+      if (wasConnected) await recorder.reconfigure();
+    }
+    if (!recorder.status.connected) await recorder.connect();
+    if (!recorder.status.connected) throw new Error(`녹화 프로그램을 켜지 못했습니다${recorder.status.error ? `: ${recorder.status.error}` : ''}`);
+    if (!recorder.status.bufferActive) {
+      await recorder.startBuffer(true);
+      startedBuffer = true;
+    }
+    // 5초 동안 화면 몇 장과 소리 크기를 모은다. 감지기가 화면을 받는 중이면 같은 크기로 받아 감지를 흔들지 않는다
+    const base = await recorder.baseSize();
+    const size = detector.frameRequestSize ?? { width: 640, height: Math.round((640 * base.height) / base.width / 2) * 2 };
+    const frames: string[] = [];
+    const peaks: Record<string, number> = {};
+    const started = Date.now();
+    let nextShot = started + 1000;
+    while (Date.now() - started < CHECK_SECONDS * 1000 + 500) {
+      for (const [k, m] of Object.entries(recorder.status.meters ?? {})) if (m.updates > 0) peaks[k] = Math.max(peaks[k] ?? -100, m.peakDb);
+      if (Date.now() >= nextShot && frames.length < 4) {
+        nextShot += 1500;
+        const shot = await recorder.captureProgram('jpg', 70, size).catch(() => null);
+        if (shot) frames.push(shot.dataUrl);
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const active = recorder.status.capture?.active ?? (gameOn ? store.settings.captureMode : 'monitor');
+    const result: RecordCheckResult = {
+      source: gameOn ? 'game' : 'monitor',
+      captureLabel: CAPTURE_LABEL[active] ?? active,
+      frames,
+      videoUrl: null,
+      encoder: recorder.status.encoder,
+      black: !!recorder.status.capture?.black,
+      peaks,
+    };
+    // 영상: 버퍼를 저장해 끝 5초만
+    const dir = path.join(app.getPath('userData'), 'record-check');
+    let src: string | null = null;
+    try {
+      src = await recorder.saveReplay();
+      await fs.promises.mkdir(dir, { recursive: true });
+      // 지난 점검 영상은 지운다 (이 폴더에는 앱이 만든 점검 영상만 있음)
+      for (const f of await fs.promises.readdir(dir)) if (/^check-\d+\.mp4$/.test(f)) await deleteFileWithRetry(path.join(dir, f), [300]);
+      const out = path.join(dir, `check-${Date.now()}.mp4`);
+      await trimTail(src, out, CHECK_SECONDS);
+      result.videoUrl = pathToFileURL(out).href;
+    } catch (e) {
+      result.videoError = (e as Error).message;
+    } finally {
+      // 녹화 프로그램이 이번 저장 요청에 돌려준 원본 하나만 지운다
+      if (src) void deleteFileWithRetry(src);
+    }
+    return result;
+  } finally {
+    recordChecking = false;
+    // 점검하는 동안 게임이 켜졌으면 게임 감시가 녹화를 이어 가도록 그대로 둔다
+    // (모니터 캡처로 바꿔 둔 채 게임이 켜졌으면 설정한 캡처로 버퍼를 다시 켠다)
+    const gameNow = auto.gameRunning;
+    const overridden = recorder.captureOverride !== null;
+    recorder.captureOverride = null;
+    if (startedBuffer && (!gameNow || overridden)) await recorder.stopBuffer().catch(() => undefined);
+    if (overridden && recorder.status.connected && !recorder.status.bufferActive) await recorder.reconfigure();
+    if (gameNow) {
+      if (startedBuffer && overridden && recorder.status.connected && !recorder.status.bufferActive) await recorder.startBuffer(true).catch(() => undefined);
+    } else {
+      if (wasBuffer && recorder.status.connected && !recorder.status.bufferActive) await recorder.startBuffer(wasByApp).catch(() => undefined);
+      if (!wasConnected && recorder.status.connected) await recorder.disconnect();
+    }
+    updateTrayState();
+  }
+}
+
 /** 판정 리포트: 저장 폴더 아래 feedback/report_날짜.md, .json */
 function writeFeedbackReport() {
   const now = Date.now();
@@ -854,6 +1028,7 @@ function setupIpc(): void {
     if (r.failed.length) send(Events.notice, { level: 'error', message: `${r.failed.length}개는 지우지 못했습니다 (${r.failed[0]})` });
     return r;
   });
+  ipcMain.handle(Invoke.recordCheck, () => recordCheck());
   ipcMain.handle(Invoke.setGameCharacter, (_e, gameId: string, name: string) => {
     const g = store.games.find((x) => x.id === gameId);
     if (!g) return;
@@ -1015,6 +1190,7 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.barCustomColors !== undefined) out.barCustomColors = sanitizeBarColors(patch.barCustomColors);
   if (patch.barHintDismissed !== undefined) out.barHintDismissed = !!patch.barHintDismissed;
   delete out.barHintAt; // 메인만 정한다 (감지기 안내)
+  if (patch.notifyMatchEnd !== undefined) out.notifyMatchEnd = !!patch.notifyMatchEnd;
   // 아래 둘은 메인만 정한다 (배너 [나중에]·윈도우 알림)
   delete out.dismissedUpdate;
   delete out.notifiedUpdate;
@@ -1059,7 +1235,10 @@ app.whenReady().then(() => {
     pythonPath: () => store.settings.pythonPath,
   });
   calib.on('progress', (p) => send(Events.calibProgress, p));
-  detector.on('status', (s) => send(Events.detector, s));
+  detector.on('status', (s) => {
+    send(Events.detector, s);
+    updateTrayState();
+  });
   detector.on('failure', (f: { message: string; stderr: string[] }) =>
     reportProblem(`감지기 오류: ${f.message.replace(/\(Python 경로:.*\)$/, '').trim()}`, { source: 'detector', extra: { stderr: f.stderr.join('\n') } }),
   );
@@ -1106,7 +1285,10 @@ app.whenReady().then(() => {
   setInterval(() => void endMatchFromGameLog().catch((e) => console.error('[gameLog]', e)), 3000);
   if (shouldDetect()) detector.start();
 
-  recorder.on('status', (s) => send(Events.recorderStatus, s));
+  recorder.on('status', (s) => {
+    send(Events.recorderStatus, s);
+    updateTrayState();
+  });
   clips.on('pending', (p) => send(Events.pending, p));
   clips.on('notice', (n) => send(Events.notice, n));
   clips.on('clip', (c: Clip) => {

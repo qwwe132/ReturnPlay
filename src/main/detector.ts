@@ -43,6 +43,10 @@ export class Detector extends EventEmitter {
   private waiters: Waiter[] = [];
   private configuredFor: string | null = null;
   private captureSize: { width: number; height: number } | null = null;
+  /** 감지용으로 받는 화면 크기 (녹화 점검이 같은 크기로 받아 감지 화면을 흔들지 않게). 아직 모르면 null */
+  get frameRequestSize(): { width: number; height: number } | null {
+    return this.status.feeding ? this.captureSize : null;
+  }
   private inFlight = false;
   private lastSentAt = 0;
   private tickTimer: NodeJS.Timeout | null = null;

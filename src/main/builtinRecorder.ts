@@ -31,7 +31,7 @@ const CONNECT_TIMEOUT_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const SAVE_TIMEOUT_MS = 20_000;
 
-const CAPTURE_LABEL: Record<string, string> = { game: '게임 캡처', window: '창 캡처', monitor: '모니터 캡처' };
+export const CAPTURE_LABEL: Record<string, string> = { game: '게임 캡처', window: '창 캡처', monitor: '모니터 캡처' };
 
 /**
  * 내장 녹화 — libobs 를 넣은 별도 프로그램(recorder/, returnplay-recorder.exe)을 띄우고 조종한다.
@@ -44,6 +44,8 @@ const CAPTURE_LABEL: Record<string, string> = { game: '게임 캡처', window: '
 export class BuiltinRecorder extends EventEmitter {
   status: RecorderStatus = { connected: false, connecting: false, bufferActive: false };
   bufferStartedByApp = false;
+  /** 녹화 점검: 게임이 꺼져 있을 때 잠깐 모니터 캡처로 바꿔 찍는다 (null = 설정대로) */
+  captureOverride: Settings['captureMode'] | null = null;
 
   private readonly elevation: TaskElevation;
   private servers: net.Server[] = [];
@@ -213,7 +215,7 @@ export class BuiltinRecorder extends EventEmitter {
     const s = this.opts.settings();
     return {
       game_exe: parseNames(s.gameProcess)[0] ?? 'EternalReturn.exe',
-      capture: s.captureMode,
+      capture: this.captureOverride ?? s.captureMode,
       output_dir: this.opts.rawDir(),
       extension: 'mp4',
       // 클립은 버퍼 끝부분을 잘라 쓰므로 최대 클립 길이보다 넉넉하게
