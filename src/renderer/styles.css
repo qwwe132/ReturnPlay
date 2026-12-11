@@ -392,3 +392,13 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 #clipTitle.editable:hover { border-bottom-color: var(--muted, #888); }
 .char-input { font: inherit; font-weight: 700; width: 180px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--accent, #4c8dff); background: var(--panel, #1c1f26); color: inherit; }
 .icon-btn.busy { opacity: .5; cursor: progress; }
+
+/* 녹화 점검 (설정 → 녹화) */
+.rec-check { margin: 6px 0 8px; }
+.rec-check .row { display: flex; align-items: center; gap: 8px; }
+.rec-check-box { display: flex; gap: 10px; align-items: flex-start; margin-top: 6px; }
+.rec-check-box video { width: 240px; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; flex: none; }
+.rec-check-verdict { display: flex; flex-direction: column; gap: 4px; font-size: 12px; min-width: 0; }
+.rec-check-verdict .ok { color: var(--ok); font-weight: 600; }
+.rec-check-verdict .bad { color: var(--err); font-weight: 600; }
+.rec-check-verdict .note { color: var(--muted); }

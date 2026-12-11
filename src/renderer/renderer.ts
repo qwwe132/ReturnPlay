@@ -30,6 +30,7 @@ import { audioTrackCount, megabytesPerMinute, recordSize, videoBitrateFor } from
 import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 import { fillIcons, ICONS } from './icons';
 import { MicTest } from './micTest';
+import { RecordCheck } from './recordCheck';
 
 declare global {
   interface Window {
@@ -166,6 +167,7 @@ const el = {
   setTelemetry: $<HTMLInputElement>('setTelemetry'),
   setUpdateCheck: $<HTMLInputElement>('setUpdateCheck'),
   setBarColors: $<HTMLSelectElement>('setBarColors'),
+  setNotifyMatch: $<HTMLInputElement>('setNotifyMatch'),
   setStopBuffer: $<HTMLInputElement>('setStopBuffer'),
   setDir: $('setDir'),
   btnDir: $<HTMLButtonElement>('btnDir'),
@@ -1211,6 +1213,7 @@ function renderSettings(): void {
   el.setBarColors.value = s.barColors;
   renderBarColors();
   renderBarHint();
+  el.setNotifyMatch.checked = s.notifyMatchEnd;
   $('telemetryRow').hidden = !state.telemetry.available;
   $('feedbackRow').hidden = !state.telemetry.feedback;
   el.setStopBuffer.checked = s.stopBufferOnGameExit;
@@ -1548,9 +1551,22 @@ const micTest = new MicTest(
   },
   () => api.listMics(),
 );
-// 설정 창이 닫히면(닫기·바깥 클릭·저장) 마이크 테스트도 멈춘다
+const recordCheck = new RecordCheck(
+  {
+    btn: $<HTMLButtonElement>('btnRecCheck'),
+    msg: $('recCheckMsg'),
+    box: $('recCheckBox'),
+    video: $<HTMLVideoElement>('recCheckVideo'),
+    verdict: $('recCheckVerdict'),
+  },
+  () => api.recordCheck(),
+  () => state.settings,
+);
+// 설정 창이 닫히면(닫기·바깥 클릭·저장) 마이크 테스트·점검 영상도 멈춘다
 new MutationObserver(() => {
-  if (el.settingsModal.hidden) micTest.close();
+  if (!el.settingsModal.hidden) return;
+  micTest.close();
+  recordCheck.close();
 }).observe(el.settingsModal, { attributes: true, attributeFilter: ['hidden'] });
 
 $('btnSettings').addEventListener('click', () => {
@@ -1605,6 +1621,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       checkUpdates: el.setUpdateCheck.checked,
       barColors: el.setBarColors.value as BarColorPreset,
       ...(el.setBarColors.value === 'custom' ? { barCustomColors: readBarCustom() } : {}),
+      notifyMatchEnd: el.setNotifyMatch.checked,
       // 아직 안 물어본 상태(unset)는 체크를 안 했다고 '안 보냄'으로 정하지 않는다 (첫 실행 창에서 물어봄)
       ...(state.telemetry.available ? { telemetry: el.setTelemetry.checked ? 'on' : state.settings.telemetry === 'unset' ? 'unset' : 'off' } : {}),
       // 개발용 항목은 개발 버전에서만 바꾼다

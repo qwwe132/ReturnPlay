@@ -3,7 +3,7 @@
 //   --frame <png 또는 폴더>  : screenshot 에 돌려줄 화면 (폴더면 파일 이름 순으로 순환 → 프레임 시퀀스 재생)
 //   --replay <영상>          : save 때 output_dir 에 복사해 저장 경로로 돌려줌
 //   --width/--height         : 녹화 캔버스 크기 (기본 1920x1080). 요청 크기가 프레임 크기와 다르면 거부 (앱이 1080 으로 줄여 요청하는지 확인)
-//   --trace <파일>           : 진행 기록 (JSON 한 줄씩) — e2e 가 단계 확인에 씀
+//   --trace <파일>           : 진행 기록 (JSON 한 줄씩, configure 때 캡처 방식 포함) — e2e 가 단계 확인에 씀
 // 통신 형식은 recorder/README.md "통신": 앱→헬퍼 `<이름>-in`, 헬퍼→앱 `<이름>-out`, 한 줄 JSON.
 import fs from 'node:fs';
 import net from 'node:net';
@@ -74,6 +74,7 @@ toApp.once('connect', () => {
 const handlers = {
   configure: (req) => {
     config = { ...config, ...(req.config ?? {}) };
+    trace('configure', { capture: config.capture });
     setImmediate(status);
     return {};
   },

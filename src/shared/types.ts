@@ -123,6 +123,8 @@ export interface Settings {
   lowSpaceWarnGB: number;
   /** 새 버전 확인: GitHub 릴리스 목록을 앱 시작 뒤·6시간마다 확인해 알려 줌 (끄면 확인 자체를 안 함) */
   checkUpdates: boolean;
+  /** 판이 끝나면 "이번 판 교전 클립 n개 저장 (크기)" 윈도우 알림 (연습 판은 안 띄움) */
+  notifyMatchEnd: boolean;
   /** 새 버전 배너에서 [나중에] 를 누른 버전 — 이 버전은 다시 안 띄움 (더 새 버전은 띄움) */
   dismissedUpdate?: string;
   /** 윈도우 알림을 이미 보낸 버전 (같은 버전은 한 번만) */
@@ -407,6 +409,24 @@ export interface AppState {
   update: UpdateNotice | null;
 }
 
+/** 설정 → 녹화 "녹화 점검" 결과 (5초 녹화) */
+export interface RecordCheckResult {
+  /** 무엇을 찍었나: 게임이 켜져 있으면 게임(지금 캡처 방식), 꺼져 있으면 모니터 화면으로 대신 */
+  source: 'game' | 'monitor';
+  /** 실제 캡처 방식 이름 (게임 캡처 / 창 캡처 / 모니터 캡처) */
+  captureLabel: string;
+  /** 점검 동안 받은 화면 (JPEG data URL, 작게) */
+  frames: string[];
+  /** 5초 영상 (file:// URL). 못 만들었으면 null */
+  videoUrl: string | null;
+  videoError?: string;
+  encoder?: string;
+  /** 녹화 프로그램이 본 검은 화면 여부 (점검 끝 무렵) */
+  black: boolean;
+  /** 점검 동안 소리 크기 최대값 (dB, 소스별: game / other / mic) */
+  peaks: Record<string, number>;
+}
+
 /** 새 버전 알림 배너 */
 export interface UpdateNotice {
   version: string;
@@ -529,6 +549,8 @@ export interface RendererApi {
   listMics(): Promise<MicDevice[]>;
   setClipFeedback(id: string, feedback: ClipFeedback[]): Promise<void>;
   deleteClipsPermanently(ids: string[]): Promise<DeleteClipsResult>;
+  /** 5초 녹화해서 화면이 나오는지 확인 (게임이 꺼져 있으면 모니터 화면으로) */
+  recordCheck(): Promise<RecordCheckResult>;
   /** 판 통째 영구 삭제: ★ 보관 클립은 남기고, ★ 가 하나도 안 남은 판은 판 기록까지 지운다 (진행 중인 판은 건너뜀) */
   deleteMatches(list: DeleteMatchRequest[]): Promise<DeleteMatchesResult>;
   feedbackReport(): Promise<FeedbackReportResult>;
@@ -600,6 +622,7 @@ export const Invoke = {
   listMics: 'recorder:list-mics',
   setClipFeedback: 'clip:set-feedback',
   deleteClipsPermanently: 'clip:delete-permanent',
+  recordCheck: 'recorder:check',
   deleteMatches: 'match:delete',
   feedbackReport: 'feedback:report',
   setGameCharacter: 'game:set-character',
