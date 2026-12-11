@@ -22,14 +22,20 @@ powershell -ExecutionPolicy Bypass -File recorder\scripts\build.ps1
 
 | 값 | 동작 |
 |---|---|
-| `auto` (기본) | 창 캡처(WGC) → 모니터 캡처 순. 게임 창이 맨 앞인데 `black_timeout_sec`(10초) 동안 화면이 검으면 모니터 캡처로. 게임 캡처는 넣지 않음 (아래) |
-| `game` | 게임 캡처만 (OBS 기본 설정 그대로, 안티치트 호환 후킹 켬). `hook_timeout_sec` 는 auto 에 game 을 다시 넣을 때만 쓰임 |
+| `auto` (기본) | 게임 캡처 → 창 캡처(WGC) → 모니터 캡처 순. 게임 창이 맨 앞인데 `hook_timeout_sec`(20초) 동안 후킹이 안 되거나 `black_timeout_sec`(10초) 동안 화면이 검으면 다음 방식으로. 게임 캡처를 못 쓰는 동안은 창 캡처로 비킴 (아래) |
+| `game` | 게임 캡처만 (OBS 기본 설정 그대로, 안티치트 호환 후킹 켬) |
 | `window` | 창 캡처(Windows Graphics Capture)만 — 윈도우 11 은 노란 테두리 없음 |
 | `monitor` | 게임 창이 있는 모니터 캡처만 |
 
-자동에서 게임 캡처를 뺀 이유: 게임 하나에 게임 캡처 후킹은 한 프로그램만 연결된다. 헬퍼가 먼저 후킹하면
-사용자가 같이 켠 OBS 의 게임 캡처가 `init_pipe: failed to start pipe` 로 계속 실패해 OBS 화면이 안 나온다.
-클립 앱은 후킹을 양보하는 쪽이 맞고, 안티치트 걱정도 덜하다. 되돌리려면 `src/recorder.cpp` 의 `kAutoCaptureChain` 앞에 `"game"` 을 넣는다.
+자동에서 게임 캡처를 비키는 경우 (2초마다 확인, 이유가 없어지면 게임 캡처로 돌아옴):
+- **OBS 가 이 게임을 게임 캡처할 때**: 게임 하나에 게임 캡처 후킹은 한 프로그램만 연결된다 (파이프 `CaptureHook_Pipe<게임 PID>` 가 인스턴스 1개).
+  헬퍼가 먼저 후킹하면 OBS 게임 캡처가 `init_pipe: failed to start pipe` 로 계속 실패한다. 그래서 `obs64.exe` 가 켜져 있으면
+  `%APPDATA%\obs-studio\user.ini`(옛 버전 `global.ini`) 의 `[Basic] SceneCollectionFile` 장면 모음에서 켜진 `game_capture` 소스를 찾는다.
+  모드가 "아무 전체화면"·단축키이거나, 특정 창이 이 게임 exe 면 비킨다. 설정을 못 읽으면(포터블 OBS 등) 안전하게 비킨다.
+  OBS 를 끄거나 그 소스를 지우면(OBS 가 장면 모음을 저장한 뒤) 돌아온다.
+- **게임만 관리자 권한일 때**: 일반 권한 헬퍼는 관리자 권한 게임에 후킹을 못 한다. 20초 기다리지 않고 바로 창 캡처.
+
+후킹 실패·검은 화면으로 게임 캡처를 떠난 경우는 그 헬퍼가 끝날 때까지 돌아오지 않는다.
 
 ## 오디오 트랙
 

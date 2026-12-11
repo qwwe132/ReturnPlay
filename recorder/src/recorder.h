@@ -2,7 +2,8 @@
 //
 // 장면 1개 = 화면 캡처 → 하드웨어 인코더 → replay_buffer 출력.
 // 화면 캡처 방식 (설정 capture):
-//   auto    = kAutoCaptureChain 순서로 시작해, 후킹 실패·검은 화면이면 다음 방식으로 자동 전환
+//   auto    = kAutoCaptureChain(게임 → 창 → 모니터) 순서로 시작해, 후킹 실패·검은 화면이면 다음 방식으로 자동 전환.
+//             OBS 가 이 게임을 게임 캡처하거나 게임만 관리자 권한이면 창 캡처로 비켜 있다가, 이유가 없어지면 게임 캡처로 돌아옴
 //   game    = 게임 캡처(game_capture, OBS 공식 후킹 파일 그대로)만
 //   window  = 창 캡처(window_capture, WGC)만
 //   monitor = 모니터 캡처(monitor_capture)만
@@ -24,7 +25,7 @@
 
 struct RecorderConfig {
 	std::string game_exe = "EternalReturn.exe";
-	// 기본 캡처 방식. auto 는 창 → 모니터 (recorder.cpp 의 kAutoCaptureChain), 게임 캡처는 "game" 으로 직접 고를 때만.
+	// 기본 캡처 방식. auto 는 게임 → 창 → 모니터 (recorder.cpp 의 kAutoCaptureChain)
 	std::string capture = "auto"; // auto | game | window | monitor
 	int hook_timeout_sec = 20;  // auto: 게임 창이 앞에 있는데 이 시간 동안 후킹이 안 되면 다음 방식으로
 	int black_timeout_sec = 10; // auto: 게임 창이 앞에 있는데 이 시간 동안 화면이 검으면 다음 방식으로
@@ -109,6 +110,7 @@ private:
 	std::vector<std::string> encoder_candidates() const;
 	void add_audio(int slot, const char *id, obs_data_t *settings, uint32_t mixers, int channel);
 	bool set_capture(const std::string &mode, const std::string &reason);
+	bool game_blocked(bool game_elevated, std::string &why);
 	obs_source_t *create_capture_source(const std::string &mode);
 	void start_black_probe();
 	void stop_black_probe();
@@ -139,6 +141,11 @@ private:
 	std::string mic_device_id_, mic_device_name_;
 	std::chrono::steady_clock::time_point last_mic_check_;
 	size_t chain_pos_ = 0;
+	bool game_failed_ = false;   // auto: 게임 캡처가 후킹 실패·검은 화면으로 넘어감 (다시 안 씀)
+	bool game_yielded_ = false;  // auto: 게임 캡처를 못 쓸 이유(OBS·권한)로 비켜 있음 (이유가 없어지면 돌아옴)
+	bool self_elevated_ = false; // 헬퍼가 관리자 권한
+	std::chrono::steady_clock::time_point last_block_check_;
+	std::string last_block_why_;
 	// 자동 전환 판단
 	bool game_window_ = false;    // 게임 창이 있음
 	bool game_foreground_ = false; // 게임 창이 맨 앞이고 최소화 안 됨
