@@ -125,6 +125,14 @@ const el = {
   speedPopValue: $('speedPopValue'),
   speedReset: $<HTMLButtonElement>('speedReset'),
   matchStrip: $('matchStrip'),
+  btnMatchPick: $<HTMLButtonElement>('btnMatchPick'),
+  matchPickBar: $('matchPickBar'),
+  matchPickInfo: $('matchPickInfo'),
+  matchPickAll: $<HTMLButtonElement>('matchPickAll'),
+  matchPickNone: $<HTMLButtonElement>('matchPickNone'),
+  matchPickDelete: $<HTMLButtonElement>('matchPickDelete'),
+  matchPickCancel: $<HTMLButtonElement>('matchPickCancel'),
+  ctxMenu: $('ctxMenu'),
   tlInfo: $('tlInfo'),
   tlUncertain: $<HTMLLabelElement>('tlUncertain'),
   tlUncertainChk: $<HTMLInputElement>('tlUncertainChk'),
@@ -533,8 +541,14 @@ function renderDays(): void {
         b.title = `${matchTitle(m)} · ${fmtHm(m.startAt)} · 교전 ${pvpOf(m)}`;
         bars.append(b);
       }
-      card.append(date, big, h('div', 'day-card-stat', `교전 ${pvp} · 클립 ${clips}`), bars);
-      card.addEventListener('click', () => openDay(d));
+      const more = h('span', 'day-more', '⋯');
+      more.title = '이 날 삭제';
+      card.append(date, big, h('div', 'day-card-stat', `교전 ${pvp} · 클립 ${clips}`), bars, more);
+      card.addEventListener('click', (e) => {
+        if (e.target === more) return openDayMenu(d, e);
+        openDay(d);
+      });
+      card.addEventListener('contextmenu', (e) => openDayMenu(d, e));
       return card;
     }),
   );
@@ -542,6 +556,7 @@ function renderDays(): void {
 
 /** 일자 카드 → 그 날 가장 최근 판을 영상 화면으로 */
 function openDay(d: string): void {
+  if (d !== selectedDay) matchPick = null;
   selectedDay = d;
   const list = matches.filter((m) => dayKey(m.startAt) === d);
   const pick = list.find((m) => m.key === selectedMatch) ?? list[list.length - 1];
@@ -587,7 +602,8 @@ function renderMatchStrip(): void {
       const pvp = m.engs.filter((e) => e.tag.score > 0).length;
       const unc = uncertainCount(m);
       const pvpClips = m.clips.length - unc;
-      const card = h('button', `mcard${m.key === selectedMatch ? ' sel' : ''}${m.live ? ' live' : ''}`);
+      const pickCls = matchPick ? (m.live ? ' pick-locked' : matchPick.has(m.key) ? ' pick-on' : ' pick-off') : '';
+      const card = h('button', `mcard${m.key === selectedMatch ? ' sel' : ''}${m.live ? ' live' : ''}${pickCls}`);
       const face = portraitUrl(m);
       const ico = h('div', `mcard-ico${pvp ? '' : ' none'}${face ? ' face' : ''}`);
       if (face) {
@@ -616,7 +632,21 @@ function renderMatchStrip(): void {
       body.title = `교전 ${pvp} · 클립 ${pvpClips}${unc ? ` · 사냥/불확실 클립 ${unc}` : ''}`;
       card.append(ico, body);
       card.title = m.recorded ? '게임 감시로 기록한 판' : '게임 기록 없이 클립 시간으로 묶은 구간';
-      card.addEventListener('click', () => selectMatch(m.key));
+      card.dataset.key = m.key;
+      if (matchPick) {
+        card.append(h('span', 'mcard-chk'));
+        card.title = m.live ? '진행 중인 판은 지울 수 없습니다' : `${matchPick.has(m.key) ? '삭제 선택됨' : '삭제 안 함'} — 누르면 선택/해제`;
+        card.addEventListener('click', () => toggleMatchPick(m));
+        return card;
+      }
+      const more = h('span', 'mcard-more', '⋯');
+      more.title = '이 판 삭제';
+      card.append(more);
+      card.addEventListener('click', (e) => {
+        if (e.target === more) return openMatchMenu(m, e);
+        selectMatch(m.key);
+      });
+      card.addEventListener('contextmenu', (e) => openMatchMenu(m, e));
       return card;
     }),
   );
@@ -950,10 +980,147 @@ el.pickDelete.addEventListener('click', () => {
   });
 });
 
+// ---------- 판 통째 삭제 (여러 판 고르기 · 카드 우클릭 · 일자 카드) ----------
+/** 지울 판 고르는 중이면 선택된 판 key (null = 고르는 중 아님). 지금 날짜의 판 줄에서만 고른다 */
+let matchPick: Set<string> | null = null;
+const stripMatches = () => matches.filter((m) => dayKey(m.startAt) === selectedDay);
+
+function toggleMatchPick(m: Match): void {
+  if (!matchPick || m.live) return;
+  if (matchPick.has(m.key)) matchPick.delete(m.key);
+  else matchPick.add(m.key);
+  renderAll();
+}
+
+/** 고른 판들에서 지울 클립(★ 보관 제외)·남길 ★·크기 */
+function matchDeletePlan(list: Match[]) {
+  const ms = list.filter((m) => !m.live);
+  const clips = ms.flatMap((m) => m.clips);
+  const victims = clips.filter((c) => !c.kept);
+  const seen = new Set<string>();
+  let bytes = 0;
+  for (const c of victims) {
+    if (seen.has(c.filePath)) continue;
+    seen.add(c.filePath);
+    bytes += c.size;
+  }
+  return { ms, victims, kept: clips.length - victims.length, bytes, skippedLive: list.length - ms.length };
+}
+const bytesText = (b: number) => (b > 0 ? sizeText(b) : '0MB');
+
+function renderMatchPick(): void {
+  el.btnMatchPick.hidden = !!matchPick || !stripMatches().some((m) => !m.live);
+  el.matchPickBar.hidden = !matchPick;
+  if (!matchPick) return;
+  const chosen = stripMatches().filter((m) => matchPick!.has(m.key));
+  const p = matchDeletePlan(chosen);
+  el.matchPickInfo.textContent = chosen.length
+    ? `${p.ms.length}판 선택 · 클립 ${p.victims.length}개 · ${bytesText(p.bytes)}${p.kept ? ` · ★ 보관 ${p.kept}개는 남김` : ''} — 판 카드를 눌러 선택/해제`
+    : '지울 판을 누르세요 (진행 중인 판은 고를 수 없음, ★ 보관 클립은 남깁니다)';
+  el.matchPickDelete.textContent = `선택한 ${p.ms.length}판 삭제`;
+  el.matchPickDelete.disabled = p.ms.length === 0;
+}
+
+/** 확인창 → 영구 삭제. 지웠으면 true */
+async function deleteMatchesFlow(list: Match[]): Promise<boolean> {
+  const p = matchDeletePlan(list);
+  if (!p.ms.length) {
+    toast({ level: 'info', message: '진행 중인 판은 지울 수 없습니다' });
+    return false;
+  }
+  const lines = [
+    `${p.ms.length}판, 클립 ${p.victims.length}개, ${bytesText(p.bytes)} 를 영구 삭제할까요? 되돌릴 수 없습니다.`,
+    '(휴지통에 남지 않습니다)',
+    p.kept ? `★ 보관 클립 ${p.kept}개는 남깁니다 (그 클립이 있는 판은 목록에 남음).` : '',
+    p.skippedLive ? '진행 중인 판은 빠집니다.' : '',
+  ].filter(Boolean);
+  if (!confirm(lines.join('\n'))) return false;
+  if (p.victims.some((c) => c.id === selectedId)) unloadClip();
+  matchPick = null;
+  await guard(async () => {
+    const r = await api.deleteMatches(p.ms.map((m) => ({ gameId: m.game?.id, clipIds: m.clips.map((c) => c.id) })));
+    toast({
+      level: 'success',
+      message: `판 ${r.matchesRemoved}개 삭제 · 클립 ${r.removed}개, ${bytesText(r.freedBytes)} 확보${r.keptLeft ? ` (★ 보관 ${r.keptLeft}개 남김)` : ''}`,
+    });
+  });
+  renderAll();
+  return true;
+}
+
+function hideCtxMenu(): void {
+  el.ctxMenu.hidden = true;
+}
+
+function showCtxMenu(e: MouseEvent, items: { label: string; danger?: boolean; disabled?: boolean; run: () => void }[]): void {
+  e.preventDefault();
+  e.stopPropagation();
+  el.ctxMenu.replaceChildren(
+    ...items.map((it) => {
+      const b = h('button', it.danger ? 'danger' : undefined, it.label);
+      b.disabled = !!it.disabled;
+      b.addEventListener('click', () => {
+        hideCtxMenu();
+        it.run();
+      });
+      return b;
+    }),
+  );
+  el.ctxMenu.hidden = false;
+  const r = el.ctxMenu.getBoundingClientRect();
+  el.ctxMenu.style.left = `${Math.min(e.clientX, window.innerWidth - r.width - 4)}px`;
+  el.ctxMenu.style.top = `${Math.min(e.clientY, window.innerHeight - r.height - 4)}px`;
+}
+document.addEventListener('click', (e) => {
+  if (!el.ctxMenu.hidden && !el.ctxMenu.contains(e.target as Node)) hideCtxMenu();
+});
+document.addEventListener('keydown', (e) => e.key === 'Escape' && hideCtxMenu());
+window.addEventListener('blur', hideCtxMenu);
+window.addEventListener('resize', hideCtxMenu);
+
+function openMatchMenu(m: Match, e: MouseEvent): void {
+  showCtxMenu(e, [
+    { label: m.live ? '진행 중인 판은 지울 수 없음' : '이 판 삭제…', danger: true, disabled: m.live, run: () => void deleteMatchesFlow([m]) },
+    { label: '여러 판 고르기', disabled: m.live, run: () => startMatchPick([m.key]) },
+  ]);
+}
+
+function openDayMenu(d: string, e: MouseEvent): void {
+  const list = matches.filter((m) => dayKey(m.startAt) === d);
+  const can = list.filter((m) => !m.live).length;
+  showCtxMenu(e, [{ label: can ? `이 날 ${can}판 모두 삭제…` : '진행 중인 판만 있음', danger: true, disabled: !can, run: () => void deleteMatchesFlow(list) }]);
+}
+
+function startMatchPick(keys: string[] = []): void {
+  matchPick = new Set(keys);
+  renderAll();
+}
+
+el.btnMatchPick.addEventListener('click', () => startMatchPick());
+el.matchPickAll.addEventListener('click', () => {
+  matchPick = new Set(stripMatches().filter((m) => !m.live).map((m) => m.key));
+  renderAll();
+});
+el.matchPickNone.addEventListener('click', () => {
+  matchPick = new Set();
+  renderAll();
+});
+el.matchPickCancel.addEventListener('click', () => {
+  matchPick = null;
+  renderAll();
+});
+el.matchPickDelete.addEventListener('click', () => {
+  if (!matchPick) return;
+  void deleteMatchesFlow(stripMatches().filter((m) => matchPick!.has(m.key)));
+});
+
 function renderAll(): void {
   matches = buildMatches();
+  // 지워졌거나 진행 중이 된 판은 선택에서 뺀다
+  if (matchPick) for (const k of [...matchPick]) if (!matches.some((m) => m.key === k && !m.live)) matchPick.delete(k);
   renderDays();
   renderMatchStrip();
+  renderMatchPick();
   renderPlayerHead();
   renderTimeline();
 }
