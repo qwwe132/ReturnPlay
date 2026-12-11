@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReturnPlay — 이리 교전 장면 자동 녹화</title>
+<meta name="description" content="이터널 리턴을 하는 동안 교전 장면만 골라 자동으로 클립으로 남겨 주는 무료 Windows 녹화 앱">
+<meta property="og:title" content="ReturnPlay — 이리 교전 장면 자동 녹화">
+<meta property="og:description" content="이터널 리턴을 하는 동안 교전 장면만 골라 자동으로 클립으로 남겨 주는 무료 Windows 녹화 앱">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://qwwe132.github.io/ReturnPlay/">
+<meta property="og:image" content="https://qwwe132.github.io/ReturnPlay/screenshots/player.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 110 110'%3E%3Crect width='110' height='110' rx='24' fill='%231E2235'/%3E%3Crect x='39' y='39' width='58' height='40' rx='7' fill='%23F2F2F2'/%3E%3Ccircle cx='68' cy='59' r='6' fill='%234FD1C5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#fff; --line:#e3e6ec;
+    --ink:#1e2235; --ink2:#454b60; --mute:#7a8094;
+    --teal:#2a9d92; --teal-soft:#e3f3f1;
+    --red:#d64550; --red-soft:#fbe8e9;
+    --navy:#1e2235; --gray-bar:#d5d9e1;
+    --r:16px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{font-family:Pretendard,"Malgun Gothic","Apple SD Gothic Neo",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased;word-break:keep-all}
+  a{color:inherit}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  section{padding:72px 0}
+  h2{font-size:30px;font-weight:800;letter-spacing:-.6px;line-height:1.3}
+  .eyebrow{font-size:14px;font-weight:700;color:var(--teal);letter-spacing:.4px;margin-bottom:10px}
+  .lead{font-size:17px;color:var(--ink2);margin-top:12px}
+
+  /* 상단 */
+  header{position:sticky;top:0;z-index:5;background:rgba(245,246,248,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  header .wrap{display:flex;align-items:center;justify-content:space-between;height:60px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;text-decoration:none}
+  .brand svg{width:30px;height:30px}
+  header nav a{font-size:14px;font-weight:600;color:var(--ink2);text-decoration:none;margin-left:22px}
+  header nav a:hover{color:var(--ink)}
+
+  /* 첫 화면 */
+  .hero{padding:64px 0 40px;text-align:center}
+  .tag{display:inline-flex;gap:8px;align-items:center;font-size:13px;font-weight:700;color:var(--ink2);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:6px 14px}
+  .tag b{color:var(--teal)}
+  .hero h1{font-size:52px;font-weight:800;letter-spacing:-1.6px;line-height:1.2;margin:22px 0 16px}
+  .hero h1 em{font-style:normal;color:var(--red)}
+  .hero p{font-size:19px;color:var(--ink2)}
+  .cta{display:flex;gap:12px;justify-content:center;margin-top:30px;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:8px;font-size:16px;font-weight:700;padding:14px 24px;border-radius:12px;text-decoration:none;border:1px solid transparent}
+  .btn-main{background:var(--navy);color:#fff}
+  .btn-main:hover{background:#2c3350}
+  .btn-sub{background:var(--card);border-color:var(--line);color:var(--ink)}
+  .btn-sub:hover{border-color:#c9ced8}
+  .meta{margin-top:16px;font-size:13px;color:var(--mute)}
+  .shot{margin-top:44px;border-radius:var(--r);overflow:hidden;border:1px solid #cfd4dd;box-shadow:0 20px 50px -24px rgba(30,34,53,.45);background:#111}
+  .shot img{display:block;width:100%;height:auto}
+  .cap{font-size:13px;color:var(--mute);margin-top:12px;text-align:center}
+
+  /* 한 판 → 교전만 */
+  .cut{background:var(--card);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .cut-box{margin-top:36px;display:grid;gap:22px}
+  .row-label{display:flex;justify-content:space-between;font-size:14px;font-weight:700;margin-bottom:8px}
+  .row-label span:last-child{color:var(--mute);font-weight:600}
+  .bar{position:relative;height:34px;border-radius:9px;background:var(--gray-bar);overflow:hidden}
+  .bar i{position:absolute;top:0;bottom:0;background:var(--red);border-radius:3px}
+  .clips{display:flex;gap:8px;flex-wrap:wrap}
+  .clip{height:34px;border-radius:9px;background:var(--red);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;padding:0 12px;white-space:nowrap}
+  .arrow{text-align:center;color:var(--mute);font-size:22px;line-height:1}
+  .cut-note{display:flex;gap:28px;flex-wrap:wrap;margin-top:28px;font-size:15px;color:var(--ink2)}
+  .cut-note b{font-size:28px;color:var(--ink);display:block;letter-spacing:-.5px}
+
+  /* 순서 */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px}
+  .step{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:26px}
+  .num{width:34px;height:34px;border-radius:10px;background:var(--teal-soft);color:var(--teal);font-weight:800;display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+  .step h3{font-size:18px;font-weight:800;margin-bottom:6px}
+  .step p{font-size:15px;color:var(--ink2)}
+  .toast{margin-top:16px;display:flex;gap:10px;align-items:center;background:var(--navy);color:#fff;border-radius:10px;padding:10px 12px;font-size:13px}
+  .toast small{display:block;color:#aab0c4;font-size:12px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--red);flex:none}
+
+  /* 기능 */
+  .feats{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-top:36px}
+  .feat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:28px}
+  .feat svg{width:28px;height:28px;margin-bottom:14px}
+  .feat h3{font-size:19px;font-weight:800;margin-bottom:6px}
+  .feat p{font-size:15px;color:var(--ink2)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .chip{font-size:13px;font-weight:700;padding:6px 11px;border-radius:8px;background:var(--bg);border:1px solid var(--line)}
+  .chip.r{background:var(--red-soft);border-color:#f3cdd0;color:#b5303a}
+  .chip.t{background:var(--teal-soft);border-color:#c5e6e2;color:#1f7d74}
+  .key{display:inline-block;font-family:inherit;font-size:13px;font-weight:800;border:1px solid #c9ced8;border-bottom-width:3px;border-radius:7px;padding:2px 9px;background:#fff}
+
+  /* 두 번째 사진 */
+  .split{display:grid;grid-template-columns:1fr 1.4fr;gap:40px;align-items:center}
+  .split .shot{margin-top:0}
+
+  /* 안심 */
+  .safe{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:32px}
+  .safe div{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:22px}
+  .safe h3{font-size:16px;font-weight:800;margin:10px 0 6px}
+  .safe p{font-size:14px;color:var(--ink2)}
+  .safe svg{width:24px;height:24px}
+
+  /* 베타 */
+  .beta{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:30px;display:grid;grid-template-columns:auto 1fr;gap:26px}
+  .beta .badge{font-size:13px;font-weight:800;color:#8a5a00;background:#fdf1d8;border-radius:8px;padding:6px 12px;height:max-content}
+  .beta ul{list-style:none;display:grid;gap:10px}
+  .beta li{font-size:15px;color:var(--ink2);padding-left:18px;position:relative}
+  .beta li:before{content:"";position:absolute;left:0;top:10px;width:6px;height:6px;border-radius:50%;background:#c3c8d2}
+
+  /* 마지막 */
+  .end{text-align:center}
+  .end h2{font-size:34px}
+  footer{border-top:1px solid var(--line);padding:30px 0 40px;font-size:13px;color:var(--mute)}
+  footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+  footer a{color:var(--ink2)}
+
+  @media (max-width:860px){
+    .hero h1{font-size:36px}
+    .hero p{font-size:17px}
+    h2{font-size:25px}
+    .steps,.feats,.split,.safe{grid-template-columns:1fr}
+    .safe{grid-template-columns:1fr 1fr}
+    .beta{grid-template-columns:1fr}
+    header nav a:not(.dl){display:none}
+    section{padding:56px 0}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="#">
+      <svg viewBox="0 0 110 110" aria-hidden="true"><rect width="110" height="110" rx="24" fill="#1E2235"/><line x1="19" y1="47" x2="31" y2="47" stroke="#4FD1C5" stroke-width="4" stroke-linecap="round" opacity=".5"/><line x1="13" y1="58" x2="31" y2="58" stroke="#4FD1C5" stroke-width="4" stroke-linecap="round" opacity=".8"/><line x1="19" y1="69" x2="31" y2="69" stroke="#4FD1C5" stroke-width="4" stroke-linecap="round" opacity=".5"/><rect x="53" y="32" width="18" height="10" rx="2" fill="#F2F2F2"/><rect x="39" y="39" width="58" height="40" rx="7" fill="#F2F2F2"/><circle cx="68" cy="59" r="13" fill="#1E2235"/><circle cx="68" cy="59" r="6" fill="#4FD1C5"/><circle cx="88" cy="47" r="3.5" fill="#E5484D"/></svg>
+      ReturnPlay
+    </a>
+    <nav>
+      <a href="#how">사용법</a>
+      <a href="#features">기능</a>
+      <a href="#safe">안전</a>
+      <a class="dl" href="https://github.com/qwwe132/ReturnPlay/releases">받기</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- 첫 화면 -->
+  <section class="hero">
+    <div class="wrap">
+      <span class="tag"><b>무료</b> · Windows 10 · 11 · 베타</span>
+      <h1>이리 한 판,<br><em>교전 장면만</em> 남겨 드려요</h1>
+      <p>켜 두고 평소처럼 게임하세요. 싸운 장면은 알아서 클립으로 저장됩니다.</p>
+      <div class="cta">
+        <a class="btn btn-main" href="https://github.com/qwwe132/ReturnPlay/releases">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-5-5m5 5l5-5M5 20h14"/></svg>
+          설치 파일 받기
+        </a>
+        <a class="btn btn-sub" href="https://github.com/qwwe132/ReturnPlay/blob/main/docs/INSTALL.md">설치 안내</a>
+      </div>
+      <div class="meta">OBS 따로 설치 필요 없음 · 설치 10분</div>
+      <div class="shot"><img src="screenshots/player.png" alt="ReturnPlay 영상 화면: 판 카드, 플레이어, 교전 타임라인" width="1257" height="774"></div>
+      <div class="cap">실제 플레이 기록 · 아래 타임라인의 빨간 칸이 자동으로 잡힌 교전</div>
+    </div>
+  </section>
+
+  <!-- 한 판 → 교전만 -->
+  <section class="cut">
+    <div class="wrap">
+      <div class="eyebrow">왜 쓰나요</div>
+      <h2>16분 판을 처음부터 뒤질 필요 없어요</h2>
+      <p class="lead">통째로 녹화하면 쓸 장면 찾느라 다시 다 봐야 하죠. ReturnPlay 는 싸운 구간만 잘라 둡니다.</p>
+      <div class="cut-box">
+        <div>
+          <div class="row-label"><span>통째로 녹화</span><span>16분</span></div>
+          <div class="bar" aria-hidden="true">
+            <i style="left:6%;width:4%"></i><i style="left:12%;width:2%"></i><i style="left:19%;width:3%"></i><i style="left:27%;width:3%"></i>
+            <i style="left:44%;width:4%"></i><i style="left:50%;width:2%"></i><i style="left:55%;width:3%"></i>
+            <i style="left:76%;width:3%"></i><i style="left:84%;width:2%"></i><i style="left:89%;width:4%"></i>
+          </div>
+        </div>
+        <div class="arrow">↓</div>
+        <div>
+          <div class="row-label"><span>ReturnPlay</span><span>교전 클립만</span></div>
+          <div class="clips">
+            <span class="clip">교전 1</span><span class="clip">교전 2</span><span class="clip">교전 3</span><span class="clip">교전 4</span><span class="clip">교전 5</span><span class="clip">교전 6</span><span class="clip">교전 7</span><span class="clip">교전 8</span><span class="clip">교전 9</span><span class="clip">교전 10</span>
+          </div>
+        </div>
+      </div>
+      <div class="cut-note">
+        <div><b>98%</b>킬·어시가 난 교전을 잡음<br><small>(직접 녹화 44시간 기준)</small></div>
+        <div><b>자동</b>판이 끝나면 정리까지</div>
+        <div><b>F9</b>놓친 장면은 직접 저장</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 사용법 -->
+  <section id="how">
+    <div class="wrap">
+      <div class="eyebrow">사용법</div>
+      <h2>설치하고 켜 두면 끝</h2>
+      <div class="steps">
+        <div class="step">
+          <div class="num">1</div>
+          <h3>설치하고 켜 두기</h3>
+          <p>트레이에 조용히 떠 있어요. 처음 한 번 녹음할 소리와 저장 폴더만 고르면 됩니다.</p>
+        </div>
+        <div class="step">
+          <div class="num">2</div>
+          <h3>평소처럼 게임</h3>
+          <p>이터널 리턴을 켜면 녹화와 교전 감지가 알아서 시작돼요. 따로 누를 건 없어요.</p>
+        </div>
+        <div class="step">
+          <div class="num">3</div>
+          <h3>판 끝나면 확인</h3>
+          <p>알림을 누르면 그 판의 클립이 바로 열려요.</p>
+          <div class="toast"><span class="dot"></span><div>이번 판 클립 7개<small>쇼이치 TK 11 K 2 · 16분</small></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 기능 -->
+  <section id="features" style="padding-top:0">
+    <div class="wrap">
+      <div class="eyebrow">기능</div>
+      <h2>보기 편하게 정리까지</h2>
+      <div class="feats">
+        <div class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5"/></svg>
+          <h3>판마다 이름표</h3>
+          <p>판 제목이 실험체와 킬 수로 붙고, 날짜별로 모여요.</p>
+          <div class="chips"><span class="chip">쇼이치 TK 7 K 3</span><span class="chip">아야 TK 16 K 5</span></div>
+        </div>
+        <div class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#d64550" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></svg>
+          <h3>교전은 빨강, 사냥은 회색</h3>
+          <p>영상 아래 타임라인에서 교전 위치가 한눈에 보여요. 몬스터 사냥은 기본으로 저장하지 않고, 켜 두면 따로 접어 둬요.</p>
+          <div class="chips"><span class="chip r">교전</span><span class="chip">사냥</span></div>
+        </div>
+        <div class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <h3>놓친 장면은 <span class="key">F9</span></h3>
+          <p>자동으로 안 잡힌 멋진 장면은 누른 순간의 앞 30초까지 바로 저장돼요.</p>
+        </div>
+        <div class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>
+          <h3>OBS 없이, 소리는 나눠서</h3>
+          <p>녹화 엔진이 앱 안에 들어 있어요. 소리는 트랙으로 나눠 녹음해서 편집할 때 편해요.</p>
+          <div class="chips"><span class="chip t">게임</span><span class="chip t">디스코드 등</span><span class="chip t">마이크</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 일자별 -->
+  <section class="cut">
+    <div class="wrap split">
+      <div>
+        <div class="eyebrow">기록</div>
+        <h2>오늘 몇 판 했고<br>몇 번 싸웠는지</h2>
+        <p class="lead">날짜마다 판 수, 교전, 클립 수가 쌓여요. 남기고 싶은 클립은 ★ 보관, 필요 없는 건 골라서 한 번에 지우면 됩니다.</p>
+      </div>
+      <div class="shot"><img src="screenshots/days.png" alt="일자별 목록 화면" loading="lazy"></div>
+    </div>
+  </section>
+
+  <!-- 안전 -->
+  <section id="safe">
+    <div class="wrap">
+      <div class="eyebrow">안심하고 쓰세요</div>
+      <h2>게임은 건드리지 않아요</h2>
+      <div class="safe">
+        <div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+          <h3>화면만 읽어요</h3>
+          <p>게임 메모리나 파일은 읽지도 고치지도 않아요.</p>
+        </div>
+        <div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          <h3>방송과 같은 방식</h3>
+          <p>OBS 공식 파일을 그대로 써요. 찜찜하면 창 캡처로 바꿀 수 있어요.</p>
+        </div>
+        <div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+          <h3>기록은 동의할 때만</h3>
+          <p>익명 기록은 기본 꺼짐. 영상·닉네임은 보내지 않아요.</p>
+        </div>
+        <div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M14 5l-4 14"/></svg>
+          <h3>무료 · 오픈소스</h3>
+          <p>코드가 전부 공개돼 있어요 (MIT).</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 베타 -->
+  <section style="padding-top:0">
+    <div class="wrap">
+      <div class="beta">
+        <span class="badge">베타</span>
+        <ul>
+          <li>교전 감지를 다듬는 중이라 짧게 스치고 끝난 교전은 놓칠 수 있어요.</li>
+          <li>일반 모드만 지원해요. 코발트 프로토콜은 화면 배치가 달라 감지하지 않아요.</li>
+          <li>게임 체력바 색은 기본값에서 확인했어요. 색약 설정은 다음 업데이트에서 지원할 예정이에요.</li>
+          <li>새 버전이 나오면 앱에서 알려 줘요. 덮어 설치하면 클립과 설정은 그대로예요.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 마지막 -->
+  <section class="end" style="padding-top:24px">
+    <div class="wrap">
+      <h2>다음 판부터 바로 써 보세요</h2>
+      <div class="cta">
+        <a class="btn btn-main" href="https://github.com/qwwe132/ReturnPlay/releases">설치 파일 받기</a>
+        <a class="btn btn-sub" href="https://github.com/qwwe132/ReturnPlay/blob/main/docs/GUIDE.md">사용 설명서</a>
+      </div>
+      <div class="meta">설치할 때 "Windows의 PC 보호" 창이 뜨면 추가 정보 → 실행 (개인이 만든 프로그램이라 뜨는 경고예요)</div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>ReturnPlay 는 비공식 팬 도구이며 님블뉴런과 관계가 없습니다. 이터널 리턴 관련 저작물은 님블뉴런 소유입니다.</div>
+    <div><a href="https://github.com/qwwe132/ReturnPlay">GitHub</a> · 교전 감지 바탕 <a href="https://github.com/NCookies/lumia-briefing-room">lumia-briefing-room</a></div>
+  </div>
+</footer>
+
+</body>
+</html>
