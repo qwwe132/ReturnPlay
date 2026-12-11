@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="44" viewBox="0 0 196 44" font-family="'Verdana','Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif">
+  <rect width="196" height="44" fill="#b5525f"/>
+  <g transform="translate(18 11)" fill="none" stroke="#f7f7f9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2v13"/><path d="M5.5 9.5L11 15l5.5-5.5"/><path d="M3 20h16"/></g>
+  <text x="116.0" y="28.5" text-anchor="middle" font-size="16" font-weight="800" fill="#f7f7f9" letter-spacing="2.5">설치 파일 받기</text>
+</svg>
