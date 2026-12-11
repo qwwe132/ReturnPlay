@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { makeSession, updateSession, type SessionContext } from '@sentry/core';
 import * as Sentry from '@sentry/electron/main';
+import type { MatchMetrics } from './matchMetrics';
 
 /** 받기 전용 공개 키 (소스에 공개돼도 괜찮음 — Sentry 프로젝트에서 요청 한도·Spike Protection 켜 둠) */
 const SENTRY_DSN = 'https://1e9cfe6f2c386b478a718bad1769c0fd@o4512580651450368.ingest.us.sentry.io/4512580654661632';
@@ -19,6 +20,9 @@ const DROPPED_INTEGRATIONS = new Set(['SentryMinidump', 'ElectronMinidump', 'Pre
 /** 같은 오류가 반복돼도 한 번 실행에 이만큼만 */
 const MAX_SAME_REPORT = 3;
 const MAX_REPORTS = 50;
+/** 놓친 교전 지표는 판마다 1개 — 한 번 실행에 이만큼만 */
+const MAX_MATCH_METRICS = 30;
+let matchMetricsSent = 0;
 
 let enabled = false;
 let consent: () => boolean = () => false;
@@ -69,6 +73,8 @@ export function initTelemetry(opts: { active: boolean; allowed: () => boolean })
         flush: (timeout) => inner.flush(timeout),
       };
     },
+    // 판 지표의 놓친 시점 목록(contexts.match.missed[i].필드)이 잘리지 않게 (기본 3)
+    normalizeDepth: 5,
     beforeSend: (event) => scrubEvent(event),
     beforeBreadcrumb: (crumb) => scrubValue(crumb),
   });
@@ -119,6 +125,32 @@ export function reportProblem(message: string, context: { source: string; level?
     scope.setLevel(context.level ?? 'error');
     if (context.extra) scope.setExtras(context.extra);
     Sentry.captureMessage(message);
+  });
+}
+
+/**
+ * 놓친 교전 자동 지표 (docs/beta-feedback-plan.md 2-0). 오류와 같은 동의를 따르고 오프라인이면 쌓였다가 나감.
+ * Sentry 에서 한 이슈("판 감지 지표")로 묶이고, 환경·덮은 수는 태그라 이슈 화면·Discover 에서 걸러 볼 수 있음
+ */
+export function reportMatchMetrics(m: MatchMetrics, sampleRate: number, env: Record<string, string | number | boolean | undefined>): void {
+  if (!enabled || matchMetricsSent >= MAX_MATCH_METRICS) return;
+  matchMetricsSent++;
+  Sentry.withScope((scope) => {
+    scope.setLevel('info');
+    scope.setFingerprint(['match-metrics']);
+    scope.setTag('source', 'match-metrics');
+    for (const [k, v] of Object.entries(env)) if (v !== undefined) scope.setTag(k, String(v));
+    scope.setTags({
+      sample_rate: String(sampleRate),
+      practice: String(m.practice),
+      counter_source: m.counterSource,
+      k_total: String(m.k.total),
+      k_missed: String(m.k.total - m.k.detected),
+      a_total: String(m.a.total),
+      a_missed: String(m.a.total - m.a.detected),
+    });
+    scope.setContext('match', { ...m });
+    Sentry.captureMessage('판 감지 지표');
   });
 }
 

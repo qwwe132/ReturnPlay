@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Settings, type StorageInfo } from '../shared/types';
+import { Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Settings, type StorageInfo } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -18,7 +18,8 @@ import { buildFeedbackReport } from './feedbackReport';
 import { characterFor, GameLogTail, lobbyReturnAfter, readGameLog, type LogEvent } from './gameLog';
 import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
-import { feedbackUrl, flushTelemetry, initTelemetry, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
+import { feedbackUrl, flushTelemetry, initTelemetry, reportMatchMetrics, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
+import { buildMatchMetrics, metricsSummary, sampleRateFor, type DetectorMatchKA } from './matchMetrics';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
@@ -324,7 +325,9 @@ function inGame(c: Clip, g: GameRecord): boolean {
 }
 
 /** 판 끝: 대기 중 클립을 지금까지 분량으로 저장 → 판 기록 → 알림 → 오래된 사냥/불확실 정리 */
-async function endMatch(id: string, endAt: number, reason: string, counts?: { k?: number; tk?: number }): Promise<void> {
+async function endMatch(id: string, endAt: number, reason: string, counts?: { k?: number; tk?: number }, ka?: DetectorMatchKA): Promise<void> {
+  const tags = matchTags;
+  matchTags = [];
   const g = store.endGame(id, endAt, reason);
   auto.setInMatch(false);
   if (!g) return;
@@ -333,11 +336,41 @@ async function endMatch(id: string, endAt: number, reason: string, counts?: { k?
   send(Events.games, store.games);
   await clips.flushAll().catch(() => undefined);
   // 판 끝 직후 저장된 클립(교전 뒤 여유 구간이 판 끝을 넘는 경우)도 이 판으로 친다
-  notifySession(store.clips.filter((c) => c.startAt <= g.endAt! && c.endAt >= g.startAt), store.games.find((x) => x.id === g.id));
+  const gameClips = store.clips.filter((c) => c.startAt <= g.endAt! && c.endAt >= g.startAt);
+  notifySession(gameClips, store.games.find((x) => x.id === g.id));
+  // 사냥/불확실 클립을 정리하기 전에 센다
+  if (ka) sendMatchMetrics(store.games.find((x) => x.id === g.id) ?? g, ka, tags, gameClips);
   await cleanupUncertain();
   await cleanupStorage();
   warnLowSpace();
   void ensurePortraits();
+}
+
+/** 이 판 동안 감지기가 보낸 교전 (저장하지 않은 것 포함) — 판 끝 지표용 */
+let matchTags: EngagementTag[] = [];
+
+/** 놓친 교전 자동 지표: 판마다 이벤트 1개 (오류 보고에 동의했을 때만 나감, docs/beta-feedback-plan.md 2-0) */
+function sendMatchMetrics(g: GameRecord, ka: DetectorMatchKA, tags: EngagementTag[], gameClips: Clip[]): void {
+  try {
+    const m = buildMatchMetrics({ game: g, ka, tags, clips: gameClips, minPvpScore: store.settings.minPvpScore });
+    const rate = sampleRateFor(m);
+    const send = rate > 0 && Math.random() < rate;
+    console.info(`[metrics] ${metricsSummary(m)} · 보내는 비율 ${rate}${send ? '' : ' (이번 판은 안 보냄)'}`);
+    if (!send) return;
+    const d = detector.status;
+    reportMatchMetrics(m, rate, {
+      capture: recorder.status.capture?.active,
+      encoder: recorder.status.encoder,
+      frameSize: d.frameSize?.split(' ')[0],
+      profile: d.profile,
+      badgeMode: d.badgeMode,
+      detectFps: store.settings.detectFps,
+      minPvpScore: store.settings.minPvpScore,
+      saveUncertain: store.settings.saveUncertain,
+    });
+  } catch (e) {
+    console.error('[metrics]', e);
+  }
 }
 
 /** 판이 열려 있는 동안 게임 로그(Player.log)를 이어 읽어, 판 시작 뒤 로비 복귀가 찍히면 판을 닫는다.
@@ -875,7 +908,10 @@ app.whenReady().then(() => {
   detector.on('failure', (f: { message: string; stderr: string[] }) =>
     reportProblem(`감지기 오류: ${f.message.replace(/\(Python 경로:.*\)$/, '').trim()}`, { source: 'detector', extra: { stderr: f.stderr.join('\n') } }),
   );
-  detector.on('engagement', (tag) => clips.addEngagement(tag));
+  detector.on('engagement', (tag: EngagementTag) => {
+    if (store.openGame()) matchTags.push(tag);
+    clips.addEngagement(tag);
+  });
   auto = new AutoSession({ store, recorder, detector, clips, connect: connectRecorder });
   auto.on('status', (s) => {
     send(Events.autoStatus, s);
@@ -891,16 +927,17 @@ app.whenReady().then(() => {
       if (loose.length) notifySession(loose);
     }
   });
-  detector.on('match', (m: { event: 'start' | 'end'; t: number; reason: string; k?: number; tk?: number }) => {
+  detector.on('match', (m: { event: 'start' | 'end'; t: number; reason: string; k?: number; tk?: number; ka?: DetectorMatchKA }) => {
     const open = store.openGame();
     if (m.event === 'start') {
       if (open) return;
+      matchTags = [];
       store.startGame(auto.status.game ?? 'screen', m.t);
       fillCharacters();
       send(Events.games, store.games);
       auto.setInMatch(true);
     } else if (open) {
-      void endMatch(open.id, m.t, m.reason, { k: m.k, tk: m.tk });
+      void endMatch(open.id, m.t, m.reason, { k: m.k, tk: m.tk }, m.ka);
     }
   });
   setInterval(() => void endMatchFromGameLog().catch((e) => console.error('[gameLog]', e)), 3000);

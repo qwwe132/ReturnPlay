@@ -160,6 +160,9 @@ const app = spawn(launch.cmd, launch.args, {
   env: { ...process.env, CLIP_ASSIST_USER_DATA: userData, CLIP_ASSIST_ER_LOG_DIR: erLogDir, CLIP_ASSIST_RECORDER_EXE: rec.exe },
 });
 children.push(app);
+// 판 끝 놓친 교전 지표 요약 줄 (main.ts sendMatchMetrics)
+const metricsLines = [];
+app.stdout?.on('data', (d) => metricsLines.push(...String(d).split(/\r?\n/).filter((l) => l.includes('[metrics]'))));
 app.on('exit', (code) => finish(false, `앱이 종료됨 (code ${code})`));
 
 async function cdpEval(expression) {
@@ -346,6 +349,7 @@ if (!/^쇼이치 TK \d+ K \d+ — 이번 판 클립 [1-9]/.test(noti.title)) pro
 if (PACKAGED ? !/교전 [1-9]/.test(noti.body) || noti.body.includes('PvP') : !noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망'))
   problems.push(`알림 내용 "${noti.body}"`);
 if (!ended.toasts.some((t) => t.includes('이번 판 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
+if (!metricsLines.length || !/교전 [1-9]/.test(metricsLines[0])) problems.push(`판 끝 감지 지표 로그 ${JSON.stringify(metricsLines)}`);
 if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 판 끝에 즉시 저장되지 않음 (postSeconds 120)`);
 // 판 기록: 첫 판은 결과 화면으로, 두 번째 판은 게임 종료로 끝남. 판 카드에 교전 수 표시
 const fin = await poll();

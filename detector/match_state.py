@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from typing import Any
 
 from hud_signals import MIN_INK
 
@@ -36,6 +37,8 @@ class MatchEvent:
     # end 만: 이 판에서 마지막으로 확정된 HUD K(내 킬)·TK(팀 킬). 숫자 본보기가 없거나 못 읽었으면 None
     k: int | None = None
     tk: int | None = None
+    # end 만: 놓친 교전 지표 (match_metrics.MatchKA). 판 시작을 못 본 판이면 None
+    ka: Any = None
 
     def to_json(self) -> dict:
         out = {"event": self.kind, "t": self.t, "reason": self.reason}
@@ -43,6 +46,8 @@ class MatchEvent:
             out["k"] = self.k
         if self.tk is not None:
             out["tk"] = self.tk
+        if self.ka is not None:
+            out["ka"] = self.ka.to_json()
         return out
 
 

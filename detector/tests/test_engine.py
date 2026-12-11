@@ -415,6 +415,76 @@ class CollectorTest(unittest.TestCase):
             self.assertGreater(out[0].end, out[0].badge_end + 3.5)
 
 
+def built_templates(d: str):
+    w, h = PROFILE.crop_size("k_value")
+    col = Collector(Path(d), (h, w))
+    truth = {}
+    for digit in range(10):
+        img = frame(k=digit)
+        before = {c.id for c in col.clusters}
+        col.add(PROFILE.crop(img, "k_value"))
+        truth.update({c.id: digit for c in col.clusters if c.id not in before})
+    col.build(truth)
+    return col.load_templates()
+
+
+CLOCK = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+
+
+class MissedKillMetricTest(unittest.TestCase):
+    """놓친 교전 자동 지표: 판 끝 이벤트에 K·A 증가와 교전 구간에 덮였는지가 붙는다 (match_metrics.py)"""
+
+    def test_kill_outside_engagement_is_missed(self):
+        with tempfile.TemporaryDirectory() as d:
+            e = Engine(PROFILE, built_templates(d))
+            seq = [dict(k=0, a=0)] * 40  # 판 시작 (20초)
+            seq += [dict(combat=True, k=0, a=0)] * 6 + [dict(combat=True, k=1, a=0)] * 4  # 교전 중 킬 (덮임)
+            seq += [dict(k=1, a=0)] * 60  # 30초 조용
+            seq += [dict(k=2, a=1)] * 40  # 배지 없이 킬·어시 (놓침)
+            frames = [frame(clock=CLOCK(i), **kw) for i, kw in enumerate(seq)]
+            frames += [frame(hud=False, exit=True) for _ in range(6)]
+            run(e, frames)
+            end = [m for m in e.match_events if m.kind == "end"]
+            self.assertEqual(len(end), 1)
+            ka = end[0].to_json()["ka"]
+            self.assertEqual(ka["source"], "templates")
+            self.assertEqual(ka["intervals"], 1)
+            incs = [(i["field"], i["delta"], i["covered"]) for i in ka["increments"]]
+            self.assertEqual(incs, [("K", 1, True), ("A", 1, False), ("K", 1, False)])
+            missed = ka["increments"][2]
+            self.assertAlmostEqual(missed["at"], 55.0, delta=1.0)  # 판 시작 뒤 초
+            self.assertEqual(missed["badge"], 0)
+            self.assertEqual(missed["enemy"], 0)
+            self.assertEqual(missed["hud"], missed["samples"])
+            self.assertFalse(missed["died"])
+            self.assertIsNone(missed["dropped"])
+            self.assertGreater(missed["nearest"], 20)
+            json.dumps(end[0].to_json())  # 앱으로 보낼 수 있는 모양
+
+    def test_shape_mode_without_templates(self):
+        """숫자 본보기가 없으면 글자 모양 변화로 증가를 센다"""
+        e = Engine(PROFILE)
+        seq = [dict(k=0)] * 40 + [dict(k=1)] * 40
+        frames = [frame(clock=CLOCK(i), **kw) for i, kw in enumerate(seq)]
+        frames += [frame(hud=False, exit=True) for _ in range(6)]
+        run(e, frames)
+        ka = e.match_events[-1].to_json()["ka"]
+        self.assertEqual(ka["source"], "shape")
+        self.assertEqual([(i["field"], i["covered"]) for i in ka["increments"]], [("K", False)])
+        self.assertIsNone(ka["increments"][0]["nearest"])  # 교전이 하나도 없음
+
+    def test_last_engagement_closed_at_match_end_counts(self):
+        """판 끝 직전 교전 중 킬: 교전 구간은 판 끝 다음 프레임에 닫히지만 덮인 것으로 센다"""
+        with tempfile.TemporaryDirectory() as d:
+            e = Engine(PROFILE, built_templates(d))
+            seq = [dict(k=0)] * 40 + [dict(combat=True, k=0)] * 6 + [dict(combat=True, k=1)] * 4
+            frames = [frame(clock=CLOCK(i), **kw) for i, kw in enumerate(seq)]
+            frames += [frame(hud=False, exit=True) for _ in range(6)]
+            run(e, frames)
+            ka = e.match_events[-1].to_json()["ka"]
+            self.assertEqual([(i["field"], i["covered"]) for i in ka["increments"]], [("K", True)])
+
+
 class DefaultDigitTemplatesTest(unittest.TestCase):
     """앱 기본 숫자 본보기: 사용자가 숫자를 지정하지 않아도 실제 게임 화면의 K·A·TK 를 읽는다"""
 
