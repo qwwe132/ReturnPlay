@@ -15,7 +15,7 @@
     "test:e2e": "npm run build && node scripts/e2e-detect.mjs --canvas 1080 && node scripts/e2e-detect.mjs --canvas 4k && node scripts/e2e-calib.mjs && node scripts/e2e-auto.mjs",
     "build:detector": "detector\\.venv\\Scripts\\python -m PyInstaller detector/detector.spec --noconfirm --distpath build/detector-dist --workpath build/pyi",
     "build:recorder": "powershell -NoProfile -ExecutionPolicy Bypass -File recorder/scripts/build.ps1",
-    "dist": "npm run build && npm run build:detector && npm run build:recorder && electron-builder --win --x64",
+    "dist": "install-electron && npm run build && npm run build:detector && npm run build:recorder && electron-builder --win --x64",
     "icon": "electron scripts/make-icon.cjs",
     "test:portrait": "node scripts/test-portrait.mjs"
   },
@@ -25,8 +25,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "electron": "^33.2.1",
-    "electron-builder": "^25.1.8",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.1",
     "esbuild": "^0.24.0",
     "typescript": "^5.7.2"
   },
