@@ -25,9 +25,10 @@ import { buildMatchMetrics, metricsSummary, sampleRateFor, type DetectorMatchKA 
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
 app.setPath('userData', process.env.CLIP_ASSIST_USER_DATA || path.join(app.getPath('appData'), 'game-clip-assistant'));
 
-// package.json build.appId 와 같아야 알림이 앱 이름으로 뜸. 'ReturnPlay' 로 이름을 바꿀 때 일부러 그대로 둠:
-// 설치본이 예전 '타임 트레일' 위에 덮어 설치되고, 시작 프로그램 등록(레지스트리 값 이름 = 이 ID)도 새 경로로 바뀜
-const APP_ID = 'com.timetrail.app';
+// 설치본: package.json build.appId 와 같아야 알림이 앱 이름으로 뜸. 'ReturnPlay' 로 이름을 바꿀 때 일부러 그대로 둠:
+// 설치본이 예전 '타임 트레일' 위에 덮어 설치되고, 시작 프로그램 등록(레지스트리 값 이름 = 이 ID)도 새 경로로 바뀜.
+// 개발판은 따로 써서 작업표시줄 아이콘·창 묶음이 설치본과 섞이지 않게 (docs/decisions.md 2026-12-11)
+const APP_ID = app.isPackaged ? 'com.timetrail.app' : 'com.timetrail.app.dev';
 /** 윈도우 시작 시 자동 실행 → 창 없이 트레이로 */
 const START_HIDDEN = process.argv.includes('--hidden');
 /** 테스트는 실제 사용자 시작 프로그램을 건드리지 않는다 */

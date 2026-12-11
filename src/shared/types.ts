@@ -55,7 +55,7 @@ export interface Settings {
   detectLog: boolean;
   /** 윈도우 시작 시 트레이로 자동 실행 (설치본에서만 적용) */
   launchAtLogin: boolean;
-  /** 오류 기록 익명 전송 동의: 'unset' = 아직 안 물어봄(첫 실행 때 물어봄), 'on' 보냄, 'off' 안 보냄 */
+  /** 익명 기록(오류 기록·판 감지 요약) 전송 동의: 'unset' = 아직 안 물어봄(첫 실행 때 물어봄), 'on' 보냄, 'off' 안 보냄 */
   telemetry: 'unset' | 'on' | 'off';
   /** 게임이 켜지면 녹화 프로그램 실행·감지 시작, 꺼지면 감지 중지 + 클립 알림 */
   autoGame: boolean;
