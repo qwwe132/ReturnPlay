@@ -10,9 +10,11 @@ interface StoreData {
   games: GameRecord[];
 }
 
+/** 없앤 설정 — 옛 store.json 에 남아 있으면 불러올 때 지운다 (OBS 연결 비밀번호가 남지 않게) */
+const REMOVED_SETTINGS = ['recorder', 'obsUrl', 'obsPassword', 'obsPath', 'recordDiscord'];
+
 function defaultSettings(): Settings {
   return {
-    recorder: 'builtin',
     captureMode: 'auto',
     recorderAdmin: false,
     videoBitrateKbps: 20000,
@@ -21,8 +23,6 @@ function defaultSettings(): Settings {
     micDevice: 'default',
     recordGame: true,
     recordOther: true,
-    obsUrl: 'ws://127.0.0.1:4455',
-    obsPassword: '',
     preSeconds: 30,
     postSeconds: 30,
     maxClipSeconds: 120,
@@ -41,7 +41,6 @@ function defaultSettings(): Settings {
     autoGame: true,
     stopBufferOnGameExit: true,
     gameProcess: 'EternalReturn.exe',
-    obsPath: '',
     uncertainKeepCount: 0,
     uncertainKeepDays: 0,
     storageLimitGB: 0,
@@ -64,6 +63,8 @@ export class Store {
         clips: Array.isArray(raw.clips) ? raw.clips : [],
         games: Array.isArray(raw.games) ? raw.games : [],
       };
+      const settings = this.data.settings as unknown as Record<string, unknown>;
+      for (const k of REMOVED_SETTINGS) delete settings[k];
       // 앱이 게임 중에 꺼졌던 판: 그 판의 마지막 클립 끝(없으면 시작)으로 닫는다
       for (const g of this.data.games.filter((x) => x.endAt === null)) {
         const ends = this.data.clips.filter((c) => c.endAt >= g.startAt).map((c) => c.endAt);

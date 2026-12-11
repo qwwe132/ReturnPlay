@@ -36,7 +36,7 @@
           <div id="pending" class="pending"></div>
           <div class="status">
             <span id="autoStatus" class="dot-chip">게임 감시 꺼짐</span>
-            <span id="obsStatus" class="dot-chip dev-only" data-dev>녹화</span>
+            <span id="recStatus" class="dot-chip dev-only" data-dev>녹화</span>
             <span id="bufferStatus" class="dot-chip">버퍼</span>
             <span id="detStatus" class="dot-chip dev-only" data-dev>감지</span>
           </div>
@@ -189,13 +189,7 @@
         <div class="settings-body">
           <section>
             <h3>녹화</h3>
-            <!-- 녹화 방식: 설치본은 내장 녹화로 고정 (OBS 연결 코드는 남겨 두고 개발판에서만 고를 수 있음) -->
-            <label class="field dev-only"><span class="fl">녹화 방식</span><span class="ctl">
-              <select id="setRecorder" class="inp">
-                <option value="builtin">내장 녹화</option>
-                <option value="obs">OBS 연결</option>
-              </select></span></label>
-            <div id="builtinBox">
+            <div>
               <label class="field" title="자동: 게임 캡처로 찍고, 안 되면 창 캡처 → 모니터 캡처로 바꿉니다. OBS 가 이 게임을 게임 캡처하고 있거나 게임만 관리자 권한이면 창 캡처로 비켜 있다가 돌아옵니다. &quot;게임 캡처&quot;를 직접 고르면 비키지 않으니 OBS 게임 캡처와 같이 쓰지 마세요"><span class="fl">화면 캡처</span><span class="ctl">
                 <select id="setCapture" class="inp">
                   <option value="auto">자동</option>
@@ -228,19 +222,8 @@
             </div>
             <div class="row dev-only">
               <button id="btnBuffer" class="btn" disabled>리플레이 버퍼 시작</button>
-              <label class="check"><input id="setAuto" type="checkbox" /> 연결 시 리플레이 버퍼 자동 시작</label>
+              <label class="check"><input id="setAuto" type="checkbox" /> 녹화 프로그램이 켜지면 리플레이 버퍼 자동 시작</label>
             </div>
-          </section>
-          <section id="obsSection" class="dev-only">
-            <h3>OBS 연결 (개발용)</h3>
-            <div class="row">
-              <input id="obsUrl" class="inp" placeholder="ws://127.0.0.1:4455" spellcheck="false" />
-              <input id="obsPw" class="inp narrow" type="password" placeholder="비밀번호" />
-              <button id="btnConnect" class="btn">연결</button>
-              <span id="obsStatusText" class="muted"></span>
-            </div>
-            <label class="field"><span class="fl">OBS 실행 파일</span><span class="ctl"><span id="setObsPath" class="path"></span> <button id="btnObsPath" class="btn small">지정</button> <button id="btnObsAuto" class="btn small">자동</button></span></label>
-            <p class="note">OBS → 도구 → WebSocket 서버 설정에서 서버를 켜고, 설정 → 출력 → 리플레이 버퍼의 최대 리플레이 시간을 "최대 클립 길이" 이상(예: 120초)으로 두세요.</p>
           </section>
           <section>
             <h3>클립</h3>
@@ -273,7 +256,7 @@
             <h3>일반</h3>
             <label class="check" title="게임이 꺼지면 멈추고 이번 판 클립을 알려 줍니다"><input id="setAutoGame" type="checkbox" /> 게임이 켜지면 자동으로 녹화·교전 감지</label>
             <label class="field dev-only"><span class="fl">게임 프로세스</span><span class="ctl"><input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></span></label>
-            <label class="check dev-only" title="OBS 나 버퍼 버튼으로 직접 켜 둔 버퍼는 끄지 않습니다"><input id="setStopBuffer" type="checkbox" /> 게임이 꺼지면 리플레이 버퍼 끄기 (앱이 켠 버퍼만, 클립 저장 후)</label>
+            <label class="check dev-only" title="버퍼 버튼으로 직접 켜 둔 버퍼는 끄지 않습니다"><input id="setStopBuffer" type="checkbox" /> 게임이 꺼지면 리플레이 버퍼 끄기 (앱이 켠 버퍼만, 클립 저장 후)</label>
             <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
             <label id="telemetryRow" class="check" hidden title="앱·녹화 프로그램·감지기 오류와 비정상 종료 기록을 익명으로 보냅니다. 영상, 파일 경로, 사용자 이름은 보내지 않습니다"><input id="setTelemetry" type="checkbox" /> 오류 기록 익명으로 보내기 (베타 개선용)</label>
             <div id="feedbackRow" class="row" hidden><button id="btnFeedback" class="btn small" title="의견·제안 폼을 브라우저로 엽니다">피드백 보내기</button></div>
@@ -296,14 +279,14 @@
           <span id="roiInfo" class="muted"></span>
           <label class="check"><input id="roiAll" type="checkbox" /> 전체 ROI 표시</label>
           <div class="spacer"></div>
-          <button id="roiCapture" class="btn">OBS에서 캡처</button>
+          <button id="roiCapture" class="btn">녹화 화면 캡처</button>
           <button id="roiFile" class="btn">이미지 파일</button>
           <button id="roiSave" class="btn" disabled>PNG 저장</button>
           <button id="roiClose" class="btn">닫기</button>
         </div>
         <div class="roi-stage">
           <canvas id="roiCanvas"></canvas>
-          <div id="roiEmpty" class="empty">게임 화면(매치 진행 중)이 OBS에 나오는 상태에서 "OBS에서 캡처"를 누르세요</div>
+          <div id="roiEmpty" class="empty">게임 중(녹화 프로그램이 켜진 상태)에 "녹화 화면 캡처"를 누르세요</div>
         </div>
       </div>
     </div>
@@ -327,7 +310,7 @@
           <div class="calib-left">
             <div class="calib-video">
               <video id="calibVideo" controls preload="metadata" tabindex="0"></video>
-              <div id="calibEmpty" class="empty">OBS로 녹화한 한 판을 열고, 재생하면서 교전이 끝날 때마다 <kbd>M</kbd>을 누르세요</div>
+              <div id="calibEmpty" class="empty">녹화한 한 판을 열고, 재생하면서 교전이 끝날 때마다 <kbd>M</kbd>을 누르세요</div>
             </div>
             <canvas id="calibGraph" class="calib-graph" title="클릭해서 이동"></canvas>
             <div class="calib-legend muted">
@@ -344,7 +327,7 @@
           <div id="calibResult" class="calib-result">
             <p class="hint">
               <b>순서</b><br />
-              1. OBS 녹화로 한 판을 녹화합니다 (게임 1920x1080, mp4 권장 — mkv는 OBS 파일 → 녹화 리먹스로 mp4로 바꾸세요).<br />
+              1. 한 판을 녹화합니다 (게임 1920x1080, mp4 권장).<br />
               2. "녹화본 열기" → 재생하면서 교전이 끝날 때마다 <kbd>M</kbd> (F9와 별개, 이 창 안에서만 동작).<br />
               3. "분석" → 녹화본을 초당 2프레임으로 훑어 배지의 칼(X) 아이콘 점수를 기록하고, 표시 시점과 맞춰 봅니다.<br />
               4. 결과가 맞으면 "이 기준 저장" → 실시간 감지가 이 기준을 씁니다. 배지를 바꾸면 다시 하면 됩니다.

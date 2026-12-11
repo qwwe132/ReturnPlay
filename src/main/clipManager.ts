@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Clip, EngagementTag, MarkerKind, Notice, PendingCapture } from '../shared/types';
-import type { Recorder } from './recorder';
+import type { BuiltinRecorder } from './builtinRecorder';
 import type { Store } from './store';
-import { deleteFileWithRetry, deleteRemuxCopy } from './deleteWithRetry';
+import { deleteFileWithRetry } from './deleteWithRetry';
 import { probeDuration, trimTail } from './ffmpeg';
 
 interface PendingMarker {
@@ -42,7 +42,7 @@ export class ClipManager extends EventEmitter {
 
   constructor(
     private readonly store: Store,
-    private readonly obs: Recorder,
+    private readonly recorder: BuiltinRecorder,
     /** 개발판: 알림에 PvP 점수·감지 신호까지 보여 준다 (설치본은 간단히) */
     private readonly dev = false,
   ) {
@@ -91,9 +91,9 @@ export class ClipManager extends EventEmitter {
   }
 
   private ready(): boolean {
-    const { connected, bufferActive } = this.obs.status;
+    const { connected, bufferActive } = this.recorder.status;
     if (!connected)
-      this.notice('error', this.obs.kind === 'obs' ? 'OBS에 연결되어 있지 않아 클립을 저장할 수 없습니다' : '녹화 프로그램이 실행 중이 아니라 클립을 저장할 수 없습니다');
+      this.notice('error', '녹화 프로그램이 실행 중이 아니라 클립을 저장할 수 없습니다');
     else if (!bufferActive) this.notice('error', '리플레이 버퍼가 꺼져 있습니다');
     return connected && bufferActive;
   }
@@ -159,8 +159,7 @@ export class ClipManager extends EventEmitter {
     const firstAt = Math.min(...p.markers.map((m) => m.at));
 
     try {
-      const saved = await this.obs.saveReplay();
-      const src = saved.path;
+      const src = await this.recorder.saveReplay();
       const srcDuration = await probeDuration(src).catch(() => null);
 
       let filePath = src;
@@ -211,20 +210,15 @@ export class ClipManager extends EventEmitter {
 
       if (trimmed && !this.store.settings.keepSourceReplay) {
         // 재시도 대기가 버퍼 정지 등을 막지 않도록 백그라운드로 진행
-        void this.deleteSource(clip.id, src, filePath, saved.fromEvent, saveCalledAt);
+        void this.deleteSource(clip.id, src, filePath);
       }
     } catch (e) {
       this.notice('error', `클립 저장 실패: ${(e as Error).message}`);
     }
   }
 
-  /** 트림이 끝난 OBS 원본 리플레이 파일 하나만 삭제 */
-  private async deleteSource(clipId: string, src: string, trimmedPath: string, fromEvent: boolean, savedAt: number): Promise<void> {
-    if (!fromEvent) {
-      // GetLastReplayBufferReplay로 추정한 경로는 이번 저장분이라는 보장이 없으므로 건드리지 않음
-      console.warn(`[clip] 원본 경로가 ReplayBufferSaved 이벤트에서 온 것이 아니라 삭제하지 않음: ${src}`);
-      return;
-    }
+  /** 트림이 끝난 원본 리플레이 파일 하나만 삭제 (녹화 프로그램이 이번 저장 요청에 돌려준 경로) */
+  private async deleteSource(clipId: string, src: string, trimmedPath: string): Promise<void> {
     if (path.resolve(src).toLowerCase() === path.resolve(trimmedPath).toLowerCase()) return;
     try {
       // 트림 결과가 실제로 존재하고 비어 있지 않을 때만 원본 삭제
@@ -241,14 +235,6 @@ export class ClipManager extends EventEmitter {
     } else {
       console.error(`[clip] 원본 리플레이 삭제 실패 (${r.attempts}회 시도): ${src}\n`, r.error);
       this.notice('error', `원본 리플레이 삭제 실패: ${path.basename(src)} (${r.error?.message ?? '알 수 없는 오류'})`);
-    }
-    // OBS 자동 MP4 리먹스 복사본 (같은 이름 .mp4) — 트림 결과와 같은 파일이면 건드리지 않음
-    if (path.resolve(src).replace(/\.[^.\/]+$/, '.mp4').toLowerCase() === path.resolve(trimmedPath).toLowerCase()) return;
-    const c = await deleteRemuxCopy(src, savedAt);
-    if (c.deleted) console.info(`[clip] OBS 리먹스 복사본 삭제: ${c.path}`);
-    else if (c.found && !c.alreadyGone) {
-      console.error(`[clip] OBS 리먹스 복사본 삭제 실패: ${c.path}`, c.error);
-      this.notice('error', `OBS 리먹스 복사본 삭제 실패: ${path.basename(c.path)} (${c.error?.message ?? '파일이 계속 쓰이는 중'})`);
     }
   }
 

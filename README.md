@@ -18,10 +18,9 @@
 
 ## 녹화 (설정 → 녹화)
 앱에 든 녹화 프로그램(`recorder/`, OBS Studio 의 libobs 사용)이 리플레이 버퍼로 녹화합니다. **OBS 를 설치할 필요가 없습니다.**
-설치본은 이 내장 녹화로 고정이고, OBS 연결 방식은 개발판에서만 고를 수 있습니다 (아래 "OBS 준비").
 - **화면 캡처**: 자동(게임 캡처 → 안 되면 창 캡처 → 검은 화면이면 모니터 캡처) / 게임 / 창 / 모니터 중 선택
   - 자동은 OBS 로 이 게임을 게임 캡처하고 있으면 창 캡처로 비켜 줍니다 (게임 캡처는 한 게임에 한 프로그램만 돼서). OBS 를 끄면 게임 캡처로 돌아옵니다.
-    판 도중 OBS 를 켜면 바뀌는 순간 클립에 1초쯤 검은 화면이 생길 수 있습니다
+    캡처를 바꿀 때는 새 캡처가 화면을 내기 시작할 때까지 이전 캡처를 그대로 녹화해서 바뀌는 순간 검은 화면이 생기지 않습니다
 - **녹음할 소리**: 게임 / 게임 외 소리(디스코드 등) / 내 마이크 중 켠 것만 녹음
   - 트랙 1 = 켠 소리 합본(앱 플레이어·다른 곳에 올릴 때 그대로 들림), 2 게임 · 3 게임 외 소리 · 4 마이크
   - 게임 외 소리는 게임 프로세스 소리만 빼고 데스크톱 소리를 녹음 (Windows 10 2004 이상)
@@ -33,11 +32,6 @@
 - 게임이 꺼지면 클립 저장 뒤 녹화 프로그램도 꺼짐. 녹화 중 비정상 종료되면 다시 시작
 - 원본 리플레이는 `<저장 폴더>\.replay-buffer` 에 저장됐다가 클립으로 잘라 낸 뒤 항상 지워짐
 
-## OBS 준비 (개발판의 OBS 연결 방식만)
-직접 쓰는 OBS 의 리플레이 버퍼를 obs-websocket 으로 씁니다. 설치본에는 해당 없음.
-1. **도구 → WebSocket 서버 설정**: 서버 활성화, 포트(기본 4455), 비밀번호 확인
-2. **설정 → 출력 → 리플레이 버퍼**: 활성화, **최대 리플레이 시간 ≥ 120초** (앱의 "최대 클립 길이" 이상)
-
 ## 설치 (설치 파일)
 [Releases](https://github.com/qwwe132/ReturnPlay/releases)에서 `ReturnPlay-Setup-<버전>.exe` 받아 실행 → 설치 폴더 선택 → 완료 (자세한 순서는 [설치 안내](docs/INSTALL.md)). Python 감지기가 같이 들어 있어 따로 설치할 것이 없음.
 - **윈도우 시작 시 트레이로 실행** (기본 꺼짐, 설정·트레이 메뉴에서 켜기)
@@ -48,8 +42,6 @@
   3. 판이 끝나면 대기 중 클립 즉시 저장 → **이번 판 클립 알림** (누르면 앱 열림, 사냥/불확실 클립은 개수만)
   4. 게임이 꺼지면(8초 이상 안 보이면) 열린 판을 닫고 감지 중지 → 클립 저장이 끝난 뒤 녹화 프로그램도 끔
 - 설정 폴더는 개발 때와 같은 `%APPDATA%\game-clip-assistant`
-- 개발판의 OBS 연결 방식에서는 1번 대신 OBS 를 `obs64.exe --startreplaybuffer --disable-shutdown-check` 로 띄우고(레지스트리 → `Program Files\obs-studio` → Steam 순으로 찾음)
-  obs-websocket 연결을 최대 90초 기다림. 게임이 꺼지면 앱이 켠 버퍼만 끄고(직접 켠 버퍼는 그대로) OBS 는 켜 둠
 
 ## 화면
 - **왼쪽 아이콘**: 필름 = 영상 화면(판 카드·플레이어·교전 타임라인), 달력 = **일자별 목록**(날짜마다 판 수·PvP 교전·클립 수와 판별 막대).
@@ -86,7 +78,7 @@
 - **아래**: 판 전체 타임라인 — 교전마다 칼 교차 아이콘, 아래 막대에 교전 구간과 저장된 클립 구간, F9 마커는 노란 마름모, 판 끝 뒤는 흐리게. 아이콘을 누르면 교전 3초 전부터 재생
 - 단축키: `Space` 재생/정지, `←/→` 5초 뒤/앞, `,`/`.` 프레임 뒤/앞(일시정지, `Shift` 와 같이 누르면 1프레임), `Alt+←/→` 이전/다음 교전, `[`/`]` 배속 한 단계 내리기/올리기, `Esc` 설정 닫기
 - **설정**은 왼쪽 아래 톱니바퀴 (녹화 / 클립 / 저장공간 / 교전 감지 / 일반). 긴 설명은 항목에 마우스를 올리면 보임.
-  녹화 방식 선택·OBS 연결·원본 리플레이 유지·최소 PvP 점수, 배지 보정·숫자 본보기·ROI 확인과 감지 프레임·Python 경로·감지 기록은 **개발용**이라 개발 실행(`npm start`)이나 설치본을 `--dev`로 실행할 때만 보임
+  녹화 프로그램·버퍼 직접 켜기·원본 리플레이 유지·최소 PvP 점수, 배지 보정·숫자 본보기·ROI 확인과 감지 프레임·Python 경로·감지 기록은 **개발용**이라 개발 실행(`npm start`)이나 설치본을 `--dev`로 실행할 때만 보임
 - 앱 이름은 `src/shared/brand.ts`(+ package.json `build.productName`), 아이콘 원본은 `assets/icon.svg` → `npm run icon`으로 icon.png·icon.ico(16/32/48/256)·tray.png 생성
 
 ## 보내는 정보 (오류 기록, 베타)
@@ -117,9 +109,7 @@ npm start
   교전이 든 클립은 `fight_*.mp4`, F9만 있는 클립은 `clip_*.mp4`
 - 대기 중 F9를 또 누르면 같은 클립에 마커를 추가하고 저장을 뒤로 미룸 (최대 클립 길이까지)
 - 트림 성공 시 원본 리플레이 파일(저장된 경로 하나)을 삭제. 잠겨 있으면 최대 5회 재시도. 트림 실패 시 원본은 남김.
-  개발판의 OBS 연결 방식만 "원본 리플레이 유지"로 끌 수 있음
-- (OBS 연결 방식) OBS "자동으로 MP4로 리먹스"가 켜져 있으면 OBS 가 저장 뒤 같은 이름 `.mp4` 복사본을 따로 만든다 → 이것도 다 써질 때까지(크기 3초 그대로) 기다렸다가
-  그 파일 하나만 삭제 (저장 전부터 있던 같은 이름 파일은 건드리지 않음, 지운 뒤 10초 안에 다시 생기면 다시 삭제)
+  개발판만 "원본 리플레이 유지"로 남길 수 있음
 - 버퍼 정지 시 대기 중인 클립은 그때까지 분량으로 즉시 저장
 - 트림은 재인코딩 없는 스트림 복사라 시작점이 직전 키프레임으로 1~2초 당겨질 수 있음 (마커 위치는 실제 길이 기준으로 보정)
 
@@ -129,7 +119,7 @@ npm start
   python -m venv detector\.venv
   detector\.venv\Scripts\python -m pip install -r detector\requirements.txt
   ```
-- 녹화 중인 화면을 초당 2프레임, 1920x1080 JPEG로 받아 감지기에 넘김 (내장 녹화는 녹화 프로그램에서, OBS 연결은 `GetSourceScreenshot`으로. 4K여도 1080으로 줄여 받음, OCR 없음)
+- 녹화 중인 화면을 초당 2프레임, 1920x1080 JPEG로 받아 감지기에 넘김 (녹화 프로그램에서 받음. 4K여도 1080으로 줄여 받음, OCR 없음)
 - **교전 판정 = 배지 위 칼 두 개(X) 아이콘** (`detector/swords.py`). 원본의 배지 색 규칙은 '배지가 보이는지'만 판단
   - 칼은 약 1.05초 주기로 깜빡이고(어두운 단계엔 거의 안 보임), 새로 맞으면 애니메이션이 다시 시작됨 →
     최근 2.5초 안에 밝은 칼이 2번 이상 보였으면 1.6초 동안 교전 유지, 구간 끝은 마지막으로 칼이 보인 시점
@@ -163,12 +153,12 @@ npm start
   - 끝 (먼저 오는 것): 결과 화면·순위표의 흰 "나가기" 글자(`detector/templates/exit_button.png` 템플릿, 2번 연속) /
     시계가 멈춤(바로 다음 판 대기로비) / 배지·시계가 90초 동안 안 보임 / 게임 로그(Player.log)의 로비 복귀 `[LOADING][LOBBY]` / 게임 종료.
     끝 시각은 마지막으로 시계가 움직인 때
-  - 전체화면 게임을 알트탭하면 게임 창이 최소화돼 화면이 마지막 장면에서 멈춘다 → 내장 녹화는 그동안 화면 감지를 쉬고(판 유지),
-    결과 화면을 못 봐도 게임 로그의 로비 복귀로 판을 닫는다 (`src/main/main.ts` endMatchFromGameLog). OBS 연동은 최소화를 알 수 없어 로그 쪽만 적용
+  - 전체화면 게임을 알트탭하면 게임 창이 최소화돼 화면이 마지막 장면에서 멈춘다 → 그동안 화면 감지를 쉬고(판 유지),
+    결과 화면을 못 봐도 게임 로그의 로비 복귀로 판을 닫는다 (`src/main/main.ts` endMatchFromGameLog)
   - 검증: video.mp4 한 판(시작 2:13.5, 결과 화면 23:07.5, 대기로비 오탐 없음), 다른 사람 방송 3시간 VOD 11판 —
     11판 모두 1:1로 나뉨, 끝 시각은 참고 저장소 판 구간과 30초 안. 참고 저장소는 로딩·대기로비도 판에 넣어 시작이 2~3분 빠름.
     배지는 시작 조건에서 뺌 (코발트 프로토콜 모드는 배지가 거의 안 잡혀 시작이 9분 늦었음)
-- **ROI 확인** (개발용): 왼쪽 레일 → OBS 캡처에 감지 ROI를 그려 좌표가 맞는지 확인
+- **ROI 확인** (개발용): 왼쪽 레일 → 녹화 화면 캡처에 감지 ROI를 그려 좌표가 맞는지 확인
 - **숫자 본보기** (개발용): K/A 판독용. 감지 중 모인 숫자 조각 묶음에 0~9를 붙이면 생성 (0~9가 다 모이면 K/A 칸 모양 변화 대신 숫자 판독 사용)
 - 감지 로직·좌표 출처: [lumia-briefing-room](https://github.com/NCookies/lumia-briefing-room) (MIT) — [vendor/lumia-briefing-room](vendor/lumia-briefing-room/README.md)
 - 라이선스: ReturnPlay 는 MIT ([LICENSE](LICENSE)). 단 내장 녹화 프로그램 `recorder/` 는 GPL-2.0 이상 ([recorder/LICENSE](recorder/LICENSE)). 설치 파일에 함께 들어가는 OBS Studio 의 libobs(GPL-2.0 이상)·FFmpeg(GPL-3.0)·OpenCV·Electron 등은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). 이터널 리턴 관련 저작물은 님블뉴런 소유이며 비공식 팬 도구입니다
@@ -179,27 +169,26 @@ npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
 npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) + 판정 리포트 (feedbackReport.ts) 단위 테스트
 npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 제목 (characters.ts) 단위 테스트
 npm run test:portrait   # 판 카드 실험체 얼굴 자르기 (portrait.ts)
-npm run test:e2e        # 가짜 OBS + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
+npm run test:e2e        # 가짜 녹화 프로그램 + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
 node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
-- `e2e-auto.mjs`: node.exe 복사본(`FakeGame.exe`)을 게임으로, csc 로 컴파일한 `fake-obs64.exe`(`scripts/fake-obs-launcher.cs`)를 OBS 로 써서
-  OBS 실행 옵션·작업 폴더·1회 실행·시작 프로그램 미등록, 그리고 가짜 화면(대기로비 → 본게임 → 교전 → 결과 화면 반복)으로
-  로비에선 판이 안 열림·결과 화면에서 판 끝 + 대기 클립 즉시 저장 + 알림·게임을 켠 채 다음 판이 따로 열림·게임 종료 시 판 닫힘을 확인
+- 가짜 녹화 프로그램: `scripts/fake-recorder.mjs` 가 내장 녹화 프로그램과 같은 파이프 통신을 하고, csc 로 컴파일한 `fake-recorder.exe`(`scripts/fake-launcher.cs`)가 그것을 띄움.
+  앱은 테스트(`CLIP_ASSIST_USER_DATA`)일 때만 `CLIP_ASSIST_RECORDER_EXE` 로 녹화 프로그램 경로를 바꿀 수 있음
+- `e2e-auto.mjs`: node.exe 복사본(`FakeGame.exe`)을 게임으로 써서 녹화 프로그램 실행·종료·비정상 종료 뒤 재시작·시작 프로그램 미등록,
+  그리고 가짜 화면(대기로비 → 본게임 → 교전 → 결과 화면 반복)으로 로비에선 판이 안 열림·결과 화면에서 판 끝 + 대기 클립 즉시 저장 + 알림·
+  게임을 켠 채 다음 판이 따로 열림·게임 종료 시 판 닫힘·직접 켠 버퍼는 안 끔을 확인
 
 ## 구조
 | 파일 | 역할 |
 |---|---|
 | `src/main/main.ts` | 창, 트레이, 시작 프로그램, 알림, 전역 단축키, IPC |
-| `src/main/autoSession.ts` | 게임 감시 → 녹화 시작(OBS 실행·연결 또는 내장 녹화) → 감지 시작 / 종료 |
-| `src/main/recorder.ts` | 녹화 방식(내장/OBS) 전환 — 감지기·클립·게임 감시는 이것만 봄 |
-| `src/main/builtinRecorder.ts` | 내장 녹화 프로그램 실행·이름 있는 파이프 통신·비정상 종료 시 재시작 |
+| `src/main/autoSession.ts` | 게임 감시 → 녹화 프로그램 시작 → 감지 시작 / 종료 |
+| `src/main/builtinRecorder.ts` | 내장 녹화 프로그램 실행·이름 있는 파이프 통신·비정상 종료 시 재시작 — 감지기·클립·게임 감시가 이것을 씀 |
 | `src/main/elevation.ts` | 작업 스케줄러 "가장 높은 권한" 작업 등록·실행 (관리자 권한 녹화) |
 | `recorder/` | 내장 녹화 프로그램 (C++, libobs, **GPL-2.0**) — 빌드·명령은 [recorder/README.md](recorder/README.md) |
 | `detector/match_state.py` | 화면 기준 판 시작·끝 (시계 움직임, "나가기" 버튼, HUD 사라짐) |
 | `src/main/processWatch.ts` | 게임 프로세스 감시 (tasklist 폴링) |
-| `src/main/obsLocator.ts` | OBS 실행 파일 자동 찾기 |
 | `detector/entry.py`, `detector/detector.spec` | 설치본용 감지기 단일 실행 파일 (`detector.exe main/scan/calib`) |
-| `src/main/obs.ts` | obs-websocket v5 래퍼 |
 | `src/main/clipManager.ts` | 마커 → 대기 → 저장 → 트림 → 클립 등록 |
 | `src/main/ffmpeg.ts` | 길이 측정, 끝 N초 자르기 (ffmpeg-static) |
 | `src/main/feedbackReport.ts` | 감지 판정 리포트(md·json) 만들기 |

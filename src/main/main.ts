@@ -9,9 +9,7 @@ import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
 import { ClipManager } from './clipManager';
 import { Detector } from './detector';
-import { ObsController } from './obs';
 import { BuiltinRecorder } from './builtinRecorder';
-import { Recorder } from './recorder';
 import { roisFor } from './rois';
 import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
@@ -45,7 +43,7 @@ if (!GOT_LOCK) app.exit(0);
 
 let win: BrowserWindow | null = null;
 let store: Store;
-let obs: Recorder;
+let recorder: BuiltinRecorder;
 let clips: ClipManager;
 let detector: Detector;
 let calib: BadgeCalibration;
@@ -67,7 +65,7 @@ function toView(c: Clip): ClipView {
 function state(): AppState {
   return {
     settings: store.settings,
-    obs: obs.status,
+    recorder: recorder.status,
     clips: store.clips.map(toView),
     pending: clips.pendingList,
     hotkeyRegistered,
@@ -94,21 +92,25 @@ function registerHotkey(accel: string): void {
   }
 }
 
-async function connectObs(url: string, password: string) {
-  store.updateSettings({ obsUrl: url, obsPassword: password });
-  const status = await obs.connect(url, password);
+/** 녹화 프로그램을 띄우고, 설정이 켜져 있으면 리플레이 버퍼도 켠다 */
+async function connectRecorder() {
+  const status = await recorder.connect();
   if (status.connected && store.settings.autoStartBuffer && !status.bufferActive) {
     try {
-      await obs.startBuffer();
+      await recorder.startBuffer();
     } catch (e) {
       send(Events.notice, { level: 'error', message: `리플레이 버퍼 시작 실패: ${(e as Error).message}` });
     }
   }
-  return obs.status;
+  return recorder.status;
 }
 
-/** 내장 녹화 프로그램: 설치본은 resources/recorder, 개발 실행은 recorder/scripts/build.ps1 결과 */
+/**
+ * 내장 녹화 프로그램: 설치본은 resources/recorder, 개발 실행은 recorder/scripts/build.ps1 결과.
+ * 테스트(CLIP_ASSIST_USER_DATA)만 CLIP_ASSIST_RECORDER_EXE 로 가짜 헬퍼를 쓸 수 있다 (scripts/fake-recorder.mjs)
+ */
 function helperExePath(): string {
+  if (IS_TEST && process.env.CLIP_ASSIST_RECORDER_EXE) return process.env.CLIP_ASSIST_RECORDER_EXE;
   const root = app.isPackaged ? path.join(process.resourcesPath, 'recorder') : path.join(app.getAppPath(), 'build', 'recorder-dist');
   return path.join(root, 'bin', '64bit', 'returnplay-recorder.exe');
 }
@@ -205,7 +207,6 @@ function createTray(): void {
 const PHASE_LABEL: Record<string, string> = {
   off: '게임 감시 꺼짐',
   waiting: '게임 기다리는 중',
-  launching: '녹화 준비 중',
   connecting: '녹화 준비 중',
   detecting: '게임 중 — 감지 중',
   finishing: '클립 정리 중',
@@ -603,15 +604,10 @@ function applySettings(patch: Partial<Settings>): void {
   if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
   if (s.uncertainKeepCount !== prev.uncertainKeepCount || s.uncertainKeepDays !== prev.uncertainKeepDays) void cleanupUncertain();
   if (s.storageLimitGB !== prev.storageLimitGB || s.clipKeepDays !== prev.clipKeepDays) void cleanupStorage();
-  if (s.autoGame !== prev.autoGame || s.gameProcess !== prev.gameProcess || s.obsPath !== prev.obsPath) {
+  if (s.autoGame !== prev.autoGame || s.gameProcess !== prev.gameProcess) {
     void auto.apply();
   }
-  if (s.recorder !== prev.recorder) {
-    // 녹화 방식을 바꿈: 안 쓰는 쪽을 끊고, 게임 감시가 꺼져 있거나 게임이 떠 있으면 새 방식으로 바로 연결
-    void obs.switched().then(() => {
-      if (!s.autoGame || auto.gameRunning) void connectObs(s.obsUrl, s.obsPassword);
-    });
-  } else if (
+  if (
     s.captureMode !== prev.captureMode ||
     s.recordMic !== prev.recordMic ||
     s.micMono !== prev.micMono ||
@@ -623,7 +619,7 @@ function applySettings(patch: Partial<Settings>): void {
     s.gameProcess !== prev.gameProcess ||
     s.outputDir !== prev.outputDir
   ) {
-    void obs.builtin.reconfigure();
+    void recorder.reconfigure();
   }
   if (s.detectEnabled !== prev.detectEnabled || s.pythonPath !== prev.pythonPath || s.autoGame !== prev.autoGame) {
     void detector.stop().then(() => {
@@ -648,31 +644,19 @@ function setupIpc(): void {
     const url = feedbackUrl();
     if (url) await shell.openExternal(url);
   });
-  ipcMain.handle(Invoke.connectObs, (_e, url: string, password: string) => connectObs(url, password));
-  ipcMain.handle(Invoke.disconnectObs, () => obs.disconnect());
-  ipcMain.handle(Invoke.startBuffer, () => obs.startBuffer(false));
+  ipcMain.handle(Invoke.connectRecorder, () => connectRecorder());
+  ipcMain.handle(Invoke.disconnectRecorder, () => recorder.disconnect());
+  ipcMain.handle(Invoke.startBuffer, () => recorder.startBuffer(false));
   ipcMain.handle(Invoke.stopBuffer, async () => {
     // 열린 교전 구간을 먼저 닫고, 대기 중인 클립은 버퍼가 꺼지기 전에 지금까지 분량으로 저장
     await detector.flush();
     await clips.flushAll();
-    await obs.stopBuffer();
+    await recorder.stopBuffer();
   });
   ipcMain.handle(Invoke.mark, () => clips.mark());
   ipcMain.handle(Invoke.updateSettings, (_e, patch: Partial<Settings>) => {
     applySettings(patch);
     return state();
-  });
-  ipcMain.handle(Invoke.chooseObsPath, async () => {
-    const r = await dialog.showOpenDialog(win!, {
-      title: 'OBS 실행 파일 (obs64.exe)',
-      defaultPath: auto.status.obsPath ?? undefined,
-      properties: ['openFile'],
-      filters: [{ name: '실행 파일', extensions: ['exe'] }],
-    });
-    const file = r.filePaths[0];
-    if (r.canceled || !file) return null;
-    applySettings({ obsPath: file });
-    return file;
   });
   ipcMain.handle(Invoke.chooseOutputDir, async () => {
     const r = await dialog.showOpenDialog(win!, {
@@ -762,9 +746,9 @@ function setupIpc(): void {
   };
 
   // ---- ROI 확인 ----
-  ipcMain.handle(Invoke.captureObsFrame, async (): Promise<FrameImage> => {
-    const { dataUrl, sceneName } = await obs.captureProgram('png');
-    return { dataUrl, label: obs.kind === 'obs' ? `OBS 장면: ${sceneName}` : sceneName };
+  ipcMain.handle(Invoke.captureFrame, async (): Promise<FrameImage> => {
+    const { dataUrl, sceneName } = await recorder.captureProgram('png');
+    return { dataUrl, label: sceneName };
   });
   ipcMain.handle(Invoke.openImageFile, async (): Promise<FrameImage | null> => {
     const r = await dialog.showOpenDialog(win!, {
@@ -842,8 +826,6 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.clipKeepDays !== undefined) out.clipKeepDays = num(patch.clipKeepDays, 0, 3650);
   if (patch.lowSpaceWarnGB !== undefined) out.lowSpaceWarnGB = num(patch.lowSpaceWarnGB, 0, 100_000);
   if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
-  if (patch.obsPath !== undefined) out.obsPath = String(patch.obsPath).trim().replace(/^"|"$/g, '');
-  if (patch.recorder !== undefined) out.recorder = patch.recorder === 'obs' && (DEV || IS_TEST) ? 'obs' : 'builtin';
   if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   if (patch.micDevice !== undefined) out.micDevice = String(patch.micDevice).trim() || 'default';
@@ -856,27 +838,25 @@ app.on('second-instance', () => showWindow());
 app.whenReady().then(() => {
   app.setAppUserModelId(APP_ID);
   store = new Store();
-  // 녹화 방식은 내장 녹화로 고정 (OBS 연동 설정은 화면에서 뺌, 코드는 남겨 둠). 개발판·테스트(가짜 OBS e2e)만 OBS 가능
-  // 원본 리플레이 유지도 개발용(화면에서 숨김) — 설치본에서 켜져 있으면 보이지 않는 곳에 원본이 쌓이므로 끈다
-  if (!DEV && !IS_TEST && (store.settings.recorder !== 'builtin' || store.settings.keepSourceReplay)) store.updateSettings({ recorder: 'builtin', keepSourceReplay: false });
-  const builtin = new BuiltinRecorder({
+  // 원본 리플레이 유지는 개발용(화면에서 숨김) — 설치본에서 켜져 있으면 보이지 않는 곳에 원본이 쌓이므로 끈다
+  if (!DEV && !IS_TEST && store.settings.keepSourceReplay) store.updateSettings({ keepSourceReplay: false });
+  recorder = new BuiltinRecorder({
     helperExe: helperExePath,
     settings: () => store.settings,
     // 클립으로 잘라 낸 뒤 지우는 원본 리플레이 — 클립과 같은 드라이브에
     rawDir: () => path.join(store.settings.outputDir, '.replay-buffer'),
     taskRecordFile: path.join(app.getPath('userData'), 'recorder-task.json'),
   });
-  builtin.on('notice', (n) => send(Events.notice, n));
-  builtin.on('admin-needed', (what: string) => {
+  recorder.on('notice', (n) => send(Events.notice, n));
+  recorder.on('admin-needed', (what: string) => {
     notifyAdminNeeded(what);
     reportProblem(`관리자 권한 녹화 필요: ${what}`, { source: 'recorder', level: 'warning', extra: { captureMode: store.settings.captureMode, helperLog: helperLogTail() } });
   });
-  builtin.on('helper-crashed', (info: { wasActive: boolean; restarting: boolean }) =>
+  recorder.on('helper-crashed', (info: { wasActive: boolean; restarting: boolean }) =>
     reportProblem('녹화 프로그램이 예기치 않게 종료됨', { source: 'recorder', extra: { ...info, captureMode: store.settings.captureMode, helperLog: helperLogTail() } }),
   );
-  obs = new Recorder(store, new ObsController(), builtin);
-  clips = new ClipManager(store, obs, DEV);
-  detector = new Detector(obs, {
+  clips = new ClipManager(store, recorder, DEV);
+  detector = new Detector(recorder, {
     appRoot: app.getAppPath(),
     dataDir: path.join(app.getPath('userData'), 'detector'),
     settings: () => store.settings,
@@ -893,7 +873,7 @@ app.whenReady().then(() => {
     reportProblem(`감지기 오류: ${f.message.replace(/\(Python 경로:.*\)$/, '').trim()}`, { source: 'detector', extra: { stderr: f.stderr.join('\n') } }),
   );
   detector.on('engagement', (tag) => clips.addEngagement(tag));
-  auto = new AutoSession({ store, obs, detector, clips, connect: connectObs });
+  auto = new AutoSession({ store, recorder, detector, clips, connect: connectRecorder });
   auto.on('status', (s) => {
     send(Events.autoStatus, s);
     updateTray();
@@ -923,7 +903,7 @@ app.whenReady().then(() => {
   setInterval(() => void endMatchFromGameLog().catch((e) => console.error('[gameLog]', e)), 3000);
   if (shouldDetect()) detector.start();
 
-  obs.on('status', (s) => send(Events.obsStatus, s));
+  recorder.on('status', (s) => send(Events.recorderStatus, s));
   clips.on('pending', (p) => send(Events.pending, p));
   clips.on('notice', (n) => send(Events.notice, n));
   clips.on('clip', (c: Clip) => {
@@ -941,9 +921,9 @@ app.whenReady().then(() => {
     .then(() => cleanupStorage())
     .then(() => ensurePortraits());
 
-  // 이전에 연결 정보가 있으면 자동 연결 시도 (게임 감시 모드면 게임이 뜰 때 연결)
+  // 게임 감시가 꺼져 있으면 바로 녹화 프로그램을 띄운다 (게임 감시 모드면 게임이 뜰 때)
   win?.webContents.once('did-finish-load', () => {
-    if (!store.settings.autoGame) void connectObs(store.settings.obsUrl, store.settings.obsPassword);
+    if (!store.settings.autoGame) void connectRecorder();
     void auto.apply();
   });
 });
@@ -955,7 +935,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   auto?.dispose();
-  void obs?.shutdown();
+  void recorder?.disconnect().catch(() => undefined);
   tray?.destroy();
   clips?.dispose();
   void detector?.stop();

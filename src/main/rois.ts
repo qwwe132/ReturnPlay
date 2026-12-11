@@ -84,7 +84,7 @@ export function roisFor(width: number, height: number): RoiSet {
 export const DETECT_CAPTURE = { width: 1920, height: 1080, format: 'jpg' as const, quality: 90 };
 
 /**
- * 16:9 캔버스면 OBS 에서 1920x1080 으로 받는다 (게임 해상도 = 1920x1080 실측 프로필).
+ * 16:9 캔버스면 녹화 프로그램에서 1920x1080 으로 받는다 (게임 해상도 = 1920x1080 실측 프로필).
  * 비율이 다르면 캔버스 크기 그대로 받고 2560x1440 좌표를 비율로 스케일한다 (추정).
  */
 export function detectCaptureSize(base: { width: number; height: number }): { width: number; height: number } {

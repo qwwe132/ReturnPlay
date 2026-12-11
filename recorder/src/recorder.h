@@ -140,6 +140,13 @@ private:
 	obs_scene_t *scene_ = nullptr;
 	obs_source_t *capture_ = nullptr;
 	obs_sceneitem_t *capture_item_ = nullptr;
+	// 캡처를 바꿀 때 새 캡처가 첫 화면을 낼 때까지 옛 캡처를 밑에 남겨 둔다 (바꾸는 순간의 검은 화면 방지)
+	obs_source_t *prev_capture_ = nullptr;
+	obs_sceneitem_t *prev_item_ = nullptr;
+	std::chrono::steady_clock::time_point prev_since_;  // 바꾼 때
+	std::chrono::steady_clock::time_point ready_since_; // 새 캡처가 크기를 가진 때 (없으면 기본값)
+	bool new_ready_ = false;
+	void drop_prev_capture(const char *why);
 	std::string capture_active_; // game | window | monitor
 	std::string capture_reason_;
 	std::string capture_window_str_; // 캡처 소스에 넣은 창 지정 문자열
