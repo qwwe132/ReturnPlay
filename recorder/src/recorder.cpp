@@ -2,6 +2,7 @@
 #include "exclude_audio.h"
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
@@ -141,6 +142,154 @@ static bool window_process_elevated(HWND hwnd)
 	return elevated;
 }
 
+// 이 헬퍼가 관리자 권한(상승)으로 도는지. 일반 권한 헬퍼는 관리자 권한 게임에 게임 캡처 후킹을 못 한다
+static bool self_elevated()
+{
+	HANDLE token = nullptr;
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+		return false;
+	TOKEN_ELEVATION te = {};
+	DWORD len = 0;
+	bool elevated = GetTokenInformation(token, TokenElevation, &te, sizeof(te), &len) && te.TokenIsElevated;
+	CloseHandle(token);
+	return elevated;
+}
+
+// ---------------------------------------------------------------- OBS 게임 캡처 감지
+// 게임 하나에 게임 캡처(후킹)는 한 프로그램만 된다 — 파이프 CaptureHook_Pipe<게임 PID> 를 인스턴스 1개로 만들어서
+// 나중에 시도한 쪽은 init_pipe 실패. 사용자가 OBS 로 이 게임을 게임 캡처하고 있으면 헬퍼가 창 캡처로 비켜 준다.
+
+static bool ieq_suffix(const std::string &s, const std::string &suffix)
+{
+	if (s.size() < suffix.size())
+		return false;
+	return _stricmp(s.c_str() + (s.size() - suffix.size()), suffix.c_str()) == 0;
+}
+
+static bool obs_process_running()
+{
+	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (snap == INVALID_HANDLE_VALUE)
+		return false;
+	PROCESSENTRY32W pe;
+	pe.dwSize = sizeof(pe);
+	bool found = false;
+	for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe))
+		found = _wcsicmp(pe.szExeFile, L"obs64.exe") == 0 || _wcsicmp(pe.szExeFile, L"obs32.exe") == 0;
+	CloseHandle(snap);
+	return found;
+}
+
+static bool read_file(const std::wstring &path, std::string &out)
+{
+	FILE *f = _wfopen(path.c_str(), L"rb");
+	if (!f)
+		return false;
+	char buf[65536];
+	size_t n;
+	out.clear();
+	while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+		out.append(buf, n);
+	fclose(f);
+	if (out.size() >= 3 && (unsigned char)out[0] == 0xEF && (unsigned char)out[1] == 0xBB && (unsigned char)out[2] == 0xBF)
+		out.erase(0, 3);
+	return true;
+}
+
+static std::wstring to_wide(const std::string &s)
+{
+	int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+	std::wstring w(n > 0 ? n - 1 : 0, L'\0');
+	if (n > 1)
+		MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+	return w;
+}
+
+// ini 의 [Basic] SceneCollectionFile 값 (OBS 31 부터 user.ini, 그 전은 global.ini)
+static std::string obs_scene_collection_file(const std::wstring &obs_dir)
+{
+	for (const wchar_t *ini : {L"user.ini", L"global.ini"}) {
+		std::string text;
+		if (!read_file(obs_dir + L"\\" + ini, text))
+			continue;
+		bool basic = false;
+		size_t pos = 0;
+		while (pos < text.size()) {
+			size_t end = text.find('\n', pos);
+			std::string line = text.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+			pos = end == std::string::npos ? text.size() : end + 1;
+			while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+				line.pop_back();
+			if (!line.empty() && line[0] == '[') {
+				basic = line == "[Basic]";
+				continue;
+			}
+			const char *key = "SceneCollectionFile=";
+			if (basic && line.rfind(key, 0) == 0 && line.size() > strlen(key))
+				return line.substr(strlen(key));
+		}
+	}
+	return "";
+}
+
+// 켜진 OBS 가 이 게임을 게임 캡처하려 하는지. why 에 판단 근거.
+// OBS 가 안 켜져 있으면 false. 켜져 있는데 설정을 못 읽으면(포터블 등) 안전하게 true.
+static bool obs_wants_game_capture(const std::string &game_exe, std::string &why)
+{
+	if (!obs_process_running()) {
+		why.clear();
+		return false;
+	}
+	wchar_t appdata[MAX_PATH] = {};
+	if (!GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH)) {
+		why = "OBS 켜짐 (설정 위치 모름)";
+		return true;
+	}
+	std::wstring obs_dir = std::wstring(appdata) + L"\\obs-studio";
+	std::string file = obs_scene_collection_file(obs_dir);
+	if (file.empty()) {
+		why = "OBS 켜짐 (장면 모음 설정 못 읽음)";
+		return true;
+	}
+	if (!ieq_suffix(file, ".json"))
+		file += ".json";
+	std::string json;
+	if (!read_file(obs_dir + L"\\basic\\scenes\\" + to_wide(file), json)) {
+		why = "OBS 켜짐 (장면 모음 파일 못 읽음: " + file + ")";
+		return true;
+	}
+	obs_data_t *d = obs_data_create_from_json(json.c_str());
+	if (!d) {
+		why = "OBS 켜짐 (장면 모음 파일 해석 실패)";
+		return true;
+	}
+	bool wants = false;
+	obs_data_array_t *sources = obs_data_get_array(d, "sources");
+	size_t count = sources ? obs_data_array_count(sources) : 0;
+	for (size_t i = 0; i < count && !wants; i++) {
+		obs_data_t *src = obs_data_array_item(sources, i);
+		if (strcmp(obs_data_get_string(src, "id"), "game_capture") == 0 &&
+		    (!obs_data_has_user_value(src, "enabled") || obs_data_get_bool(src, "enabled"))) {
+			obs_data_t *s = obs_data_get_obj(src, "settings");
+			// 저장 안 된 값은 OBS 기본값: capture_mode = any_fullscreen (아무 전체화면 = 이 게임도 잡음)
+			std::string mode = s && obs_data_has_user_value(s, "capture_mode") ? obs_data_get_string(s, "capture_mode")
+											: "any_fullscreen";
+			std::string window = s ? obs_data_get_string(s, "window") : "";
+			if (mode != "window" || ieq_suffix(window, ":" + obs_encode(game_exe))) {
+				wants = true;
+				why = std::string("OBS 게임 캡처 \"") + obs_data_get_string(src, "name") + "\" (" + mode + ")";
+			}
+			obs_data_release(s);
+		}
+		obs_data_release(src);
+	}
+	obs_data_array_release(sources);
+	obs_data_release(d);
+	if (!wants)
+		why = "OBS 켜짐, 이 게임 게임 캡처 없음";
+	return wants;
+}
+
 // 윈도우 "기본 장치"(eConsole) 녹음 장치의 id·이름.
 // OBS 의 마이크 "default" 는 "기본 통신 장치"(eCommunications)를 써서, 둘을 다르게 둔 PC 에서는 엉뚱한 마이크를 잡는다.
 static bool default_capture_device(std::string &id, std::string &name)
@@ -189,10 +338,10 @@ static std::string resolve_mic(const std::string &setting, std::string &name)
 	return "default"; // 못 찾으면 OBS 방식(기본 통신 장치)
 }
 
-// 자동(auto) 캡처 순서: 창 → 모니터. 게임 캡처(후킹)는 넣지 않는다 —
-// 게임 하나에 후킹은 한 프로그램만 돼서, 넣으면 사용자의 OBS 게임 캡처가 막힌다 (OBS 로그 init_pipe 실패).
-// 안티치트 걱정도 덜하다. 게임 캡처는 capture = "game" 으로 직접 고를 때만.
-static const char *const kAutoCaptureChain[] = {"window", "monitor"};
+// 자동(auto) 캡처 순서: 게임 → 창 → 모니터.
+// 단 게임 캡처를 못 쓰는 동안(OBS 가 이 게임을 게임 캡처함 / 게임만 관리자 권한) 은 창 캡처로 비켜 있다가,
+// 그 이유가 없어지면 게임 캡처로 돌아온다 (Recorder::game_blocked). 후킹 실패·검은 화면으로 넘어간 건 돌아오지 않는다.
+static const char *const kAutoCaptureChain[] = {"game", "window", "monitor"};
 static const size_t kAutoCaptureCount = sizeof(kAutoCaptureChain) / sizeof(kAutoCaptureChain[0]);
 
 // 이 밝기(0~255) 이하 화소만 있으면 검은 화면으로 본다 (압축·감마 오차 여유)
@@ -396,12 +545,27 @@ bool Recorder::build_sources(std::string &err)
 	scene_ = obs_scene_create_private("rp-scene");
 
 	chain_pos_ = 0;
+	game_failed_ = false;
+	game_yielded_ = false;
+	self_elevated_ = self_elevated();
+	last_block_check_ = {};
 	std::string first = cfg_.capture == "auto" ? kAutoCaptureChain[0] : cfg_.capture;
 	if (first != "game" && first != "window" && first != "monitor") {
 		err = "알 수 없는 캡처 방식: " + cfg_.capture + " (auto | game | window | monitor)";
 		return false;
 	}
-	if (!set_capture(first, cfg_.capture == "auto" ? "자동 — 첫 방식" : "설정에서 고름")) {
+	std::string first_reason = cfg_.capture == "auto" ? "자동 — 첫 방식" : "설정에서 고름";
+	if (cfg_.capture == "auto") {
+		HWND hwnd = find_window_by_exe(cfg_.game_exe);
+		std::string why;
+		if (game_blocked(hwnd && window_process_elevated(hwnd), why)) {
+			chain_pos_ = 1;
+			first = kAutoCaptureChain[1];
+			first_reason = "자동 — 게임 캡처 못 씀: " + why;
+			game_yielded_ = true;
+		}
+	}
+	if (!set_capture(first, first_reason)) {
 		err = "화면 캡처 소스를 만들지 못했습니다 (" + first + ")";
 		return false;
 	}
@@ -867,6 +1031,16 @@ obs_source_t *Recorder::create_capture_source(const std::string &mode)
 	return src;
 }
 
+// 게임 캡처를 지금 쓸 수 없는 이유가 있는지 (auto 에서만 씀). 있으면 why 에 이유
+bool Recorder::game_blocked(bool game_elevated, std::string &why)
+{
+	if (game_elevated && !self_elevated_) {
+		why = "게임이 관리자 권한, 녹화 프로그램은 일반 권한";
+		return true;
+	}
+	return obs_wants_game_capture(cfg_.game_exe, why);
+}
+
 bool Recorder::set_capture(const std::string &mode, const std::string &reason)
 {
 	obs_source_t *src = create_capture_source(mode);
@@ -985,6 +1159,33 @@ void Recorder::tick()
 		bright_since_ = now; // 다른 창을 보고 있을 때는 검은 화면 판단을 미룬다
 	black_ = brightest >= 0 && brightest <= kBlackThreshold;
 
+	// 자동: 게임 캡처를 못 쓰는 이유(OBS 게임 캡처·관리자 권한 차이)가 생기면 창 캡처로 비키고, 없어지면 돌아온다.
+	// 게임 창이 뒤에 있어도 한다 — OBS 는 그동안에도 후킹을 다시 시도한다
+	if (cfg_.capture == "auto" && now - last_block_check_ >= std::chrono::seconds(2)) {
+		last_block_check_ = now;
+		std::string why;
+		bool blocked = game_blocked(game_elevated_, why);
+		if (why != last_block_why_) {
+			blog(LOG_INFO, "[recorder] 게임 캡처 가능 여부: %s%s", blocked ? "못 씀 — " : "씀",
+			     blocked ? why.c_str() : (why.empty() ? "" : (" (" + why + ")").c_str()));
+			last_block_why_ = why;
+		}
+		if (capture_active_ == "game" && blocked) {
+			if (set_capture(kAutoCaptureChain[1], "게임 캡처 양보 — " + why)) {
+				chain_pos_ = 1;
+				game_yielded_ = true;
+			}
+			return;
+		}
+		if (capture_active_ != "game" && game_yielded_ && !game_failed_ && !blocked) {
+			if (set_capture(kAutoCaptureChain[0], "게임 캡처로 돌아옴 — " + (why.empty() ? std::string("OBS 꺼짐") : why))) {
+				chain_pos_ = 0;
+				game_yielded_ = false;
+			}
+			return;
+		}
+	}
+
 	if (cfg_.capture != "auto" || !fg)
 		return;
 	if (chain_pos_ + 1 >= kAutoCaptureCount)
@@ -1002,6 +1203,8 @@ void Recorder::tick()
 	if (reason.empty())
 		return;
 
+	if (capture_active_ == "game")
+		game_failed_ = true; // 후킹 실패·검은 화면으로 떠난 게임 캡처에는 돌아오지 않는다
 	while (chain_pos_ + 1 < kAutoCaptureCount) {
 		chain_pos_++;
 		if (set_capture(kAutoCaptureChain[chain_pos_], reason))
