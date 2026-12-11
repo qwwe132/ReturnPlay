@@ -220,6 +220,7 @@ export class BuiltinRecorder extends EventEmitter {
       other_audio: s.recordOther,
       mic_audio: s.recordMic,
       mic_mono: s.micMono,
+      mic_device: s.micDevice || 'default',
     };
   }
 

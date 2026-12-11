@@ -23,6 +23,14 @@
 #include <string>
 #include <vector>
 
+// 지금 꽂혀 있는 녹음 장치 (설정 화면 마이크 목록용). COM 이 초기화된 스레드에서 부를 것
+struct MicDevice {
+	std::string id; // WASAPI 장치 id (wasapi_input_capture 의 device_id)
+	std::string name;
+	bool is_default = false; // 윈도우 기본 장치(eConsole)
+};
+std::vector<MicDevice> list_mic_devices();
+
 struct RecorderConfig {
 	std::string game_exe = "EternalReturn.exe";
 	// 기본 캡처 방식. auto 는 게임 → 창 → 모니터 (recorder.cpp 의 kAutoCaptureChain)
@@ -45,7 +53,7 @@ struct RecorderConfig {
 	bool game_audio = true;
 	bool other_audio = true; // 게임 프로세스만 뺀 PC 전체 소리 (디스코드·음악 등)
 	bool mic_audio = true;
-	std::string mic_device = "default";
+	std::string mic_device = "default"; // "default" = 윈도우 기본 장치(따라감), 아니면 장치 id (없으면 기본 장치로 대신)
 	bool mic_mono = false; // 마이크를 모노로 (인터페이스 한쪽 입력에만 꽂힌 마이크가 한쪽에서만 들리는 것 방지)
 
 	void load(obs_data_t *d);    // 들어 있는 값만 덮어쓴다

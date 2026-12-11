@@ -354,6 +354,8 @@ static void print_usage()
 			"  --fps N             (기본 60)\n"
 			"  --ext mp4|mkv\n"
 			"  --no-game-audio --no-other-audio --no-mic\n"
+			"  --mic <장치 id>     녹음할 마이크 (기본 default = 윈도우 기본 장치)\n"
+			"  --list-mics         녹음 장치 목록을 JSON 한 줄로 내고 끝\n"
 			"  --autostart         바로 리플레이 버퍼 시작\n"
 			"  --verbose           libobs 정보 로그도 stderr 로\n"
 			"  --pipe NAME         stdin/stdout 대신 앱이 만든 이름 있는 파이프로 통신\n"
@@ -418,13 +420,37 @@ int wmain(int argc, wchar_t **wargv)
 			cfg.other_audio = false;
 		else if (a == "--no-mic")
 			cfg.mic_audio = false;
+		else if (a == "--mic")
+			cfg.mic_device = next();
 		else if (a == "--no-game-audio")
 			cfg.game_audio = false;
 		else if (a == "--autostart")
 			autostart = true;
 		else if (a == "--verbose")
 			g_verbose = true;
-		else if (a == "--help" || a == "-h") {
+		else if (a == "--list-mics") {
+			// 설정 화면용 마이크 목록을 한 줄 JSON 으로 내고 끝 (libobs 는 켜지 않음)
+			CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+			obs_data_t *d = obs_data_create();
+			obs_data_array_t *arr = obs_data_array_create();
+			for (const MicDevice &m : list_mic_devices()) {
+				obs_data_t *it = obs_data_create();
+				obs_data_set_string(it, "id", m.id.c_str());
+				obs_data_set_string(it, "name", m.name.c_str());
+				obs_data_set_bool(it, "default", m.is_default);
+				obs_data_array_push_back(arr, it);
+				obs_data_release(it);
+			}
+			obs_data_set_array(d, "mics", arr);
+			const char *json = obs_data_get_json(d);
+			DWORD written = 0;
+			std::string line = std::string(json ? json : "{}") + "\n";
+			WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line.data(), (DWORD)line.size(), &written, nullptr);
+			obs_data_array_release(arr);
+			obs_data_release(d);
+			CoUninitialize();
+			return 0;
+		} else if (a == "--help" || a == "-h") {
 			print_usage();
 			return 0;
 		} else {
