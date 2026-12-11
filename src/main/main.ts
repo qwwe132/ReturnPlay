@@ -753,6 +753,14 @@ function setupIpc(): void {
     return target;
   });
 
+  // Electron 43 부터 defaultPath 없는 열기 창은 늘 다운로드 폴더에서 열린다 → 마지막으로 고른 폴더(없으면 클립 폴더)를 넘긴다
+  let lastPickedDir: string | undefined;
+  const pickStartDir = (): string | undefined =>
+    [lastPickedDir, store.settings.outputDir].find((d): d is string => !!d && fs.existsSync(d));
+  const rememberPicked = (file: string | undefined): void => {
+    if (file) lastPickedDir = path.dirname(file);
+  };
+
   // ---- ROI 확인 ----
   ipcMain.handle(Invoke.captureObsFrame, async (): Promise<FrameImage> => {
     const { dataUrl, sceneName } = await obs.captureProgram('png');
@@ -760,11 +768,13 @@ function setupIpc(): void {
   });
   ipcMain.handle(Invoke.openImageFile, async (): Promise<FrameImage | null> => {
     const r = await dialog.showOpenDialog(win!, {
+      defaultPath: pickStartDir(),
       properties: ['openFile'],
       filters: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg'] }],
     });
     const file = r.filePaths[0];
     if (r.canceled || !file) return null;
+    rememberPicked(file);
     const mime = /\.png$/i.test(file) ? 'image/png' : 'image/jpeg';
     return { dataUrl: `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`, label: path.basename(file) };
   });
@@ -781,6 +791,7 @@ function setupIpc(): void {
     if (process.env.CLIP_ASSIST_TEST_VIDEO) return calib.openVideo(process.env.CLIP_ASSIST_TEST_VIDEO);
     const r = await dialog.showOpenDialog(win!, {
       title: '배지 보정용 녹화본',
+      defaultPath: pickStartDir(),
       properties: ['openFile'],
       filters: [
         { name: '영상', extensions: ['mp4', 'mkv', 'mov', 'webm', 'flv', 'ts', 'm4v'] },
@@ -788,7 +799,9 @@ function setupIpc(): void {
       ],
     });
     const file = r.filePaths[0];
-    return r.canceled || !file ? null : calib.openVideo(file);
+    if (r.canceled || !file) return null;
+    rememberPicked(file);
+    return calib.openVideo(file);
   });
   ipcMain.handle(Invoke.calibSaveMarks, (_e, file: string, marks: number[]) => calib.saveMarks(file, marks));
   ipcMain.handle(Invoke.calibAnalyze, (_e, file: string, marks: number[]) => calib.analyze(file, marks));
