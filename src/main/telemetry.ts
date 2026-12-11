@@ -55,7 +55,12 @@ export function initTelemetry(opts: { active: boolean; allowed: () => boolean })
     release: `returnplay@${app.getVersion()}`,
     environment: 'production',
     dataCollection: { userInfo: false },
-    integrations: (defaults) => defaults.filter((i) => !DROPPED_INTEGRATIONS.has(i.name)),
+    // 그래픽카드: 기본('basic')은 어느 카드를 쓰는지(active)가 빠짐 — 내장+외장 노트북에서 캡처 문제를 가르려면 필요.
+    // 'complete' 는 첫 보고 때 한 번만 읽음 (약 0.3초)
+    integrations: (defaults) => [
+      ...defaults.filter((i) => !DROPPED_INTEGRATIONS.has(i.name) && i.name !== 'GpuContext'),
+      Sentry.gpuContextIntegration({ infoLevel: 'complete' }),
+    ],
     // 동의했을 때만 내보낸다 (오류·세션 모두). 오프라인이면 쌓아 뒀다가 다음에 보냄
     transport: (transportOptions) => {
       const inner = Sentry.makeElectronOfflineTransport()(transportOptions);
