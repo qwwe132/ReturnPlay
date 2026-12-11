@@ -20,6 +20,7 @@ import { buildFeedbackReport } from './feedbackReport';
 import { characterFor, GameLogTail, lobbyReturnAfter, readGameLog, type LogEvent } from './gameLog';
 import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
+import { feedbackUrl, flushTelemetry, initTelemetry, reportProblem, reportRendererError, telemetryAvailable } from './telemetry';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
@@ -34,6 +35,9 @@ const START_HIDDEN = process.argv.includes('--hidden');
 const IS_TEST = !!process.env.CLIP_ASSIST_USER_DATA;
 /** 개발용 메뉴(배지 보정·숫자 본보기·ROI 확인·Python 경로 등)는 개발 실행이나 --dev 일 때만 */
 const DEV = !app.isPackaged || process.argv.includes('--dev');
+
+// 베타 오류 보고 — 설치본에서만, 사용자가 동의했을 때만 실제로 보냄 (app ready 전에 켜야 함)
+initTelemetry({ active: app.isPackaged && !IS_TEST, allowed: () => store?.settings.telemetry === 'on' });
 
 /** 이미 켜져 있으면 그쪽 창을 띄우고(second-instance) 이 프로세스는 바로 끝낸다 */
 const GOT_LOCK = app.requestSingleInstanceLock();
@@ -71,6 +75,7 @@ function state(): AppState {
     auto: auto.status,
     games: store.games,
     dev: DEV,
+    telemetry: { available: telemetryAvailable(), feedback: !!feedbackUrl() },
   };
 }
 
@@ -106,6 +111,22 @@ async function connectObs(url: string, password: string) {
 function helperExePath(): string {
   const root = app.isPackaged ? path.join(process.resourcesPath, 'recorder') : path.join(app.getAppPath(), 'build', 'recorder-dist');
   return path.join(root, 'bin', '64bit', 'returnplay-recorder.exe');
+}
+
+/** 오류 보고에 붙일 녹화 프로그램 로그 끝부분 (가장 최근 로그 파일의 마지막 줄들. 경로·사용자 이름은 보낼 때 지워짐) */
+function helperLogTail(lines = 60): string {
+  try {
+    const dir = path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local'), 'ReturnPlay', 'recorder', 'logs');
+    const newest = fs
+      .readdirSync(dir)
+      .filter((f) => /^recorder-.*\.txt$/i.test(f))
+      .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.t - a.t)[0];
+    if (!newest) return '';
+    return fs.readFileSync(path.join(dir, newest.f), 'utf8').split(/\r?\n/).slice(-lines).join('\n');
+  } catch {
+    return '';
+  }
 }
 
 /** 녹음 장치 목록: 녹화 프로그램을 --list-mics 로 잠깐 띄워 읽는다 (libobs 는 켜지 않아 금방 끝남) */
@@ -622,6 +643,11 @@ function setupIpc(): void {
   ipcMain.handle(Invoke.getState, () => state());
   ipcMain.handle(Invoke.quitApp, () => quitApp());
   ipcMain.handle(Invoke.hideToTray, () => win?.hide());
+  ipcMain.handle(Invoke.reportError, (_e, err: { message: string; stack?: string; kind: string }) => reportRendererError(err));
+  ipcMain.handle(Invoke.openFeedback, async () => {
+    const url = feedbackUrl();
+    if (url) await shell.openExternal(url);
+  });
   ipcMain.handle(Invoke.connectObs, (_e, url: string, password: string) => connectObs(url, password));
   ipcMain.handle(Invoke.disconnectObs, () => obs.disconnect());
   ipcMain.handle(Invoke.startBuffer, () => obs.startBuffer(false));
@@ -808,6 +834,7 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   if (patch.micDevice !== undefined) out.micDevice = String(patch.micDevice).trim() || 'default';
+  if (patch.telemetry !== undefined) out.telemetry = (['unset', 'on', 'off'] as const).includes(patch.telemetry) ? patch.telemetry : 'off';
   return out;
 }
 
@@ -827,7 +854,13 @@ app.whenReady().then(() => {
     taskRecordFile: path.join(app.getPath('userData'), 'recorder-task.json'),
   });
   builtin.on('notice', (n) => send(Events.notice, n));
-  builtin.on('admin-needed', (what: string) => notifyAdminNeeded(what));
+  builtin.on('admin-needed', (what: string) => {
+    notifyAdminNeeded(what);
+    reportProblem(`관리자 권한 녹화 필요: ${what}`, { source: 'recorder', level: 'warning', extra: { captureMode: store.settings.captureMode, helperLog: helperLogTail() } });
+  });
+  builtin.on('helper-crashed', (info: { wasActive: boolean; restarting: boolean }) =>
+    reportProblem('녹화 프로그램이 예기치 않게 종료됨', { source: 'recorder', extra: { ...info, captureMode: store.settings.captureMode, helperLog: helperLogTail() } }),
+  );
   obs = new Recorder(store, new ObsController(), builtin);
   clips = new ClipManager(store, obs, DEV);
   detector = new Detector(obs, {
@@ -843,6 +876,9 @@ app.whenReady().then(() => {
   });
   calib.on('progress', (p) => send(Events.calibProgress, p));
   detector.on('status', (s) => send(Events.detector, s));
+  detector.on('failure', (f: { message: string; stderr: string[] }) =>
+    reportProblem(`감지기 오류: ${f.message.replace(/\(Python 경로:.*\)$/, '').trim()}`, { source: 'detector', extra: { stderr: f.stderr.join('\n') } }),
+  );
   detector.on('engagement', (tag) => clips.addEngagement(tag));
   auto = new AutoSession({ store, obs, detector, clips, connect: connectObs });
   auto.on('status', (s) => {
@@ -911,6 +947,7 @@ app.on('will-quit', () => {
   clips?.dispose();
   void detector?.stop();
   calib?.cancel();
+  void flushTelemetry();
 });
 
 // 창을 닫아도 트레이에 남는다 (트레이 메뉴 "종료"로 끝냄)

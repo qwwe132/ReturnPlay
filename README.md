@@ -89,6 +89,15 @@
   녹화 방식 선택·OBS 연결·원본 리플레이 유지·최소 PvP 점수, 배지 보정·숫자 본보기·ROI 확인과 감지 프레임·Python 경로·감지 기록은 **개발용**이라 개발 실행(`npm start`)이나 설치본을 `--dev`로 실행할 때만 보임
 - 앱 이름은 `src/shared/brand.ts`(+ package.json `build.productName`), 아이콘 원본은 `assets/icon.svg` → `npm run icon`으로 icon.png·icon.ico(16/32/48/256)·tray.png 생성
 
+## 보내는 정보 (오류 기록, 베타)
+설치본을 처음 켜면 오류 기록을 익명으로 보낼지 묻습니다. **기본은 보내지 않음**이고, 설정 → 일반 "오류 기록 익명으로 보내기"로 언제든 바꿀 수 있습니다.
+- **보내는 것** ([Sentry](https://sentry.io)로): 앱·화면의 처리 안 된 오류, 녹화 프로그램 비정상 종료와 그 로그 끝부분, 감지기 오류와 그 출력 끝부분,
+  "관리자 권한 녹화 필요" 상황(검은 화면·게임 소리 없음), 앱 버전·윈도우 버전·그래픽카드 같은 실행 환경
+- **보내지 않는 것**: 영상·화면, 파일 경로(사용자 폴더는 `~`로 바꿔 보냄), 윈도우 사용자 이름·컴퓨터 이름, 닉네임, 메모리 덤프
+- 같은 오류는 한 번 실행에 3번까지만 보냅니다. 인터넷이 끊겨 있으면 쌓아 뒀다가 다음에 보냅니다
+- 개발 실행(`npm start`)과 테스트에서는 아예 켜지지 않습니다 (`src/main/telemetry.ts`)
+- 설정 → 일반 **피드백 보내기**는 의견·제안 폼을 브라우저로 엽니다 (앱 버전만 미리 채움)
+
 ## 설치 파일 만들기
 ```
 npm install
@@ -194,6 +203,7 @@ node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 re
 | `src/main/clipManager.ts` | 마커 → 대기 → 저장 → 트림 → 클립 등록 |
 | `src/main/ffmpeg.ts` | 길이 측정, 끝 N초 자르기 (ffmpeg-static) |
 | `src/main/feedbackReport.ts` | 감지 판정 리포트(md·json) 만들기 |
+| `src/main/telemetry.ts` | 오류 보고(Sentry) — 동의했을 때만 전송, 경로·사용자 이름 지우기, 피드백 폼 주소 |
 | `src/main/portrait.ts` | 판 클립에서 실험체 초상화를 잘라 판 카드 얼굴로 저장 |
 | `src/renderer/micTest.ts` | 설정의 마이크 테스트 (음량 막대·5초 녹음 듣기) |
 | `src/main/gameLog.ts` | 이터널 리턴 Player.log 에서 판별 실험체 번호 읽기 |

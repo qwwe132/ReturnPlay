@@ -127,6 +127,8 @@ export class Detector extends EventEmitter {
     readline.createInterface({ input: proc.stdout }).on('line', (line) => this.onLine(line));
     readline.createInterface({ input: proc.stderr }).on('line', (line) => {
       console.error(`[detector] ${line}`);
+      this.recentStderr.push(line);
+      if (this.recentStderr.length > 40) this.recentStderr.shift();
       this.emit('log', line);
     });
     proc.on('error', (e) => this.fail(`감지 프로세스 오류: ${e.message} (Python 경로: ${cmd})`));
@@ -139,7 +141,11 @@ export class Detector extends EventEmitter {
     });
   }
 
+  /** 오류 보고용 감지기 stderr 마지막 줄들 */
+  private recentStderr: string[] = [];
+
   private fail(message: string): void {
+    if (!this.stopping) this.emit('failure', { message, stderr: [...this.recentStderr] });
     this.proc = null;
     this.configuredFor = null;
     this.inFlight = false;
