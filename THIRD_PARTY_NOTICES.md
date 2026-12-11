@@ -3,7 +3,7 @@
 ReturnPlay itself is released under the MIT License (see [LICENSE](LICENSE)),
 except the built-in recorder in `recorder/`, which is GPL-2.0-or-later (see [recorder/LICENSE](recorder/LICENSE)).
 The ReturnPlay **installer** also contains the programs and libraries below. Each one keeps its own license.
-The versions are the ones used for `ReturnPlay-Setup-0.3.1.exe`.
+The versions are the ones used for `ReturnPlay-Setup-0.3.2.exe`.
 
 설치 파일(ReturnPlay-Setup)에 함께 들어가는 프로그램과 라이브러리입니다. 각자의 라이선스를 따릅니다.
 
