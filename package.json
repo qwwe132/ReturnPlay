@@ -20,8 +20,7 @@
     "test:portrait": "node scripts/test-portrait.mjs"
   },
   "dependencies": {
-    "ffmpeg-static": "^5.2.0",
-    "obs-websocket-js": "^5.0.6"
+    "ffmpeg-static": "^5.2.0"
   },
   "devDependencies": {
     "@sentry/electron": "^8.5.0",
@@ -29,7 +28,8 @@
     "electron": "^45.7.0",
     "electron-builder": "^26.18.1",
     "esbuild": "^0.24.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "ws": "^8.23.2"
   },
   "build": {
     "appId": "com.timetrail.app",
@@ -58,7 +58,11 @@
       {
         "from": "build/recorder-dist",
         "to": "recorder",
-        "filter": ["**/*", "!**/*.pdb", "!bin/64bit/returnplay-recorder-console.exe"]
+        "filter": [
+          "**/*",
+          "!**/*.pdb",
+          "!bin/64bit/returnplay-recorder-console.exe"
+        ]
       },
       {
         "from": "LICENSE",

@@ -1,4 +1,4 @@
-// 교전 감지 E2E: 가짜 OBS + 실제 앱(Electron) + Python 감지기.
+// 교전 감지 E2E: 가짜 녹화 프로그램(scripts/fake-recorder.mjs) + 실제 앱(Electron) + Python 감지기.
 //   node scripts/e2e-detect.mjs            (먼저 npm run build)
 // 사용자 설정을 건드리지 않도록 임시 데이터 폴더(CLIP_ASSIST_USER_DATA)에서 실행한다.
 // 단계마다 제한 시간이 있고, 실패하면 어느 단계에서 멈췄는지와 마지막 상태를 출력한다.
@@ -6,20 +6,18 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { appCommand, PACKAGED } from './e2e-app.mjs';
+import { appCommand, fakeRecorder, PACKAGED } from './e2e-app.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// --canvas 1080 (기본): OBS 캔버스 1920x1080, 프레임 그대로
-// --canvas 4k: OBS 캔버스 3840x2160 → 앱이 1920x1080 JPEG 로 줄여 요청해야 함 (가짜 OBS 는 크기가 다르면 거부)
+// --canvas 1080 (기본): 녹화 캔버스 1920x1080, 프레임 그대로
+// --canvas 4k: 녹화 캔버스 3840x2160 → 앱이 1920x1080 으로 줄여 요청해야 함 (가짜 녹화 프로그램은 크기가 다르면 거부)
 const CANVAS = process.argv.includes('--canvas') ? process.argv[process.argv.indexOf('--canvas') + 1] : '1080';
 if (!['1080', '4k'].includes(CANVAS)) throw new Error(`--canvas 1080|4k (받은 값: ${CANVAS})`);
 const IS_4K = CANVAS === '4k';
-const OBS_PORT = 4467;
 const CDP_PORT = 9339;
 const GLOBAL_TIMEOUT_MS = 240_000;
 const POLL_MS = 1000;
@@ -33,7 +31,7 @@ fs.mkdirSync(userData, { recursive: true });
 fs.mkdirSync(clipsDir, { recursive: true });
 
 const children = [];
-const obsEvents = [];
+let rec = null;
 let lastState = null;
 
 function log(msg) {
@@ -41,6 +39,8 @@ function log(msg) {
 }
 
 function killAll() {
+  // 앱이 띄운 가짜 녹화 프로그램은 실행 기록의 PID 로 (보통은 앱과 함께 끝남)
+  for (const l of rec?.launches() ?? []) spawnSync('taskkill', ['/PID', String(l.pid), '/T', '/F'], { stdio: 'ignore' });
   for (const c of children) {
     if (c.exitCode !== null) continue;
     if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(c.pid), '/T', '/F'], { stdio: 'ignore' });
@@ -52,7 +52,7 @@ function finish(ok, msg) {
   killAll();
   if (!ok) {
     console.error(`\n✗ 실패: ${msg}`);
-    console.error('  가짜 OBS 이벤트:', JSON.stringify(obsEvents.slice(-6)));
+    console.error('  가짜 녹화 프로그램 기록:', JSON.stringify(rec?.events().slice(-6)));
     console.error('  마지막 앱 상태:', JSON.stringify(lastState, null, 1)?.slice(0, 2000));
     console.error(`  작업 폴더: ${work}`);
   } else {
@@ -87,7 +87,7 @@ for i, f in enumerate(seq): cv2.imwrite(f"{sys.argv[1]}/{i:04d}.png", cv2.cvtCol
   { encoding: 'utf8', timeout: 60_000 },
 );
 if (gen.status !== 0) finish(false, `합성 프레임 생성 실패: ${gen.stderr || gen.error}`);
-const replay = path.join(work, 'replay.mkv');
+const replay = path.join(work, 'replay.mp4');
 const ffmpeg = require('ffmpeg-static');
 execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30', '-t', '120', '-c:v', 'libx264', '-g', '60', replay], { timeout: 60_000 });
 
@@ -95,10 +95,7 @@ fs.writeFileSync(
   path.join(userData, 'store.json'),
   JSON.stringify({
     settings: {
-      recorder: 'obs',
-      obsUrl: `ws://127.0.0.1:${OBS_PORT}`,
-      autoGame: false, // 게임 감시 없이 바로 연결 (게임 감시는 e2e-auto.mjs)
-      obsPassword: '',
+      autoGame: false, // 게임 감시 없이 바로 녹화 프로그램 시작 (게임 감시는 e2e-auto.mjs)
       preSeconds: 30,
       postSeconds: 30,
       maxClipSeconds: 120,
@@ -117,24 +114,14 @@ fs.writeFileSync(
 );
 log(`준비 완료 (캔버스 ${IS_4K ? '3840x2160' : '1920x1080'}, 작업 폴더 ${work})`);
 
-// ---------- 가짜 OBS ----------
-const canvasArgs = IS_4K ? ['--width', '3840', '--height', '2160'] : ['--width', '1920', '--height', '1080'];
-const obs = spawn(process.execPath, [path.join(ROOT, 'scripts', 'fake-obs.mjs'), '--port', String(OBS_PORT), '--frame', framesDir, '--replay', replay, '--remux', '1', ...canvasArgs]);
-children.push(obs);
-readline.createInterface({ input: obs.stdout }).on('line', (l) => {
-  try {
-    obsEvents.push(JSON.parse(l));
-  } catch {
-    /* ignore */
-  }
-});
-obs.stderr.on('data', (d) => process.stderr.write(`[fake-obs] ${d}`));
+// ---------- 가짜 녹화 프로그램 ----------
+rec = fakeRecorder(ROOT, path.join(work, 'recorder'), { frame: framesDir, replay, width: IS_4K ? 3840 : 1920, height: IS_4K ? 2160 : 1080 });
 
 // ---------- 앱 ----------
 const launch = appCommand(ROOT, CDP_PORT);
 const app = spawn(launch.cmd, launch.args, {
   cwd: ROOT,
-  env: { ...process.env, CLIP_ASSIST_USER_DATA: userData },
+  env: { ...process.env, CLIP_ASSIST_USER_DATA: userData, CLIP_ASSIST_RECORDER_EXE: rec.exe },
 });
 children.push(app);
 app.on('exit', (code) => finish(false, `앱이 종료됨 (code ${code})`));
@@ -167,7 +154,7 @@ function withTimeout(p, what) {
 }
 
 const STATE_EXPR = `window.api.getState().then(s => ({
-  obs: s.obs, detector: s.detector, pending: s.pending,
+  recorder: s.recorder, detector: s.detector, pending: s.pending,
   clips: s.clips.map(c => ({ file: c.filePath, duration: c.duration, trimmed: c.trimmed, sourceDeleted: c.sourceDeleted, markers: c.markers, engagements: c.engagements }))
 }))`;
 
@@ -194,26 +181,22 @@ async function stage(name, timeoutMs, check) {
   }
 }
 
-const has = (ev) => obsEvents.find((e) => e.ev === ev);
+const has = (ev) => rec.events().find((e) => e.ev === ev);
 
-await stage('앱 시작 + OBS 연결 + 리플레이 버퍼', 40_000, (s) => s.obs.connected && s.obs.bufferActive && has('buffer_started'));
+await stage('앱 시작 + 녹화 프로그램 + 리플레이 버퍼', 40_000, (s) => s.recorder.connected && s.recorder.bufferActive && has('buffer_started'));
 await stage('감지기 실행 + 프레임 입력', 40_000, (s) =>
   s.detector.running && s.detector.last && has('screenshot')
-    ? `${s.detector.frameSize}, 프로필 ${s.detector.profile}, OBS 요청 ${has('screenshot').requested}`
+    ? `${s.detector.frameSize}, 프로필 ${s.detector.profile}, 화면 요청 ${has('screenshot').requested}`
     : null,
 );
 await stage('교전 감지 (배지 구간 종료 + 점수)', 70_000, (s) => {
   const p = s.pending.find((x) => x.engagements > 0);
   return p ? `저장 대기 중, ${Math.round((p.saveAt - Date.now()) / 1000)}초 후 저장` : null;
 });
-await stage('SaveReplayBuffer → ReplayBufferSaved', 50_000, () => (has('replay_saved_event') ? has('replay_saved_event').path : null));
+await stage('리플레이 저장 요청 → 저장 완료', 50_000, () => (has('replay_saved_event') ? has('replay_saved_event').path : null));
 const final = await stage('클립 등록 (트림 + 태그 + 원본 삭제)', 30_000, (s) => {
   const c = s.clips.find((x) => x.engagements?.length && x.sourceDeleted);
   return c ? path.basename(c.file) : null;
-});
-await stage('OBS 리먹스 복사본(.mp4)도 삭제', 30_000, () => {
-  const r = has('remux_done');
-  return r && !fs.existsSync(r.path) ? path.basename(r.path) : null;
 });
 
 // ---------- 결과 검증 ----------
@@ -233,7 +216,7 @@ if (fs.existsSync(has('replay_saved_event').path)) problems.push('원본 리플�
 
 // 캡처 크기 / 프로필
 const wantReq = '1920x1080';
-if (has('screenshot').requested !== wantReq) problems.push(`OBS 캡처 요청 ${has('screenshot').requested} (기대 ${wantReq})`);
+if (has('screenshot').requested !== wantReq) problems.push(`화면 요청 ${has('screenshot').requested} (기대 ${wantReq})`);
 if (!final.detector.profile?.startsWith(wantReq) || final.detector.profile.includes('추정')) problems.push(`프로필 ${final.detector.profile} (기대: ${wantReq} 실측)`);
 
 // 감지 기록

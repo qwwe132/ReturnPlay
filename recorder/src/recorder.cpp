@@ -523,6 +523,7 @@ void Recorder::release_pipeline()
 		slot.got_audio = false;
 	}
 	stop_black_probe();
+	drop_prev_capture(nullptr);
 	if (capture_) {
 		if (capture_active_ == "game") {
 			signal_handler_t *sh = obs_source_get_signal_handler(capture_);
@@ -1112,16 +1113,21 @@ bool Recorder::set_capture(const std::string &mode, const std::string &reason)
 		return false;
 	}
 
-	// 버퍼가 켜져 있어도 장면 안의 소스만 바꾸므로 녹화는 끊기지 않는다
+	// 버퍼가 켜져 있어도 장면 안의 소스만 바꾸므로 녹화는 끊기지 않는다.
+	// 옛 캡처는 바로 빼지 않고 새 캡처 위에 남겨 둔다: 창 캡처(WGC)는 첫 프레임까지 1초쯤, 게임 캡처는 후킹까지 걸려
+	// 그동안 화면이 검게 녹화됐다. 새 캡처는 밑에서 준비하고(가려져 있어도 장면에 보이는 상태라 캡처는 돈다),
+	// 화면을 내기 시작하면 tick 에서 옛 캡처를 뺀다. 위에 얹으면 후킹 직후 빈 첫 화면이 잠깐 보였다
+	drop_prev_capture(nullptr); // 아직 남아 있던 더 옛 캡처는 바로 뺀다
 	if (capture_) {
 		if (capture_active_ == "game") {
 			signal_handler_t *sh = obs_source_get_signal_handler(capture_);
 			signal_handler_disconnect(sh, "hooked", hooked_cb, this);
 			signal_handler_disconnect(sh, "unhooked", unhooked_cb, this);
 		}
-		if (capture_item_)
-			obs_sceneitem_remove(capture_item_);
-		obs_source_release(capture_);
+		prev_capture_ = capture_;
+		prev_item_ = capture_item_;
+		prev_since_ = std::chrono::steady_clock::now();
+		new_ready_ = false;
 	}
 	capture_ = src;
 	capture_active_ = mode;
@@ -1134,6 +1140,8 @@ bool Recorder::set_capture(const std::string &mode, const std::string &reason)
 	}
 
 	capture_item_ = obs_scene_add(scene_, capture_);
+	if (prev_item_)
+		obs_sceneitem_set_order(capture_item_, OBS_ORDER_MOVE_BOTTOM);
 	vec2 bounds;
 	vec2_set(&bounds, (float)base_w_, (float)base_h_);
 	obs_sceneitem_set_bounds_type(capture_item_, OBS_BOUNDS_SCALE_INNER);
@@ -1151,6 +1159,19 @@ bool Recorder::set_capture(const std::string &mode, const std::string &reason)
 	return true;
 }
 
+void Recorder::drop_prev_capture(const char *why)
+{
+	if (!prev_capture_)
+		return;
+	if (prev_item_)
+		obs_sceneitem_remove(prev_item_);
+	obs_source_release(prev_capture_);
+	prev_capture_ = nullptr;
+	prev_item_ = nullptr;
+	if (why)
+		blog(LOG_INFO, "[recorder] 이전 캡처 뺌 (%s)", why);
+}
+
 void Recorder::tick()
 {
 	if (!scene_ || !capture_)
@@ -1159,6 +1180,19 @@ void Recorder::tick()
 	if (now - last_tick_ < std::chrono::milliseconds(500))
 		return;
 	last_tick_ = now;
+
+	// 바꾼 캡처가 화면을 내기 시작하면(크기가 생기면) 0.5초 더 겹쳐 두었다가 옛 캡처를 뺀다. 5초 안에 안 되면 그냥 뺀다
+	if (prev_capture_) {
+		bool ready = obs_source_get_width(capture_) > 0 && obs_source_get_height(capture_) > 0;
+		if (ready && !new_ready_) {
+			new_ready_ = true;
+			ready_since_ = now;
+		}
+		if (new_ready_ && now - ready_since_ >= std::chrono::milliseconds(500))
+			drop_prev_capture("새 캡처 화면 나옴");
+		else if (now - prev_since_ >= std::chrono::seconds(5))
+			drop_prev_capture("새 캡처 5초 동안 화면 없음");
+	}
 
 	// 5초마다 마이크 다시 확인: "default" 면 윈도우 기본 장치가 바뀔 때 따라가고,
 	// 고른 장치를 뺐으면 기본 장치로 대신 녹음하다가 다시 꽂으면 돌아간다

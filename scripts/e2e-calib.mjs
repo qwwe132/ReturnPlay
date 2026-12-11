@@ -1,7 +1,7 @@
 // 배지 보정 E2E: 합성 녹화본 → 앱 보정 창에서 재생 + M 표시 → 분석(2fps 스캔) → 저장 → 감지기가 보정 기준 사용.
 //   node scripts/e2e-calib.mjs            (먼저 npm run build)
 // 임시 데이터 폴더(CLIP_ASSIST_USER_DATA)에서 실행하고, 단계마다 제한 시간이 있다.
-// OBS 는 연결하지 않는다 (없는 포트) — 보정은 OBS 없이 동작해야 한다.
+// 녹화 프로그램은 띄우지 않는다 (없는 경로) — 보정은 녹화 없이 동작해야 한다.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -62,7 +62,7 @@ T.make_video(Path(sys.argv[1]))`, video],
 if (gen.status !== 0) finish(false, `합성 녹화본 생성 실패: ${gen.stderr || gen.error}`);
 fs.writeFileSync(
   path.join(userData, 'store.json'),
-  JSON.stringify({ settings: { recorder: 'obs', obsUrl: 'ws://127.0.0.1:4499', obsPassword: '', detectEnabled: true, autoStartBuffer: false, autoGame: false }, clips: [] }),
+  JSON.stringify({ settings: { detectEnabled: true, autoStartBuffer: false, autoGame: false }, clips: [] }),
 );
 log(`합성 녹화본 준비 (${(fs.statSync(video).size / 1e6).toFixed(1)}MB)`);
 
@@ -70,7 +70,8 @@ log(`합성 녹화본 준비 (${(fs.statSync(video).size / 1e6).toFixed(1)}MB)`)
 const launch = appCommand(ROOT, CDP_PORT);
 const app = spawn(launch.cmd, launch.args, {
   cwd: ROOT,
-  env: { ...process.env, CLIP_ASSIST_USER_DATA: userData, CLIP_ASSIST_TEST_VIDEO: video },
+  // 녹화 프로그램은 없는 경로 → 실행 실패 (보정은 녹화 없이 동작해야 하고, 진짜 녹화 프로그램을 띄우면 안 됨)
+  env: { ...process.env, CLIP_ASSIST_USER_DATA: userData, CLIP_ASSIST_TEST_VIDEO: video, CLIP_ASSIST_RECORDER_EXE: path.join(work, 'no-recorder.exe') },
 });
 children.push(app);
 app.on('exit', (code) => finish(false, `앱이 종료됨 (code ${code})`));

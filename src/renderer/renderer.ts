@@ -14,7 +14,7 @@ import type {
   GameRecord,
   Notice,
   CaptureMode,
-  ObsStatus,
+  RecorderStatus,
   PendingCapture,
   RendererApi,
   RoiSet,
@@ -35,9 +35,6 @@ const api = window.api;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const el = {
-  setRecorder: $<HTMLSelectElement>('setRecorder'),
-  builtinBox: $('builtinBox'),
-  obsSection: $('obsSection'),
   setCapture: $<HTMLSelectElement>('setCapture'),
   setRecAdmin: $<HTMLInputElement>('setRecAdmin'),
   setBitrate: $<HTMLInputElement>('setBitrate'),
@@ -49,11 +46,7 @@ const el = {
   btnRecStart: $<HTMLButtonElement>('btnRecStart'),
   recStatusText: $('recStatusText'),
   recMeters: $('recMeters'),
-  obsUrl: $<HTMLInputElement>('obsUrl'),
-  obsPw: $<HTMLInputElement>('obsPw'),
-  btnConnect: $<HTMLButtonElement>('btnConnect'),
-  obsStatus: $('obsStatus'),
-  obsStatusText: $('obsStatusText'),
+  recStatus: $('recStatus'),
   btnBuffer: $<HTMLButtonElement>('btnBuffer'),
   bufferStatus: $('bufferStatus'),
   btnMark: $<HTMLButtonElement>('btnMark'),
@@ -148,9 +141,6 @@ const el = {
   autoStatus: $('autoStatus'),
   setAutoGame: $<HTMLInputElement>('setAutoGame'),
   setGame: $<HTMLInputElement>('setGame'),
-  setObsPath: $('setObsPath'),
-  btnObsPath: $<HTMLButtonElement>('btnObsPath'),
-  btnObsAuto: $<HTMLButtonElement>('btnObsAuto'),
   setLogin: $<HTMLInputElement>('setLogin'),
   setTelemetry: $<HTMLInputElement>('setTelemetry'),
   setStopBuffer: $<HTMLInputElement>('setStopBuffer'),
@@ -223,12 +213,12 @@ function chip(e: HTMLElement, cls: '' | 'ok' | 'warn' | 'err' | 'rec', text: str
   e.title = title;
 }
 
-// ---------- OBS / buffer ----------
+// ---------- 녹화 / 버퍼 ----------
 const CAPTURE_NAMES: Record<string, string> = { game: '게임 캡처', window: '창 캡처', monitor: '모니터 캡처' };
 const ENCODER_NAMES: Record<string, string> = { obs_nvenc_h264_tex: 'NVENC', h264_texture_amf: 'AMF', obs_qsv11_v2: 'QSV', obs_x264: 'x264 (CPU)' };
 const METER_NAMES: Record<string, string> = { game: '게임', other: '게임 외', mic: '마이크' };
 
-function builtinSummary(s: ObsStatus): string {
+function builtinSummary(s: RecorderStatus): string {
   if (!s.connected) return s.connecting ? '시작 중…' : (s.error ?? '꺼짐 (게임이 켜지면 자동 시작)');
   const parts = [s.capture ? `${CAPTURE_NAMES[s.capture.active] ?? s.capture.active}${s.capture.active === 'game' ? (s.capture.hooked ? ' (연결됨)' : ' (게임 기다리는 중)') : ''}` : ''];
   if (s.encoder) parts.push(ENCODER_NAMES[s.encoder] ?? s.encoder);
@@ -236,32 +226,23 @@ function builtinSummary(s: ObsStatus): string {
   return parts.filter(Boolean).join(' · ');
 }
 
-function renderObs(s: ObsStatus): void {
-  state.obs = s;
-  const builtin = s.backend === 'builtin';
-  if (builtin) {
-    if (s.connecting) chip(el.obsStatus, 'warn', '녹화 준비 중', '');
-    else if (s.connected) chip(el.obsStatus, 'ok', '내장 녹화', builtinSummary(s));
-    else chip(el.obsStatus, s.error ? 'err' : '', '내장 녹화', s.error ?? '꺼짐 — 게임이 켜지면 자동 시작');
-    el.recStatusText.textContent = builtinSummary(s);
-    el.recStatusText.style.color = s.error && !s.connected ? 'var(--err)' : '';
-    el.recStatusText.title = s.capture?.reason ? `캡처 방식: ${s.capture.reason}${s.micName ? `\n마이크: ${s.micName}` : ''}` : '';
-    el.btnRecStart.textContent = s.connected ? '녹화 프로그램 끄기' : '녹화 프로그램 시작';
-    el.btnRecStart.disabled = s.connecting;
-    el.recMeters.textContent =
-      s.connected && s.meters
-        ? '음량 ' +
-          Object.entries(s.meters)
-            .map(([k, m]) => `${METER_NAMES[k] ?? k} ${m.updates === 0 ? (k === 'game' ? '게임 없음' : '신호 없음') : m.peakDb <= -99 ? '무음' : `${Math.round(m.peakDb)}dB`}`)
-            .join(' · ')
-        : '';
-  } else if (s.connecting) chip(el.obsStatus, 'warn', 'OBS 연결 중', '');
-  else if (s.connected) chip(el.obsStatus, 'ok', 'OBS', `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}`);
-  else chip(el.obsStatus, s.error ? 'err' : '', 'OBS', s.error ?? '연결 안 됨 — 설정에서 연결');
-  el.obsStatusText.textContent = s.connecting ? '연결 중…' : s.connected ? `연결됨${s.obsVersion ? ` (OBS ${s.obsVersion})` : ''}` : (s.error ?? '연결 안 됨');
-  el.obsStatusText.style.color = s.error && !s.connected ? 'var(--err)' : '';
-  el.btnConnect.textContent = s.connected ? '연결 해제' : '연결';
-  el.btnConnect.disabled = s.connecting;
+function renderRecorder(s: RecorderStatus): void {
+  state.recorder = s;
+  if (s.connecting) chip(el.recStatus, 'warn', '녹화 준비 중', '');
+  else if (s.connected) chip(el.recStatus, 'ok', '내장 녹화', builtinSummary(s));
+  else chip(el.recStatus, s.error ? 'err' : '', '내장 녹화', s.error ?? '꺼짐 — 게임이 켜지면 자동 시작');
+  el.recStatusText.textContent = builtinSummary(s);
+  el.recStatusText.style.color = s.error && !s.connected ? 'var(--err)' : '';
+  el.recStatusText.title = s.capture?.reason ? `캡처 방식: ${s.capture.reason}${s.micName ? `\n마이크: ${s.micName}` : ''}` : '';
+  el.btnRecStart.textContent = s.connected ? '녹화 프로그램 끄기' : '녹화 프로그램 시작';
+  el.btnRecStart.disabled = s.connecting;
+  el.recMeters.textContent =
+    s.connected && s.meters
+      ? '음량 ' +
+        Object.entries(s.meters)
+          .map(([k, m]) => `${METER_NAMES[k] ?? k} ${m.updates === 0 ? (k === 'game' ? '게임 없음' : '신호 없음') : m.peakDb <= -99 ? '무음' : `${Math.round(m.peakDb)}dB`}`)
+          .join(' · ')
+      : '';
 
   el.btnBuffer.disabled = !s.connected;
   el.btnBuffer.textContent = s.bufferActive ? '리플레이 버퍼 정지' : '리플레이 버퍼 시작';
@@ -431,7 +412,7 @@ function nowAt(): number | null {
 }
 
 // ---------- 5초 / 1프레임 이동 ----------
-/** 재생 중 실제 프레임 간격을 재서 쓴다 (모르면 OBS 기본 60fps) */
+/** 재생 중 실제 프레임 간격을 재서 쓴다 (모르면 60fps) */
 let frameSec = 1 / 60;
 type FrameMeta = { mediaTime: number; presentedFrames: number };
 function watchFrames(): void {
@@ -979,7 +960,6 @@ async function renderStorageInfo(): Promise<void> {
 
 function renderSettings(): void {
   const s = state.settings;
-  el.setRecorder.value = s.recorder;
   el.setCapture.value = s.captureMode;
   el.setRecAdmin.checked = s.recorderAdmin;
   el.setBitrate.value = String(s.videoBitrateKbps);
@@ -987,7 +967,6 @@ function renderSettings(): void {
   el.setRecGame.checked = s.recordGame;
   el.setRecOther.checked = s.recordOther;
   el.setMicMono.checked = s.micMono;
-  showRecorderBoxes(s.recorder);
   el.setPre.value = String(s.preSeconds);
   el.setPost.value = String(s.postSeconds);
   el.setMax.value = String(s.maxClipSeconds);
@@ -1019,7 +998,6 @@ function renderSettings(): void {
   $('telemetryRow').hidden = !state.telemetry.available;
   $('feedbackRow').hidden = !state.telemetry.feedback;
   el.setStopBuffer.checked = s.stopBufferOnGameExit;
-  renderObsPath();
   el.setDir.textContent = s.outputDir;
   el.setDir.title = s.outputDir;
   el.hotkeyLabel.textContent = s.hotkey;
@@ -1027,29 +1005,9 @@ function renderSettings(): void {
   el.btnMark.title = state.hotkeyRegistered ? '지금 장면 저장 (전역 단축키)' : '전역 단축키 등록 실패';
 }
 
-function showRecorderBoxes(kind: string): void {
-  el.builtinBox.hidden = kind !== 'builtin';
-  el.obsSection.hidden = kind !== 'obs';
-}
-el.setRecorder.addEventListener('change', () => showRecorderBoxes(el.setRecorder.value));
-
-function renderObsPath(): void {
-  const found = state.auto.obsPath;
-  const configured = state.settings.obsPath;
-  el.setObsPath.textContent = configured
-    ? `${configured}${found ? '' : ' (파일 없음)'}`
-    : found
-      ? `자동: ${found}`
-      : '못 찾음 — "지정"으로 선택해 주세요';
-  el.setObsPath.title = el.setObsPath.textContent;
-  el.setObsPath.style.color = found ? '' : 'var(--err)';
-  el.btnObsAuto.disabled = !configured;
-}
-
 const AUTO_LABEL: Record<AutoStatus['phase'], [string, '' | 'ok' | 'warn' | 'err']> = {
   off: ['게임 감시 꺼짐', ''],
   waiting: ['게임 기다리는 중', ''],
-  launching: ['녹화 준비 중…', 'warn'],
   connecting: ['녹화 준비 중…', 'warn'],
   detecting: ['게임 중', 'ok'],
   finishing: ['클립 정리 중…', 'warn'],
@@ -1065,32 +1023,22 @@ function renderAuto(s: AutoStatus): void {
     s.phase === 'detecting'
       ? `${s.inMatch ? '판 진행 중' : '게임 켜짐 (판 대기)'}${state.dev && s.game ? ` (${s.game.replace(/\.exe$/i, '')})` : ''}`
       : text,
-    state.dev ? [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n') : (s.message ?? ''),
+    s.message ?? '',
   );
-  renderObsPath();
   renderDetector(state.detector);
 }
 
 // ---------- events ----------
-el.btnConnect.addEventListener('click', () =>
-  guard(async () => {
-    if (state.obs.connected) await api.disconnectObs();
-    else {
-      const s = await api.connectObs(el.obsUrl.value.trim(), el.obsPw.value);
-      if (s.error) toast({ level: 'error', message: s.error });
-    }
-  }),
-);
 el.btnRecStart.addEventListener('click', () =>
   guard(async () => {
-    if (state.obs.connected) await api.disconnectObs();
+    if (state.recorder.connected) await api.disconnectRecorder();
     else {
-      const s = await api.connectObs(el.obsUrl.value.trim(), el.obsPw.value);
+      const s = await api.connectRecorder();
       if (s.error) toast({ level: 'error', message: s.error });
     }
   }),
 );
-el.btnBuffer.addEventListener('click', () => guard(() => (state.obs.bufferActive ? api.stopBuffer() : api.startBuffer())));
+el.btnBuffer.addEventListener('click', () => guard(() => (state.recorder.bufferActive ? api.stopBuffer() : api.startBuffer())));
 el.btnMark.addEventListener('click', () => guard(() => api.mark()));
 el.btnPrevEng.addEventListener('click', () => stepEng(-1));
 el.btnNextEng.addEventListener('click', () => stepEng(1));
@@ -1408,18 +1356,6 @@ el.btnDir.addEventListener('click', () =>
     }
   }),
 );
-el.btnObsPath.addEventListener('click', () =>
-  guard(async () => {
-    if (await api.chooseObsPath()) state = await api.getState();
-    renderSettings();
-  }),
-);
-el.btnObsAuto.addEventListener('click', () =>
-  guard(async () => {
-    state = await api.updateSettings({ obsPath: '' });
-    renderSettings();
-  }),
-);
 el.btnSaveSettings.addEventListener('click', () =>
   guard(async () => {
     state = await api.updateSettings({
@@ -1450,7 +1386,6 @@ el.btnSaveSettings.addEventListener('click', () =>
       // 개발용 항목은 개발 버전에서만 바꾼다
       ...(state.dev
         ? {
-            recorder: el.setRecorder.value === 'obs' ? 'obs' : 'builtin',
             keepSourceReplay: el.setKeepSource.checked,
             minPvpScore: Number(el.setMinScore.value),
             gameProcess: el.setGame.value.trim(),
@@ -1706,7 +1641,7 @@ $('roiClose').addEventListener('click', () => {
   roi.modal.hidden = true;
 });
 roi.all.addEventListener('change', drawRoi);
-$('roiCapture').addEventListener('click', () => guard(async () => loadRoiFrame(await api.captureObsFrame())));
+$('roiCapture').addEventListener('click', () => guard(async () => loadRoiFrame(await api.captureFrame())));
 $('roiFile').addEventListener('click', () =>
   guard(async () => {
     const f = await api.openImageFile();
@@ -2048,7 +1983,7 @@ cal.video.addEventListener('error', () => {
   if (!calState.video) return;
   toast({
     level: 'error',
-    message: '이 녹화본을 재생할 수 없습니다 (mkv·HEVC 등). OBS 파일 → 녹화 리먹스로 mp4로 바꾸거나 H.264로 녹화하세요. 분석은 그대로 할 수 있습니다.',
+    message: '이 녹화본을 재생할 수 없습니다 (mkv·HEVC 등). mp4(H.264)로 바꿔서 여세요. 분석은 그대로 할 수 있습니다.',
   });
 });
 window.addEventListener('resize', () => !cal.modal.hidden && drawCalibGraph());
@@ -2231,7 +2166,7 @@ quitModal.addEventListener('keydown', (e) => {
   }
 });
 
-api.onObsStatus(renderObs);
+api.onRecorderStatus(renderRecorder);
 api.onDetector((s) => state && renderDetector(s));
 api.onAutoStatus((s) => state && renderAuto(s));
 api.onSettings((s) => {
@@ -2274,9 +2209,7 @@ void (async () => {
   $('brandName').textContent = APP_NAME;
   document.body.classList.toggle('dev', state.dev);
   fillIcons();
-  el.obsUrl.value = state.settings.obsUrl;
-  el.obsPw.value = state.settings.obsPassword;
-  renderObs(state.obs);
+  renderRecorder(state.recorder);
   renderPending(state.pending);
   renderSettings();
   renderDetector(state.detector);

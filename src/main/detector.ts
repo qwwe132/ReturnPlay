@@ -9,7 +9,7 @@ import type {
   EngagementTag,
   TemplateBuildResult,
 } from '../shared/types';
-import type { Recorder } from './recorder';
+import type { BuiltinRecorder } from './builtinRecorder';
 import { DETECT_CAPTURE, detectCaptureSize, detectorConfig } from './rois';
 
 interface Options {
@@ -24,10 +24,10 @@ const FRAME_TIMEOUT_MS = 10_000;
 const RESTART_DELAYS_MS = [1_000, 3_000, 10_000, 30_000];
 
 /**
- * Python 감지 사이드카(detector/main.py) 관리 + OBS 프레임 공급.
+ * Python 감지 사이드카(detector/main.py) 관리 + 녹화 화면 공급.
  *
- * OBS 연결·리플레이 버퍼·감지 설정이 모두 켜져 있을 때만 detectFps 로
- * GetSourceScreenshot 을 찍어 넘긴다. 한 번에 한 프레임만 보내고
+ * 녹화 프로그램·리플레이 버퍼·감지 설정이 모두 켜져 있을 때만 detectFps 로
+ * 화면을 한 장씩 찍어 넘긴다. 한 번에 한 프레임만 보내고
  * frame_done 을 받은 뒤 다음 프레임을 찍는다 (느리면 fps 가 자연히 떨어짐).
  *
  * 이벤트: 'status' (DetectorStatus), 'engagement' (EngagementTag), 'match' ({event, t, reason}), 'log' (string)
@@ -47,7 +47,7 @@ export class Detector extends EventEmitter {
   status: DetectorStatus = { running: false, feeding: false, fps: 0, countersAvailable: false };
 
   constructor(
-    private readonly obs: Recorder,
+    private readonly recorder: BuiltinRecorder,
     private readonly opts: Options,
   ) {
     super();
@@ -166,7 +166,7 @@ export class Detector extends EventEmitter {
   private request(msg: object, replyType: string, timeoutMs = 10_000): Promise<any> {
     if (!this.proc) return Promise.reject(new Error('감지 프로세스가 실행 중이 아닙니다'));
     if (!this.configuredFor && (msg as { type: string }).type !== 'config') {
-      return Promise.reject(new Error('감지기가 아직 설정되지 않았습니다 (OBS 연결 후 잠시 기다려 주세요)'));
+      return Promise.reject(new Error('감지기가 아직 설정되지 않았습니다 (녹화가 시작된 뒤 잠시 기다려 주세요)'));
     }
     return new Promise((resolve, reject) => {
       const w: Waiter = {
@@ -264,10 +264,10 @@ export class Detector extends EventEmitter {
   // ---------- 프레임 공급 ----------
   private async tick(): Promise<void> {
     const s = this.opts.settings();
-    const feeding = !!this.proc && this.status.running && s.detectEnabled && this.obs.status.connected && this.obs.status.bufferActive;
+    const feeding = !!this.proc && this.status.running && s.detectEnabled && this.recorder.status.connected && this.recorder.status.bufferActive;
     if (feeding !== this.status.feeding) {
       this.setStatus({ ...this.status, feeding, fps: feeding ? this.status.fps : 0 });
-      if (!feeding) this.configuredFor = this.obs.status.connected ? this.configuredFor : null;
+      if (!feeding) this.configuredFor = this.recorder.status.connected ? this.configuredFor : null;
     }
     if (!feeding || this.inFlight) return;
     const now = Date.now();
@@ -278,7 +278,7 @@ export class Detector extends EventEmitter {
     try {
       if (!this.configuredFor) await this.configure();
       const t = Date.now();
-      const { dataUrl, gameMinimized } = await this.obs.captureProgram(DETECT_CAPTURE.format, DETECT_CAPTURE.quality, this.captureSize ?? undefined);
+      const { dataUrl, gameMinimized } = await this.recorder.captureProgram(DETECT_CAPTURE.format, DETECT_CAPTURE.quality, this.captureSize ?? undefined);
       if (!this.proc) {
         this.inFlight = false;
         return;
@@ -304,7 +304,7 @@ export class Detector extends EventEmitter {
   }
 
   private async configure(): Promise<void> {
-    const base = await this.obs.baseSize();
+    const base = await this.recorder.baseSize();
     const { width, height } = detectCaptureSize(base);
     const cfg = detectorConfig(width, height);
     const key = `${width}x${height}`;

@@ -1,5 +1,3 @@
-/** 녹화 방식: builtin = 앱에 든 녹화 프로그램(OBS 설치 필요 없음), obs = 사용자 OBS 에 obs-websocket 으로 연결 */
-export type RecorderKind = 'builtin' | 'obs';
 /** 내장 녹화의 화면 캡처 방식 (auto = 게임 캡처 → 창 캡처 → 모니터 캡처 자동 전환) */
 export type CaptureMode = 'auto' | 'game' | 'window' | 'monitor';
 
@@ -14,7 +12,6 @@ export interface MicDevice {
 }
 
 export interface Settings {
-  recorder: RecorderKind;
   captureMode: CaptureMode;
   /** 내장 녹화 프로그램을 관리자 권한으로 실행 (관리자 권한으로 도는 게임을 캡처하려면 필요, 작업 스케줄러 사용).
    *  기본 끔 — 게임이 관리자 권한이라 녹화가 안 되면 앱이 안내한다 */
@@ -30,25 +27,23 @@ export interface Settings {
   micMono: boolean;
   /** 내장 녹화 마이크 장치: 'default' = 윈도우 기본 장치(바뀌면 따라감), 아니면 WASAPI 장치 id (빠져 있으면 기본 장치로 대신) */
   micDevice: string;
-  obsUrl: string;
-  obsPassword: string;
   /** 마커 이전 구간 (초) */
   preSeconds: number;
   /** 마커 이후 구간 (초) */
   postSeconds: number;
-  /** 연속 마커 병합 시 클립 최대 길이 (초). OBS 리플레이 버퍼 길이 이하여야 함 */
+  /** 연속 마커 병합 시 클립 최대 길이 (초). 리플레이 버퍼는 이보다 30초 길게 잡음 */
   maxClipSeconds: number;
   hotkey: string;
   outputDir: string;
   /** 클립 내보내기 때 마지막으로 고른 폴더 (다음 저장 대화 상자의 시작 위치) */
   lastExportDir?: string;
-  /** OBS 연결 시 리플레이 버퍼 자동 시작 */
+  /** 녹화 프로그램이 켜지면 리플레이 버퍼 자동 시작 */
   autoStartBuffer: boolean;
-  /** 트림 성공 후에도 OBS 원본 리플레이 파일을 남길지 (기본: false = 삭제) */
+  /** 트림 성공 후에도 원본 리플레이 파일을 남길지 (기본: false = 삭제) */
   keepSourceReplay: boolean;
   /** 실시간 교전 감지 사용 */
   detectEnabled: boolean;
-  /** 감지용 OBS 캡처 초당 프레임 */
+  /** 감지용 화면 캡처 초당 프레임 */
   detectFps: number;
   /** 이 PvP 점수 미만인 교전은 클립으로 저장하지 않음 (0 = 전부 저장, 개발판 설정) */
   minPvpScore: number;
@@ -62,14 +57,12 @@ export interface Settings {
   launchAtLogin: boolean;
   /** 오류 기록 익명 전송 동의: 'unset' = 아직 안 물어봄(첫 실행 때 물어봄), 'on' 보냄, 'off' 안 보냄 */
   telemetry: 'unset' | 'on' | 'off';
-  /** 게임이 켜지면 OBS 실행·연결·감지 시작, 꺼지면 감지 중지 + 클립 알림 */
+  /** 게임이 켜지면 녹화 프로그램 실행·감지 시작, 꺼지면 감지 중지 + 클립 알림 */
   autoGame: boolean;
   /** 게임이 꺼지면 앱이 켠 리플레이 버퍼를 끈다 (클립 저장이 끝난 뒤) */
   stopBufferOnGameExit: boolean;
   /** 감시할 게임 프로세스 이름 (쉼표로 여러 개) */
   gameProcess: string;
-  /** OBS 실행 파일 (비우면 자동으로 찾음) */
-  obsPath: string;
   /** 사냥/불확실(PvP 0점·마커 없음) 클립을 최근 N개만 남기고 휴지통으로 (0 = 끔) */
   uncertainKeepCount: number;
   /** 사냥/불확실 클립을 N일 지나면 휴지통으로 (0 = 끔) */
@@ -118,15 +111,13 @@ export interface GameRecord {
   portrait?: string;
 }
 
-export type AutoPhase = 'off' | 'waiting' | 'launching' | 'connecting' | 'detecting' | 'finishing' | 'error';
+export type AutoPhase = 'off' | 'waiting' | 'connecting' | 'detecting' | 'finishing' | 'error';
 
 /** 게임 감시 자동 세션 상태 */
 export interface AutoStatus {
   phase: AutoPhase;
   /** 실행 중인 게임 프로세스 */
   game: string | null;
-  /** 자동으로 찾은(또는 지정한) OBS 실행 파일. 못 찾으면 null */
-  obsPath: string | null;
   /** 화면 기준으로 판이 진행 중인지 */
   inMatch?: boolean;
   message?: string;
@@ -172,7 +163,7 @@ export interface EngagementTag {
 
 export interface DetectorStatus {
   running: boolean;
-  /** 프레임을 실제로 넣고 있는지 (OBS 연결 + 버퍼 + 감지 켜짐) */
+  /** 프레임을 실제로 넣고 있는지 (녹화 프로그램 + 버퍼 + 감지 켜짐) */
   feeding: boolean;
   /** 게임 창이 최소화돼(전체화면 알트탭) 화면 판정을 쉬는 중 */
   idle?: boolean;
@@ -219,7 +210,7 @@ export interface TemplateBuildResult {
 export interface Clip {
   id: string;
   filePath: string;
-  /** OBS가 저장한 원본 리플레이 파일 */
+  /** 녹화 프로그램이 저장한 원본 리플레이 파일 */
   sourcePath: string;
   /** 클립 첫 프레임의 실제 시각 (epoch ms, 추정) */
   startAt: number;
@@ -284,14 +275,14 @@ export interface ClipView extends Clip {
   size: number;
 }
 
-export interface ObsStatus {
+/** 내장 녹화 프로그램(recorder/) 상태 */
+export interface RecorderStatus {
   connected: boolean;
   connecting: boolean;
   bufferActive: boolean;
-  obsVersion?: string;
+  /** 예: "내장 (libobs 33.0.3)" */
+  version?: string;
   error?: string;
-  /** 지금 쓰는 녹화 방식 */
-  backend?: RecorderKind;
   /** 내장 녹화: 관리자 권한으로 도는지 */
   elevated?: boolean;
   /** 내장 녹화: 영상 인코더 (obs_nvenc_h264_tex 등) */
@@ -322,7 +313,7 @@ export interface PendingCapture {
 
 export interface AppState {
   settings: Settings;
-  obs: ObsStatus;
+  recorder: RecorderStatus;
   clips: ClipView[];
   pending: PendingCapture[];
   hotkeyRegistered: boolean;
@@ -355,7 +346,7 @@ export interface RoiSet {
 
 export interface FrameImage {
   dataUrl: string;
-  /** 어디서 왔는지 (OBS 장면 이름 또는 파일명) */
+  /** 어디서 왔는지 (캡처 방식 또는 파일명) */
   label: string;
 }
 
@@ -418,7 +409,6 @@ export interface BadgeCalibStatus {
 }
 
 export interface RendererApi {
-  chooseObsPath(): Promise<string | null>;
   onAutoStatus(cb: (s: AutoStatus) => void): () => void;
   onSettings(cb: (s: Settings) => void): () => void;
   onGames(cb: (g: GameRecord[]) => void): () => void;
@@ -430,13 +420,13 @@ export interface RendererApi {
   calibReset(): Promise<BadgeCalibStatus>;
   calibCancel(): Promise<void>;
   onCalibProgress(cb: (p: CalibProgress) => void): () => void;
-  captureObsFrame(): Promise<FrameImage>;
+  captureFrame(): Promise<FrameImage>;
   openImageFile(): Promise<FrameImage | null>;
   getRois(width: number, height: number): Promise<RoiSet>;
   saveRoiCheck(overlayPng: string, rawPng: string): Promise<string>;
   getState(): Promise<AppState>;
-  connectObs(url: string, password: string): Promise<ObsStatus>;
-  disconnectObs(): Promise<void>;
+  connectRecorder(): Promise<RecorderStatus>;
+  disconnectRecorder(): Promise<void>;
   startBuffer(): Promise<void>;
   stopBuffer(): Promise<void>;
   mark(): Promise<void>;
@@ -455,7 +445,7 @@ export interface RendererApi {
   feedbackReport(): Promise<FeedbackReportResult>;
   /** 판의 실험체 이름을 직접 정함 (번호가 있는 판이면 그 번호의 이름으로도 기억) */
   setGameCharacter(gameId: string, name: string): Promise<void>;
-  onObsStatus(cb: (s: ObsStatus) => void): () => void;
+  onRecorderStatus(cb: (s: RecorderStatus) => void): () => void;
   onPending(cb: (p: PendingCapture[]) => void): () => void;
   onClips(cb: (c: ClipView[]) => void): () => void;
   onNotice(cb: (n: Notice) => void): () => void;
@@ -478,7 +468,7 @@ export interface RendererApi {
 /** main → renderer 이벤트 채널 */
 export const Events = {
   detector: 'evt:detector',
-  obsStatus: 'evt:obs-status',
+  recorderStatus: 'evt:recorder-status',
   pending: 'evt:pending',
   clips: 'evt:clips',
   notice: 'evt:notice',
@@ -497,9 +487,8 @@ export const Invoke = {
   hideToTray: 'app:hide-to-tray',
   reportError: 'app:report-error',
   openFeedback: 'app:open-feedback',
-  chooseObsPath: 'settings:choose-obs',
-  connectObs: 'obs:connect',
-  disconnectObs: 'obs:disconnect',
+  connectRecorder: 'recorder:connect',
+  disconnectRecorder: 'recorder:disconnect',
   startBuffer: 'buffer:start',
   stopBuffer: 'buffer:stop',
   mark: 'clip:mark',
@@ -515,7 +504,7 @@ export const Invoke = {
   deleteClipsPermanently: 'clip:delete-permanent',
   feedbackReport: 'feedback:report',
   setGameCharacter: 'game:set-character',
-  captureObsFrame: 'roi:capture-obs',
+  captureFrame: 'roi:capture',
   openImageFile: 'roi:open-image',
   getRois: 'roi:get',
   saveRoiCheck: 'roi:save',

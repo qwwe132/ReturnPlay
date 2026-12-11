@@ -4,13 +4,12 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { ObsStatus, Settings } from '../shared/types';
+import type { RecorderStatus, Settings } from '../shared/types';
 import { helperArgs, pipeName, TaskElevation } from './elevation';
-import type { SavedReplay } from './obs';
 import { parseNames } from './processWatch';
 
 interface Options {
-  /** returnplay-recorder.exe 경로 */
+  /** returnplay-recorder.exe 경로 (테스트는 가짜 헬퍼, scripts/fake-recorder.mjs) */
   helperExe: () => string;
   settings: () => Settings;
   /** 헬퍼가 리플레이 원본을 저장할 폴더 (클립으로 자른 뒤 지움) */
@@ -35,15 +34,14 @@ const CAPTURE_LABEL: Record<string, string> = { game: '게임 캡처', window: '
 
 /**
  * 내장 녹화 — libobs 를 넣은 별도 프로그램(recorder/, returnplay-recorder.exe)을 띄우고 조종한다.
- * ObsController 와 같은 모양(status, startBuffer, saveReplay, captureProgram …)이라 Recorder 가 둘 중 하나를 쓴다.
  *
  * 통신: 앱이 이름 있는 파이프 두 개(-in: 앱→헬퍼, -out: 헬퍼→앱)를 만들고 헬퍼가 붙는다. 한 줄 JSON.
  * 관리자 실행(설정 recorderAdmin)이면 작업 스케줄러로 띄운다 (elevation.ts).
  *
- * 이벤트: 'status' (ObsStatus), 'buffer-stopped', 'notice' ({level, message})
+ * 이벤트: 'status' (RecorderStatus), 'buffer-stopped', 'notice' ({level, message})
  */
 export class BuiltinRecorder extends EventEmitter {
-  status: ObsStatus = { connected: false, connecting: false, bufferActive: false, backend: 'builtin' };
+  status: RecorderStatus = { connected: false, connecting: false, bufferActive: false };
   bufferStartedByApp = false;
 
   private readonly elevation: TaskElevation;
@@ -53,7 +51,7 @@ export class BuiltinRecorder extends EventEmitter {
   private nextId = 1;
   private waiters = new Map<number, Waiter>();
   private eventWaiters: { name: string; resolve: (m: HelperMsg) => void }[] = [];
-  private connecting: Promise<ObsStatus> | null = null;
+  private connecting: Promise<RecorderStatus> | null = null;
   private closing = false;
   private base = { width: 1920, height: 1080 };
   private lastMeterEmit = 0;
@@ -71,15 +69,15 @@ export class BuiltinRecorder extends EventEmitter {
   // ---------- 연결 ----------
 
   /** 헬퍼를 띄우고 연결·설정까지 */
-  connect(): Promise<ObsStatus> {
+  connect(): Promise<RecorderStatus> {
     if (this.status.connected) return Promise.resolve(this.status);
     if (!this.connecting) this.connecting = this.doConnect().finally(() => (this.connecting = null));
     return this.connecting;
   }
 
-  private async doConnect(): Promise<ObsStatus> {
+  private async doConnect(): Promise<RecorderStatus> {
     this.closing = false;
-    this.setStatus({ connected: false, connecting: true, bufferActive: false, backend: 'builtin' });
+    this.setStatus({ connected: false, connecting: true, bufferActive: false });
     try {
       const exe = this.opts.helperExe();
       if (!fs.existsSync(exe)) throw new Error(`녹화 프로그램을 찾지 못했습니다: ${exe}`);
@@ -119,12 +117,12 @@ export class BuiltinRecorder extends EventEmitter {
         connected: true,
         connecting: false,
         error: undefined,
-        obsVersion: `내장 (libobs ${String(r.obs_version ?? '')})`,
+        version: `내장 (libobs ${String(r.obs_version ?? '')})`,
         elevated: !!r.elevated,
       });
     } catch (e) {
       this.teardown();
-      this.setStatus({ connected: false, connecting: false, bufferActive: false, backend: 'builtin', error: (e as Error).message });
+      this.setStatus({ connected: false, connecting: false, bufferActive: false, error: (e as Error).message });
     }
     return this.status;
   }
@@ -176,7 +174,7 @@ export class BuiltinRecorder extends EventEmitter {
     this.rejectAll(new Error('녹화 프로그램을 껐습니다'));
     this.bufferStartedByApp = false;
     const wasActive = this.status.bufferActive;
-    this.setStatus({ connected: false, connecting: false, bufferActive: false, backend: 'builtin' });
+    this.setStatus({ connected: false, connecting: false, bufferActive: false });
     if (wasActive) this.emit('buffer-stopped');
   }
 
@@ -188,7 +186,7 @@ export class BuiltinRecorder extends EventEmitter {
     this.rejectAll(new Error('녹화 프로그램이 종료되었습니다'));
     this.bufferStartedByApp = false;
     if (this.closing) return;
-    this.setStatus({ connected: false, connecting: false, bufferActive: false, backend: 'builtin', error: '녹화 프로그램이 예기치 않게 종료되었습니다' });
+    this.setStatus({ connected: false, connecting: false, bufferActive: false, error: '녹화 프로그램이 예기치 않게 종료되었습니다' });
     if (wasActive) this.emit('buffer-stopped');
     // 녹화 중에 죽었으면 다시 띄운다 (1분에 3번까지)
     const now = Date.now();
@@ -231,7 +229,7 @@ export class BuiltinRecorder extends EventEmitter {
     await this.request('configure', { config: this.helperConfig() }).catch((e) => this.notice('error', `녹화 설정 반영 실패: ${(e as Error).message}`));
   }
 
-  // ---------- ObsController 와 같은 동작 ----------
+  // ---------- 녹화 ----------
 
   async startBuffer(byApp = true): Promise<void> {
     if (this.status.bufferActive) return;
@@ -273,9 +271,10 @@ export class BuiltinRecorder extends EventEmitter {
     };
   }
 
-  async saveReplay(): Promise<SavedReplay> {
+  /** 리플레이 버퍼 저장 — 저장이 끝난 원본 파일 경로 */
+  async saveReplay(): Promise<string> {
     const r = await this.request('save', {}, SAVE_TIMEOUT_MS);
-    return { path: path.normalize(String(r.path)), fromEvent: true };
+    return path.normalize(String(r.path));
   }
 
   // ---------- 통신 ----------
@@ -383,7 +382,7 @@ export class BuiltinRecorder extends EventEmitter {
 
   private onMeters(msg: HelperMsg): void {
     const sources = (msg.sources ?? {}) as Record<string, { peak_db?: number; updates?: number }>;
-    const meters: NonNullable<ObsStatus['meters']> = {};
+    const meters: NonNullable<RecorderStatus['meters']> = {};
     for (const [k, v] of Object.entries(sources)) meters[k] = { peakDb: Number(v.peak_db ?? -100), updates: Number(v.updates ?? 0) };
     this.status = { ...this.status, meters };
     const now = Date.now();
@@ -421,7 +420,7 @@ export class BuiltinRecorder extends EventEmitter {
     this.emit('notice', { level, message });
   }
 
-  private setStatus(s: ObsStatus): void {
+  private setStatus(s: RecorderStatus): void {
     this.status = s;
     this.emit('status', s);
   }
