@@ -46,6 +46,7 @@ function defaultSettings(): Settings {
     storageLimitGB: 0,
     clipKeepDays: 0,
     lowSpaceWarnGB: 50,
+    checkUpdates: true,
   };
 }
 

@@ -73,6 +73,12 @@ export interface Settings {
   clipKeepDays: number;
   /** 저장 드라이브 남은 공간이 이보다 적으면 판 끝에 경고 (GB, 0 = 끔) */
   lowSpaceWarnGB: number;
+  /** 새 버전 확인: GitHub 릴리스 목록을 앱 시작 뒤·6시간마다 확인해 알려 줌 (끄면 확인 자체를 안 함) */
+  checkUpdates: boolean;
+  /** 새 버전 배너에서 [나중에] 를 누른 버전 — 이 버전은 다시 안 띄움 (더 새 버전은 띄움) */
+  dismissedUpdate?: string;
+  /** 윈도우 알림을 이미 보낸 버전 (같은 버전은 한 번만) */
+  notifiedUpdate?: string;
   /** 실험체 번호별로 사용자가 정한 이름 (표에 없거나 틀린 번호) — 키는 번호 문자열 */
   characterNames?: Record<string, string>;
 }
@@ -324,6 +330,14 @@ export interface AppState {
   dev: boolean;
   /** 오류 보고를 쓸 수 있는 실행인지(설치본·테스트 아님), 피드백 폼이 있는지 */
   telemetry: { available: boolean; feedback: boolean };
+  /** 새 버전이 있으면 그 버전과 릴리스 페이지 (없거나 [나중에] 누른 버전이면 null) */
+  update: UpdateNotice | null;
+}
+
+/** 새 버전 알림 배너 */
+export interface UpdateNotice {
+  version: string;
+  url: string;
 }
 
 export type NoticeLevel = 'info' | 'success' | 'error';
@@ -459,6 +473,12 @@ export interface RendererApi {
   reportError(e: { message: string; stack?: string; kind: 'error' | 'rejection' }): Promise<void>;
   /** 피드백 폼을 브라우저로 엶 */
   openFeedback(): Promise<void>;
+  /** 새 버전 배너가 바뀜 (null = 숨김) */
+  onUpdate(cb: (u: UpdateNotice | null) => void): () => void;
+  /** [받기]: 그 릴리스 페이지를 기본 브라우저로 */
+  openUpdate(): Promise<void>;
+  /** [나중에]: 이 버전은 다시 안 띄움 */
+  dismissUpdate(): Promise<void>;
   onDetector(cb: (s: DetectorStatus) => void): () => void;
   digitCollection(): Promise<DigitCollection>;
   buildDigitTemplates(labels: Record<number, number | null>): Promise<TemplateBuildResult>;
@@ -478,6 +498,7 @@ export const Events = {
   settings: 'evt:settings',
   games: 'evt:games',
   confirmQuit: 'evt:confirm-quit',
+  update: 'evt:update',
 } as const;
 
 /** renderer → main invoke 채널 */
@@ -487,6 +508,8 @@ export const Invoke = {
   hideToTray: 'app:hide-to-tray',
   reportError: 'app:report-error',
   openFeedback: 'app:open-feedback',
+  openUpdate: 'update:open',
+  dismissUpdate: 'update:dismiss',
   connectRecorder: 'recorder:connect',
   disconnectRecorder: 'recorder:disconnect',
   startBuffer: 'buffer:start',

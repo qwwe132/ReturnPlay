@@ -89,6 +89,7 @@ npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
 npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) + 판정 리포트 (feedbackReport.ts) 단위 테스트
 npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 제목 (characters.ts) 단위 테스트
 npm run test:portrait   # 판 카드 실험체 얼굴 자르기 (portrait.ts)
+npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 (updateCheck.ts). 개발판에서 배너를 보려면 CLIP_ASSIST_FAKE_VERSION=0.3.0 으로 실행 (공개 릴리스가 없으면 CLIP_ASSIST_RELEASES_URL 로 가짜 목록 주소를 줌, 둘 다 개발판에서만)
 npm run test:e2e        # 가짜 녹화 프로그램 + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
 node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
