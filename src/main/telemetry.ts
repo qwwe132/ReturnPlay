@@ -3,7 +3,10 @@
 // - 사용자가 동의(설정 telemetry === 'on')했을 때만 전송 단계에서 내보냄. 동의 전·거절이면 아무것도 안 나감
 // - 보내기 전에 사용자 폴더 경로·윈도우 사용자 이름·컴퓨터 이름을 지움. 메모리 덤프(minidump)·화면은 보내지 않음
 import { app } from 'electron';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
+import { makeSession, updateSession, type SessionContext } from '@sentry/core';
 import * as Sentry from '@sentry/electron/main';
 
 /** 받기 전용 공개 키 (소스에 공개돼도 괜찮음 — Sentry 프로젝트에서 요청 한도·Spike Protection 켜 둠) */
@@ -21,6 +24,8 @@ let enabled = false;
 let consent: () => boolean = () => false;
 let reports = 0;
 const sameCount = new Map<string, number>();
+/** 지난 실행이 끝맺지 못한 세션 (initTelemetry 가 Sentry 를 켜기 전에 읽어 둠) */
+let previousSession: SessionContext | null = null;
 
 /**
  * 이 실행에서 오류 보고를 쓸 수 있는지 (설치본이고 테스트가 아님) — 동의 창·설정 항목을 보일지.
@@ -43,6 +48,8 @@ export function initTelemetry(opts: { active: boolean; allowed: () => boolean })
   if (!opts.active) return;
   consent = opts.allowed;
   enabled = true;
+  // Sentry 가 켜지면서 이번 실행의 세션으로 덮어쓰기 전에 읽는다
+  previousSession = readPreviousSession();
   Sentry.init({
     dsn: SENTRY_DSN,
     release: `returnplay@${app.getVersion()}`,
@@ -60,6 +67,33 @@ export function initTelemetry(opts: { active: boolean; allowed: () => boolean })
     beforeSend: (event) => scrubEvent(event),
     beforeBreadcrumb: (crumb) => scrubValue(crumb),
   });
+}
+
+/**
+ * Sentry 는 실행 중인 세션을 sentry/session.json 에 1분마다 저장하고, 트레이 "종료"처럼 정상으로 끝나면 보낸 뒤 지운다.
+ * 파일이 남아 있으면 지난 실행은 그렇게 끝나지 못한 것: 'ok' = 멈춤·강제 종료, 'exited' = Windows 종료·로그오프·app.exit.
+ * 이걸 다음 실행 때 보내는 일은 Sentry 에선 메모리 덤프 기능이 하는데, 그 기능을 뺐으므로(DROPPED_INTEGRATIONS) 직접 한다
+ */
+function readPreviousSession(): SessionContext | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'sentry', 'session.json'), 'utf8')) as SessionContext;
+    return raw && (raw.status === 'ok' || raw.status === 'exited') ? raw : null;
+  } catch {
+    return null; // 지난 실행이 정상으로 끝남(파일 없음) 또는 읽을 수 없음
+  }
+}
+
+/** 지난 실행의 세션을 보낸다 — 설정을 불러와 동의 여부를 알 수 있게 된 뒤 한 번 부름 */
+export function sendPreviousSession(): void {
+  const prev = previousSession;
+  previousSession = null;
+  const client = Sentry.getClient();
+  if (!enabled || !prev || !client || !consent()) return;
+  const session = makeSession(prev);
+  // 끝난 시각은 마지막으로 저장된 시각 (지금으로 두면 꺼져 있던 시간까지 실행 시간에 들어감)
+  if (prev.status === 'ok') updateSession(session, { status: 'abnormal', errors: session.errors + 1, timestamp: prev.timestamp });
+  else updateSession(session, { timestamp: prev.timestamp });
+  client.sendSession(session);
 }
 
 /** 오류 하나 보고 (동의 안 했으면 전송 단계에서 버려짐) */

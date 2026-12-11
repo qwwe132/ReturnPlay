@@ -18,7 +18,7 @@ import { buildFeedbackReport } from './feedbackReport';
 import { characterFor, GameLogTail, lobbyReturnAfter, readGameLog, type LogEvent } from './gameLog';
 import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
-import { feedbackUrl, flushTelemetry, initTelemetry, reportProblem, reportRendererError, telemetryAvailable } from './telemetry';
+import { feedbackUrl, flushTelemetry, initTelemetry, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
@@ -34,12 +34,13 @@ const IS_TEST = !!process.env.CLIP_ASSIST_USER_DATA;
 /** 개발용 메뉴(배지 보정·숫자 본보기·ROI 확인·Python 경로 등)는 개발 실행이나 --dev 일 때만 */
 const DEV = !app.isPackaged || process.argv.includes('--dev');
 
-// 베타 오류 보고 — 설치본에서만, 사용자가 동의했을 때만 실제로 보냄 (app ready 전에 켜야 함)
-initTelemetry({ active: app.isPackaged && !IS_TEST, allowed: () => store?.settings.telemetry === 'on' });
-
 /** 이미 켜져 있으면 그쪽 창을 띄우고(second-instance) 이 프로세스는 바로 끝낸다 */
 const GOT_LOCK = app.requestSingleInstanceLock();
 if (!GOT_LOCK) app.exit(0);
+
+// 베타 오류 보고 — 설치본에서만, 사용자가 동의했을 때만 실제로 보냄 (app ready 전에 켜야 함)
+// 곧 끝날 두 번째 실행은 켜지 않는다: 켜면 실행 중인 앱의 세션 기록(sentry/session.json)을 덮어씀
+initTelemetry({ active: GOT_LOCK && app.isPackaged && !IS_TEST, allowed: () => store?.settings.telemetry === 'on' });
 
 let win: BrowserWindow | null = null;
 let store: Store;
@@ -838,6 +839,8 @@ app.on('second-instance', () => showWindow());
 app.whenReady().then(() => {
   app.setAppUserModelId(APP_ID);
   store = new Store();
+  // 동의 여부를 이제 알 수 있으므로, 지난 실행이 남긴 세션(강제 종료·Windows 종료)을 보냄
+  sendPreviousSession();
   // 원본 리플레이 유지는 개발용(화면에서 숨김) — 설치본에서 켜져 있으면 보이지 않는 곳에 원본이 쌓이므로 끈다
   if (!DEV && !IS_TEST && store.settings.keepSourceReplay) store.updateSettings({ keepSourceReplay: false });
   recorder = new BuiltinRecorder({
