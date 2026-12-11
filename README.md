@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/readme/banner.svg" alt="ReturnPlay — 이터널 리턴에서 싸운 장면만 골라 자동으로 남겨 주는 녹화 앱" width="100%">
+<img src="docs/readme/banner.svg" alt="ReturnPlay — 이터널 리턴에서 교전 장면만 골라 자동으로 남겨 주는 녹화 앱" width="100%">
 
 <br><br>
 
