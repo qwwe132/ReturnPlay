@@ -41,7 +41,8 @@ const el = {
   setRecAdmin: $<HTMLInputElement>('setRecAdmin'),
   setBitrate: $<HTMLInputElement>('setBitrate'),
   setRecMic: $<HTMLInputElement>('setRecMic'),
-  setRecDiscord: $<HTMLInputElement>('setRecDiscord'),
+  setRecGame: $<HTMLInputElement>('setRecGame'),
+  setRecOther: $<HTMLInputElement>('setRecOther'),
   setMicMono: $<HTMLInputElement>('setMicMono'),
   btnRecStart: $<HTMLButtonElement>('btnRecStart'),
   recStatusText: $('recStatusText'),
@@ -132,6 +133,7 @@ const el = {
   setHotkey: $<HTMLInputElement>('setHotkey'),
   setAuto: $<HTMLInputElement>('setAuto'),
   setKeepSource: $<HTMLInputElement>('setKeepSource'),
+  setSaveUncertain: $<HTMLInputElement>('setSaveUncertain'),
   setKeepCount: $<HTMLInputElement>('setKeepCount'),
   setKeepDays: $<HTMLInputElement>('setKeepDays'),
   setFrameStep: $<HTMLInputElement>('setFrameStep'),
@@ -212,7 +214,8 @@ async function guard(fn: () => Promise<unknown>): Promise<void> {
 }
 
 function chip(e: HTMLElement, cls: '' | 'ok' | 'warn' | 'err' | 'rec', text: string, title = ''): void {
-  e.className = `dot-chip${cls ? ` ${cls}` : ''}`;
+  // data-dev 칩(녹화 프로그램·감지 상태)은 설치본에서 오류일 때만 보인다
+  e.className = `dot-chip${cls ? ` ${cls}` : ''}${e.dataset.dev !== undefined && cls !== 'err' ? ' dev-only' : ''}`;
   e.textContent = text;
   e.title = title;
 }
@@ -220,7 +223,7 @@ function chip(e: HTMLElement, cls: '' | 'ok' | 'warn' | 'err' | 'rec', text: str
 // ---------- OBS / buffer ----------
 const CAPTURE_NAMES: Record<string, string> = { game: '게임 캡처', window: '창 캡처', monitor: '모니터 캡처' };
 const ENCODER_NAMES: Record<string, string> = { obs_nvenc_h264_tex: 'NVENC', h264_texture_amf: 'AMF', obs_qsv11_v2: 'QSV', obs_x264: 'x264 (CPU)' };
-const METER_NAMES: Record<string, string> = { desktop: '전체', game: '게임', mic: '마이크', discord: '디스코드' };
+const METER_NAMES: Record<string, string> = { game: '게임', other: '게임 외', mic: '마이크' };
 
 function builtinSummary(s: ObsStatus): string {
   if (!s.connected) return s.connecting ? '시작 중…' : (s.error ?? '꺼짐 (게임이 켜지면 자동 시작)');
@@ -246,7 +249,7 @@ function renderObs(s: ObsStatus): void {
       s.connected && s.meters
         ? '음량 ' +
           Object.entries(s.meters)
-            .map(([k, m]) => `${METER_NAMES[k] ?? k} ${m.updates === 0 ? (k === 'game' || k === 'discord' ? '프로그램 없음' : '신호 없음') : m.peakDb <= -99 ? '무음' : `${Math.round(m.peakDb)}dB`}`)
+            .map(([k, m]) => `${METER_NAMES[k] ?? k} ${m.updates === 0 ? (k === 'game' ? '게임 없음' : '신호 없음') : m.peakDb <= -99 ? '무음' : `${Math.round(m.peakDb)}dB`}`)
             .join(' · ')
         : '';
   } else if (s.connecting) chip(el.obsStatus, 'warn', 'OBS 연결 중', '');
@@ -259,7 +262,12 @@ function renderObs(s: ObsStatus): void {
 
   el.btnBuffer.disabled = !s.connected;
   el.btnBuffer.textContent = s.bufferActive ? '리플레이 버퍼 정지' : '리플레이 버퍼 시작';
-  chip(el.bufferStatus, s.bufferActive ? 'rec' : '', s.bufferActive ? '녹화 버퍼' : '버퍼 꺼짐', s.bufferActive ? (builtin ? '내장 녹화 리플레이 버퍼 기록 중' : 'OBS 리플레이 버퍼 기록 중') : '');
+  chip(
+    el.bufferStatus,
+    s.bufferActive ? 'rec' : '',
+    s.bufferActive ? '녹화 중' : '녹화 꺼짐',
+    s.bufferActive ? '최근 장면을 계속 기록하는 중입니다 (교전·F9 때만 클립으로 저장)' : '게임이 켜지면 자동으로 녹화를 시작합니다',
+  );
   el.btnMark.disabled = !(s.connected && s.bufferActive);
 }
 
@@ -521,10 +529,10 @@ function renderDays(): void {
       for (const m of list) {
         const b = h('i', pvpOf(m) ? 'pvp' : '');
         b.style.height = `${Math.max(14, (pvpOf(m) / most) * 100)}%`;
-        b.title = `${matchTitle(m)} · ${fmtHm(m.startAt)} · PvP 교전 ${pvpOf(m)}`;
+        b.title = `${matchTitle(m)} · ${fmtHm(m.startAt)} · 교전 ${pvpOf(m)}`;
         bars.append(b);
       }
-      card.append(date, big, h('div', 'day-card-stat', `PvP 교전 ${pvp} · 클립 ${clips}`), bars);
+      card.append(date, big, h('div', 'day-card-stat', `교전 ${pvp} · 클립 ${clips}`), bars);
       card.addEventListener('click', () => openDay(d));
       return card;
     }),
@@ -593,7 +601,7 @@ function renderMatchStrip(): void {
         });
         ico.append(img, h('b', 'mcard-pvp', String(pvp)));
       } else ico.append(icon('swords'), h('b', undefined, String(pvp)));
-      ico.title = `PvP 교전 ${pvp}`;
+      ico.title = `교전 ${pvp}`;
       const body = h('div', 'mcard-body');
       const title = h('div', 'mcard-title');
       title.append(h('b', undefined, matchTitle(m)));
@@ -602,9 +610,9 @@ function renderMatchStrip(): void {
       body.append(
         title,
         h('span', 'muted', matchSpan(m)),
-        h('span', 'mcard-stat', [pvp ? `PvP ${pvp}` : 'PvP 없음', unc ? `사냥 ${unc}` : ''].filter(Boolean).join(' · ')),
+        h('span', 'mcard-stat', [pvp ? `교전 ${pvp}` : '교전 없음', unc ? `사냥 ${unc}` : ''].filter(Boolean).join(' · ')),
       );
-      body.title = `PvP 교전 ${pvp} · 클립 ${pvpClips}${unc ? ` · 사냥/불확실 클립 ${unc}` : ''}`;
+      body.title = `교전 ${pvp} · 클립 ${pvpClips}${unc ? ` · 사냥/불확실 클립 ${unc}` : ''}`;
       card.append(ico, body);
       card.title = m.recorded ? '게임 감시로 기록한 판' : '게임 기록 없이 클립 시간으로 묶은 구간';
       card.addEventListener('click', () => selectMatch(m.key));
@@ -647,9 +655,13 @@ function renderPlayerHead(): void {
   const sig = [...new Set(engs.flatMap((e) => e.signals))];
   el.clipTime.textContent = [
     `${fmtClock(clip.startAt)} 클립 (${fmtSec(clip.duration)})`,
-    best ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}` : 'F9 마커',
+    best
+      ? state.dev
+        ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}`
+        : `교전 ${engs.length}`
+      : 'F9 마커',
     clip.kept ? '★ 보관' : '',
-    clip.feedback?.length ? `판정 ${clip.feedback.length}` : '',
+    state.dev && clip.feedback?.length ? `판정 ${clip.feedback.length}` : '',
     clip.missing ? '파일 없음' : '',
   ]
     .filter(Boolean)
@@ -679,7 +691,7 @@ function renderTimeline(): void {
   const [t0, t1] = tlRange(m);
   const x = (t: number) => Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100));
   const pvpCount = engs.filter((e) => e.tag.score > 0).length;
-  el.tlInfo.textContent = `${matchSpan(m)} · ${showUncertain ? `교전 ${engs.length}개 (PvP ${pvpCount})` : `PvP 교전 ${engs.length}개`}`;
+  el.tlInfo.textContent = `${matchSpan(m)} · ${showUncertain ? `교전 ${pvpCount}개 · 사냥/불확실 ${engs.length - pvpCount}개` : `교전 ${engs.length}개`}`;
 
   for (const c of clips) {
     const picking = !!pickSel && isUncertainClip(c);
@@ -726,7 +738,7 @@ function renderTimeline(): void {
     const b = h('button', `tl-icon eng${pvp ? ' pvp' : ''}`);
     b.append(icon('swords'));
     const secs = Math.round((e.tag.end - e.tag.start) / 1000);
-    b.title = `교전 ${fmtClock(e.tag.start)} (${secs}초) · PvP ${e.tag.score.toFixed(1)} · ${signalText(e.tag.signals)}`;
+    b.title = `교전 ${fmtClock(e.tag.start)} (${secs}초)${state.dev ? ` · PvP ${e.tag.score.toFixed(1)} · ${signalText(e.tag.signals)}` : e.tag.score > 0 ? '' : ' · 사냥/불확실'}`;
     const fb = engFeedback(e.clip, e.tag.start);
     if (fb) {
       b.append(h('span', `fb-badge ${fb.kind}`, fb.kind === 'confirm' ? '✓' : '✗'));
@@ -969,7 +981,8 @@ function renderSettings(): void {
   el.setRecAdmin.checked = s.recorderAdmin;
   el.setBitrate.value = String(s.videoBitrateKbps);
   el.setRecMic.checked = s.recordMic;
-  el.setRecDiscord.checked = s.recordDiscord;
+  el.setRecGame.checked = s.recordGame;
+  el.setRecOther.checked = s.recordOther;
   el.setMicMono.checked = s.micMono;
   showRecorderBoxes(s.recorder);
   el.setPre.value = String(s.preSeconds);
@@ -978,6 +991,7 @@ function renderSettings(): void {
   el.setHotkey.value = s.hotkey;
   el.setAuto.checked = s.autoStartBuffer;
   el.setKeepSource.checked = s.keepSourceReplay;
+  el.setSaveUncertain.checked = s.saveUncertain;
   el.setKeepCount.value = String(s.uncertainKeepCount);
   el.setKeepDays.value = String(s.uncertainKeepDays);
   el.setFrameStep.value = String(frameStep);
@@ -1029,8 +1043,8 @@ function renderObsPath(): void {
 const AUTO_LABEL: Record<AutoStatus['phase'], [string, '' | 'ok' | 'warn' | 'err']> = {
   off: ['게임 감시 꺼짐', ''],
   waiting: ['게임 기다리는 중', ''],
-  launching: ['OBS 실행 중…', 'warn'],
-  connecting: ['OBS 연결 중…', 'warn'],
+  launching: ['녹화 준비 중…', 'warn'],
+  connecting: ['녹화 준비 중…', 'warn'],
   detecting: ['게임 중', 'ok'],
   finishing: ['클립 정리 중…', 'warn'],
   error: ['자동 실행 오류', 'err'],
@@ -1042,8 +1056,10 @@ function renderAuto(s: AutoStatus): void {
   chip(
     el.autoStatus,
     cls,
-    s.phase === 'detecting' ? `${s.inMatch ? '판 진행 중' : '게임 켜짐 (판 대기)'}${s.game ? ` (${s.game.replace(/\.exe$/i, '')})` : ''}` : text,
-    [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n'),
+    s.phase === 'detecting'
+      ? `${s.inMatch ? '판 진행 중' : '게임 켜짐 (판 대기)'}${state.dev && s.game ? ` (${s.game.replace(/\.exe$/i, '')})` : ''}`
+      : text,
+    state.dev ? [s.message, s.obsPath ? `OBS: ${s.obsPath}` : 'OBS 실행 파일 못 찾음'].filter(Boolean).join('\n') : (s.message ?? ''),
   );
   renderObsPath();
   renderDetector(state.detector);
@@ -1383,31 +1399,37 @@ el.btnObsAuto.addEventListener('click', () =>
 el.btnSaveSettings.addEventListener('click', () =>
   guard(async () => {
     state = await api.updateSettings({
-      recorder: el.setRecorder.value === 'obs' ? 'obs' : 'builtin',
       captureMode: el.setCapture.value as CaptureMode,
       recorderAdmin: el.setRecAdmin.checked,
       videoBitrateKbps: Number(el.setBitrate.value),
       recordMic: el.setRecMic.checked,
-      recordDiscord: el.setRecDiscord.checked,
+      recordGame: el.setRecGame.checked,
+      recordOther: el.setRecOther.checked,
       micMono: el.setMicMono.checked,
       preSeconds: Number(el.setPre.value),
       postSeconds: Number(el.setPost.value),
       maxClipSeconds: Number(el.setMax.value),
       hotkey: el.setHotkey.value.trim() || 'F9',
       autoStartBuffer: el.setAuto.checked,
-      keepSourceReplay: el.setKeepSource.checked,
+      saveUncertain: el.setSaveUncertain.checked,
       uncertainKeepCount: Number(el.setKeepCount.value),
       uncertainKeepDays: Number(el.setKeepDays.value),
       storageLimitGB: Number(el.setLimitGB.value),
       clipKeepDays: Number(el.setClipDays.value),
       lowSpaceWarnGB: Number(el.setWarnGB.value),
       detectEnabled: el.setDetect.checked,
-      minPvpScore: Number(el.setMinScore.value),
       autoGame: el.setAutoGame.checked,
-      gameProcess: el.setGame.value.trim(),
       launchAtLogin: el.setLogin.checked,
-      stopBufferOnGameExit: el.setStopBuffer.checked,
       // 개발용 항목은 개발 버전에서만 바꾼다
+      ...(state.dev
+        ? {
+            recorder: el.setRecorder.value === 'obs' ? 'obs' : 'builtin',
+            keepSourceReplay: el.setKeepSource.checked,
+            minPvpScore: Number(el.setMinScore.value),
+            gameProcess: el.setGame.value.trim(),
+            stopBufferOnGameExit: el.setStopBuffer.checked,
+          }
+        : {}),
       ...(state.dev ? { detectFps: Number(el.setFps.value), pythonPath: el.setPython.value.trim(), detectLog: el.setLog.checked } : {}),
     });
     renderSettings();
@@ -2132,15 +2154,19 @@ el.clipTitle.addEventListener('click', () => {
 
 // ---------- 종료 확인 (창의 X) ----------
 const quitModal = $('quitModal');
-const quitYes = $<HTMLButtonElement>('quitYes');
+const quitTray = $<HTMLButtonElement>('quitTray');
 function closeQuitModal(): void {
   quitModal.hidden = true;
 }
 api.onConfirmQuit(() => {
   quitModal.hidden = false;
-  quitYes.focus();
+  quitTray.focus();
 });
-quitYes.addEventListener('click', () => void api.quitApp());
+quitTray.addEventListener('click', () => {
+  closeQuitModal();
+  void api.hideToTray();
+});
+$('quitExit').addEventListener('click', () => void api.quitApp());
 $('quitNo').addEventListener('click', closeQuitModal);
 quitModal.addEventListener('click', (e) => {
   if (e.target === quitModal) closeQuitModal(); // 바깥 누르면 취소

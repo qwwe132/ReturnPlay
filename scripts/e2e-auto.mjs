@@ -392,16 +392,18 @@ if (!obsEvents().find((e) => e.ev === 'listening' && e.bufferActive)) problems.p
 }
 const fight = ended.clips.find((c) => c.engagements > 0);
 if (!/^쇼이치 TK \d+ K \d+ — 이번 판 클립 [1-9]/.test(noti.title)) problems.push(`알림 제목 "${noti.title}"`);
-if (!noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망')) problems.push(`알림 내용 "${noti.body}"`);
+// 개발판은 PvP 점수·신호까지, 설치본은 "교전 N" 만
+if (PACKAGED ? !/교전 [1-9]/.test(noti.body) || noti.body.includes('PvP') : !noti.body.includes('교전 PvP 0.9') || !noti.body.includes('사망'))
+  problems.push(`알림 내용 "${noti.body}"`);
 if (!ended.toasts.some((t) => t.includes('이번 판 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
 if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 판 끝에 즉시 저장되지 않음 (postSeconds 120)`);
-// 판 기록: 첫 판은 결과 화면으로, 두 번째 판은 게임 종료로 끝남. 판 카드에 PvP 교전 표시
+// 판 기록: 첫 판은 결과 화면으로, 두 번째 판은 게임 종료로 끝남. 판 카드에 교전 수 표시
 const fin = await poll();
 const reasons = (fin.games ?? []).map((g) => g.endReason);
 if ((fin.games?.length ?? 0) < 2 || fin.games.some((g) => !g.endAt) || reasons[0] !== 'result' || reasons[1] !== 'exit') problems.push(`판 기록 ${JSON.stringify(fin.games)}`);
 if (reasons[logMatchIdx] !== 'game_log') problems.push(`게임 로그로 끝나야 할 판의 끝 이유 ${reasons[logMatchIdx]} (기대 game_log)`);
 if (fin.games?.[0] && fin.games[0].endAt - fin.games[0].startAt > 90_000) problems.push(`첫 판 길이 ${(fin.games[0].endAt - fin.games[0].startAt) / 1000}s — 대기로비까지 판에 들어감`);
-if (!fin.matchCards?.some((t) => /PvP [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
+if (!fin.matchCards?.some((t) => /교전 [1-9]/.test(t))) problems.push(`판 카드 ${JSON.stringify(fin.matchCards)}`);
 // 판 제목: 게임 로그의 실험체 + TK/K, "판 01" 같은 번호는 없음
 if (fin.games?.[0]?.character !== 18) problems.push(`실험체 번호 ${fin.games?.[0]?.character} (기대 18)`);
 if (!fin.matchCards?.some((t) => /쇼이치 TK \d+ K \d+/.test(t)) || fin.matchCards.some((t) => /판 \d/.test(t))) problems.push(`판 카드 제목 ${JSON.stringify(fin.matchCards)}`);

@@ -36,9 +36,9 @@
           <div id="pending" class="pending"></div>
           <div class="status">
             <span id="autoStatus" class="dot-chip">게임 감시 꺼짐</span>
-            <span id="obsStatus" class="dot-chip">OBS</span>
+            <span id="obsStatus" class="dot-chip dev-only" data-dev>녹화</span>
             <span id="bufferStatus" class="dot-chip">버퍼</span>
-            <span id="detStatus" class="dot-chip">감지</span>
+            <span id="detStatus" class="dot-chip dev-only" data-dev>감지</span>
           </div>
           <button id="btnMark" class="btn accent mark" disabled title="지금 장면 저장 (전역 단축키)">◆ 마커 <kbd id="hotkeyLabel">F9</kbd></button>
         </header>
@@ -126,7 +126,7 @@
             <label id="tlUncertain" class="check small" hidden title="PvP 점수가 0인 클립(동물 사냥 등)은 기본으로 접어 둡니다"><input id="tlUncertainChk" type="checkbox" /> <span id="tlUncertainText">사냥/불확실 보기</span></label>
             <button id="btnPickDelete" class="btn small" hidden title="이 판의 사냥/불확실 클립을 골라서 영구 삭제">삭제할 클립 고르기</button>
             <div class="spacer"></div>
-            <span class="legend"><i class="lg-eng"></i>교전 <i class="lg-pvp"></i>PvP 신호 <i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>
+            <span class="legend"><i class="lg-eng"></i>교전 <span class="dev-only"><i class="lg-pvp"></i>PvP 신호 </span><i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>
           </div>
           <div id="tlIcons" class="tl-icons"></div>
           <div id="tlTrack" class="tl-track" title="저장된 구간을 누르면 그 시점부터 재생">
@@ -155,12 +155,13 @@
     <div id="quitModal" class="modal confirm" hidden>
       <div class="modal-box confirm-box" role="dialog" aria-labelledby="quitTitle">
         <div class="confirm-body">
-          <b id="quitTitle">종료하시겠습니까?</b>
-          <p class="muted">종료하면 게임 감시와 교전 감지도 멈춥니다.</p>
+          <b id="quitTitle">창을 닫을까요?</b>
+          <p class="muted">트레이에 최소화하면 게임 감시와 교전 감지가 계속됩니다. 종료하면 모두 멈춥니다.</p>
         </div>
         <div class="confirm-actions">
-          <button id="quitNo" class="btn">아니오</button>
-          <button id="quitYes" class="btn accent">예</button>
+          <button id="quitNo" class="btn">취소</button>
+          <button id="quitExit" class="btn">종료</button>
+          <button id="quitTray" class="btn accent">트레이에 최소화</button>
         </div>
       </div>
     </div>
@@ -175,14 +176,14 @@
         <div class="settings-body">
           <section>
             <h3>녹화</h3>
-            <label>녹화 방식
+            <!-- 녹화 방식: 설치본은 내장 녹화로 고정 (OBS 연결 코드는 남겨 두고 개발판에서만 고를 수 있음) -->
+            <label class="dev-only">녹화 방식
               <select id="setRecorder" class="inp narrow">
                 <option value="builtin">내장 녹화</option>
                 <option value="obs">OBS 연결</option>
               </select>
             </label>
             <div id="builtinBox">
-              <p class="hint">내장 녹화는 OBS 를 설치하지 않아도 됩니다. OBS 연결은 직접 쓰는 OBS 의 리플레이 버퍼를 씁니다.</p>
               <label title="자동: 창 캡처로 찍다가 검은 화면이면 모니터 캡처로 바꿉니다. 게임 캡처는 한 게임에 한 프로그램만 되므로, OBS 게임 캡처를 같이 쓰면 게임 캡처를 고르지 마세요">화면 캡처
                 <select id="setCapture" class="inp narrow">
                   <option value="auto">자동</option>
@@ -191,25 +192,27 @@
                   <option value="monitor">모니터 캡처</option>
                 </select>
               </label>
-              <label class="check" title="이터널 리턴이 관리자 권한으로 실행되면 녹화 프로그램도 관리자 권한이어야 게임 캡처가 됩니다. 처음 한 번 윈도우 확인 창이 뜨고(작업 스케줄러에 등록), 그 뒤로는 뜨지 않습니다"><input id="setRecAdmin" type="checkbox" /> 관리자 권한으로 녹화 (관리자 권한 게임 캡처에 필요)</label>
+              <label class="check" title="이터널 리턴이 관리자 권한으로 실행되면 녹화 프로그램도 관리자 권한이어야 게임 캡처가 됩니다. 처음 한 번 윈도우 확인 창이 뜨고(작업 스케줄러에 등록), 그 뒤로는 뜨지 않습니다"><input id="setRecAdmin" type="checkbox" /> 관리자 권한으로 녹화 (게임을 관리자 권한으로 실행할 때만 필요 — 녹화가 안 되면 앱이 알려 줍니다)</label>
               <label>영상 비트레이트 <input id="setBitrate" class="inp tiny" type="number" min="2000" max="100000" step="1000" /> <span class="muted small">kbps (1080p60 권장 20000)</span></label>
-              <label class="check"><input id="setRecMic" type="checkbox" /> 마이크 트랙 (윈도우 기본 녹음 장치)</label>
+              <span class="muted small">녹음할 소리 (체크한 것만 녹음)</span>
+              <label class="check"><input id="setRecGame" type="checkbox" /> 게임 소리</label>
+              <label class="check" title="게임을 뺀 PC 의 다른 소리 전부 (디스코드 음성, 음악 등). Windows 10 2004 이상"><input id="setRecOther" type="checkbox" /> 게임 외 소리 (디스코드·음악 등)</label>
+              <label class="check"><input id="setRecMic" type="checkbox" /> 내 마이크 (윈도우 기본 녹음 장치)</label>
               <label class="check" title="오디오 인터페이스의 한쪽 입력(예: 1번)에만 마이크를 꽂으면 왼쪽에서만 들립니다. 켜면 양쪽에서 똑같이 들립니다"><input id="setMicMono" type="checkbox" /> 마이크를 모노로 받기</label>
-              <label class="check"><input id="setRecDiscord" type="checkbox" /> 디스코드 트랙</label>
-              <div class="row">
+              <div class="row dev-only">
                 <button id="btnRecStart" class="btn">녹화 프로그램 시작</button>
                 <span id="recStatusText" class="muted"></span>
               </div>
               <div id="recMeters" class="muted small"></div>
-              <p class="hint">오디오 트랙: 1 전체 · 2 게임 · 3 마이크 · 4 디스코드. 녹화 프로그램은 OBS Studio(libobs, GPL)를 써서 만들었습니다.</p>
+              <p class="hint">클립에는 체크한 소리가 합쳐져 들어갑니다. 편집 프로그램에서는 따로도 쓸 수 있습니다 (트랙 2 게임 · 3 게임 외 소리 · 4 마이크). 녹화 프로그램은 OBS Studio(libobs, GPL)를 써서 만들었습니다.</p>
             </div>
-            <div class="row">
+            <div class="row dev-only">
               <button id="btnBuffer" class="btn" disabled>리플레이 버퍼 시작</button>
               <label class="check"><input id="setAuto" type="checkbox" /> 연결 시 리플레이 버퍼 자동 시작</label>
             </div>
           </section>
-          <section id="obsSection">
-            <h3>OBS 연결</h3>
+          <section id="obsSection" class="dev-only">
+            <h3>OBS 연결 (개발용)</h3>
             <div class="row">
               <input id="obsUrl" class="inp" placeholder="ws://127.0.0.1:4455" spellcheck="false" />
               <input id="obsPw" class="inp narrow" type="password" placeholder="비밀번호" />
@@ -221,9 +224,9 @@
           </section>
           <section>
             <h3>게임</h3>
-            <label class="check"><input id="setAutoGame" type="checkbox" /> 게임이 켜지면 녹화(OBS 연결 또는 내장 녹화)·감지 시작, 꺼지면 감지 중지 + 이번 판 클립 알림</label>
-            <label>게임 프로세스 <input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></label>
-            <label class="check" title="OBS 나 버퍼 버튼으로 직접 켜 둔 버퍼는 끄지 않습니다"><input id="setStopBuffer" type="checkbox" /> 게임이 꺼지면 리플레이 버퍼 끄기 (앱이 켠 버퍼만, 클립 저장 후)</label>
+            <label class="check"><input id="setAutoGame" type="checkbox" /> 게임이 켜지면 녹화·교전 감지 시작, 꺼지면 멈추고 이번 판 클립 알림</label>
+            <label class="dev-only">게임 프로세스 <input id="setGame" class="inp narrow" placeholder="EternalReturn.exe" spellcheck="false" /></label>
+            <label class="check dev-only" title="OBS 나 버퍼 버튼으로 직접 켜 둔 버퍼는 끄지 않습니다"><input id="setStopBuffer" type="checkbox" /> 게임이 꺼지면 리플레이 버퍼 끄기 (앱이 켠 버퍼만, 클립 저장 후)</label>
             <label class="check"><input id="setLogin" type="checkbox" /> 윈도우 시작 시 트레이로 실행</label>
           </section>
           <section>
@@ -233,7 +236,8 @@
             <label>최대 클립 길이(초) <input id="setMax" class="inp tiny" type="number" min="10" /></label>
             <label>마커 단축키 <input id="setHotkey" class="inp narrow" placeholder="F9" /></label>
             <label>저장 폴더 <span id="setDir" class="path"></span> <button id="btnDir" class="btn small">변경</button></label>
-            <label class="check"><input id="setKeepSource" type="checkbox" /> 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
+            <label class="check dev-only" title="내장 녹화는 저장 폴더 아래 .replay-buffer 에 버퍼 전체(수 분)를 먼저 저장하고 클립 길이로 자릅니다. 켜면 그 원본을 지우지 않습니다 (감지·자르기 확인용)"><input id="setKeepSource" type="checkbox" /> 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
+            <label class="check" title="PvP 점수가 0인 교전(동물 사냥 등)입니다. 끄면 PvP 교전과 F9 마커만 저장합니다"><input id="setSaveUncertain" type="checkbox" /> 사냥/불확실 클립도 저장</label>
             <label title="PvP 점수가 0이고 F9 마커도 없는 클립(동물 사냥 등). 판이 끝날 때 정리합니다">사냥/불확실 클립 최대 개수 <input id="setKeepCount" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한, 넘으면 오래된 것부터 휴지통</span></label>
             <label>사냥/불확실 클립 보관 일수 <input id="setKeepDays" class="inp tiny" type="number" min="0" /> <span class="muted small">0 = 무제한</span></label>
           </section>
@@ -258,7 +262,7 @@
           <section>
             <h3>교전 감지</h3>
             <label class="check"><input id="setDetect" type="checkbox" /> 실시간 교전 감지 (교전이 끝나면 앞뒤를 자동 저장)</label>
-            <label>최소 PvP 점수 (0 = 교전 전부 저장) <input id="setMinScore" class="inp tiny" type="number" min="0" max="1" step="0.05" /></label>
+            <label class="dev-only">최소 PvP 점수 (0 = 교전 전부 저장) <input id="setMinScore" class="inp tiny" type="number" min="0" max="1" step="0.05" /></label>
           </section>
           <section class="dev-only">
             <h3>개발용</h3>

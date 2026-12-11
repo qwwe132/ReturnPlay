@@ -40,14 +40,12 @@ struct RecorderConfig {
 	int bitrate_kbps = 20000;
 	int keyint_sec = 1; // 클립을 -c copy 로 자를 때 시작 위치가 정확하도록 짧게
 	int audio_bitrate_kbps = 160;
-	bool desktop_audio = true;
-	std::string desktop_device = "default";
+	// 오디오 트랙: 1 = 켠 소리 합본(재생·공유용), 2 = 게임, 3 = 게임 외 소리, 4 = 마이크. 끈 소리는 아예 녹음하지 않는다
+	bool game_audio = true;
+	bool other_audio = true; // 게임 프로세스만 뺀 PC 전체 소리 (디스코드·음악 등)
 	bool mic_audio = true;
 	std::string mic_device = "default";
 	bool mic_mono = false; // 마이크를 모노로 (인터페이스 한쪽 입력에만 꽂힌 마이크가 한쪽에서만 들리는 것 방지)
-	bool game_audio = true;
-	bool discord_audio = true;
-	std::string discord_exe = "Discord.exe";
 
 	void load(obs_data_t *d);    // 들어 있는 값만 덮어쓴다
 	void save(obs_data_t *d) const;
@@ -77,6 +75,7 @@ public:
 	const std::string &capture_active() const { return capture_active_; }
 	// 게임 창이 최소화돼 있음 (전체화면 게임을 알트탭하면 최소화된다). 이때 창·게임 캡처 화면은 마지막 장면에서 멈춰 있다
 	bool game_minimized() const { return game_minimized_; }
+	bool game_elevated() const { return game_elevated_; }
 
 	// 0 ~ 1초마다 메인 스레드에서 부른다: 소스별 최대 음량(dB) 을 돌려주고 초기화
 	void take_meters(obs_data_t *d);
@@ -95,7 +94,7 @@ public:
 
 private:
 	struct AudioSlot {
-		const char *name; // desktop, game, mic, discord
+		const char *name; // game, other, mic
 		obs_source_t *source = nullptr;
 		obs_volmeter_t *meter = nullptr;
 		float peak_db = -100.0f;
@@ -144,13 +143,14 @@ private:
 	bool game_window_ = false;    // 게임 창이 있음
 	bool game_foreground_ = false; // 게임 창이 맨 앞이고 최소화 안 됨
 	bool game_minimized_ = false;  // 게임 창이 최소화됨 (감지기에 알려 얼어 있는 화면으로 판단하지 않게)
+	bool game_elevated_ = false;   // 게임이 관리자 권한으로 실행 중 (헬퍼가 일반 권한이면 녹화가 안 될 수 있어 앱이 안내)
 	std::chrono::steady_clock::time_point fg_since_;     // 게임 창이 앞에 온 뒤로 (이 캡처 방식에서)
 	std::chrono::steady_clock::time_point bright_since_; // 마지막으로 화면이 안 검었던 때
 	bool black_ = false;
 	bool probe_on_ = false;
 	std::atomic<int> probe_max_{-1}; // 최근 검사 프레임의 가장 밝은 화소 (0~255), -1 = 아직 없음
 	std::chrono::steady_clock::time_point last_tick_;
-	std::array<AudioSlot, 4> audio_ = {{{"desktop"}, {"game"}, {"mic"}, {"discord"}}};
+	std::array<AudioSlot, 3> audio_ = {{{"game"}, {"other"}, {"mic"}}};
 
 	obs_encoder_t *venc_ = nullptr;
 	std::array<obs_encoder_t *, 4> aenc_ = {};

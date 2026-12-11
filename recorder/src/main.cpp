@@ -353,7 +353,7 @@ static void print_usage()
 			"  --out WxH           출력 해상도 (기본 1920x1080, native = 모니터 그대로)\n"
 			"  --fps N             (기본 60)\n"
 			"  --ext mp4|mkv\n"
-			"  --no-desktop --no-mic --no-game-audio --no-discord\n"
+			"  --no-game-audio --no-other-audio --no-mic\n"
 			"  --autostart         바로 리플레이 버퍼 시작\n"
 			"  --verbose           libobs 정보 로그도 stderr 로\n"
 			"  --pipe NAME         stdin/stdout 대신 앱이 만든 이름 있는 파이프로 통신\n"
@@ -414,14 +414,12 @@ int wmain(int argc, wchar_t **wargv)
 				cfg.out_width = (uint32_t)std::stoi(v.substr(0, x));
 				cfg.out_height = (uint32_t)std::stoi(v.substr(x + 1));
 			}
-		} else if (a == "--no-desktop")
-			cfg.desktop_audio = false;
+		} else if (a == "--no-other-audio" || a == "--no-desktop")
+			cfg.other_audio = false;
 		else if (a == "--no-mic")
 			cfg.mic_audio = false;
 		else if (a == "--no-game-audio")
 			cfg.game_audio = false;
-		else if (a == "--no-discord")
-			cfg.discord_audio = false;
 		else if (a == "--autostart")
 			autostart = true;
 		else if (a == "--verbose")
@@ -548,6 +546,7 @@ int wmain(int argc, wchar_t **wargv)
 			g_rec.take_meters(m);
 			obs_data_set_obj(d, "sources", m);
 			obs_data_release(m);
+			obs_data_set_bool(d, "game_elevated", g_rec.game_elevated());
 			ipc::event("meters", d);
 			obs_data_release(d);
 		}

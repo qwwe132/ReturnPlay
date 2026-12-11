@@ -43,6 +43,8 @@ export class ClipManager extends EventEmitter {
   constructor(
     private readonly store: Store,
     private readonly obs: Recorder,
+    /** 개발판: 알림에 PvP 점수·감지 신호까지 보여 준다 (설치본은 간단히) */
+    private readonly dev = false,
   ) {
     super();
   }
@@ -66,10 +68,15 @@ export class ClipManager extends EventEmitter {
 
   /** 감지기가 낸 교전 구간을 앞뒤 pre/post 초 붙여 클립으로 저장 예약 */
   addEngagement(tag: EngagementTag): void {
-    const { preSeconds, postSeconds, minPvpScore } = this.store.settings;
+    const { preSeconds, postSeconds, minPvpScore, saveUncertain } = this.store.settings;
     const why = tag.signals.length ? tag.signals.join(', ') : '증거 없음';
     if (tag.score < minPvpScore) {
-      this.notice('info', `교전 감지 (PvP ${tag.score} < ${minPvpScore}, ${why}) — 저장 안 함`);
+      if (this.dev) this.notice('info', `교전 감지 (PvP ${tag.score} < ${minPvpScore}, ${why}) — 저장 안 함`);
+      return;
+    }
+    // 사냥/불확실(0점) 저장 끔: 저장하지 않는다 (이미 대기 중인 교전 클립과 겹치면 그 클립에 어차피 들어감)
+    if (tag.score <= 0 && !saveUncertain) {
+      if (this.dev) this.notice('info', `사냥/불확실 교전 (${why}) — 저장 안 함 (설정)`);
       return;
     }
     if (!this.ready()) return;
@@ -80,7 +87,7 @@ export class ClipManager extends EventEmitter {
       { at: tag.start, kind: 'engagement', label: `PvP ${tag.score}`, endAt: tag.end },
       tag,
     );
-    this.notice('info', `교전 감지 (PvP ${tag.score}: ${why}) — ${saveIn}초 후 클립 저장`);
+    this.notice('info', this.dev ? `교전 감지 (PvP ${tag.score}: ${why}) — ${saveIn}초 후 클립 저장` : `교전 감지 — ${saveIn}초 후 클립 저장`);
   }
 
   private ready(): boolean {
@@ -197,8 +204,10 @@ export class ClipManager extends EventEmitter {
       };
       this.store.addClip(clip);
       this.emit('clip', clip);
-      const best = p.engagements.length ? `, 최고 PvP ${Math.max(...p.engagements.map((e) => e.score))}` : '';
-      this.notice('success', `클립 저장 완료 (${duration.toFixed(1)}초, 마커 ${clip.markers.length}개${best})`);
+      if (this.dev) {
+        const best = p.engagements.length ? `, 최고 PvP ${Math.max(...p.engagements.map((e) => e.score))}` : '';
+        this.notice('success', `클립 저장 완료 (${duration.toFixed(1)}초, 마커 ${clip.markers.length}개${best})`);
+      } else this.notice('success', `클립 저장 완료 (${Math.round(duration)}초)`);
 
       if (trimmed && !this.store.settings.keepSourceReplay) {
         // 재시도 대기가 버퍼 정지 등을 막지 않도록 백그라운드로 진행
