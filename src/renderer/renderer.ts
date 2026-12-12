@@ -31,6 +31,7 @@ import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from
 import { fillIcons, ICONS } from './icons';
 import { MicTest } from './micTest';
 import { RecordCheck } from './recordCheck';
+import { clipName } from '../shared/clipName';
 import { ClipPicker, isFightClip } from './clipPicker';
 import { ClipThumbs } from './clipThumbs';
 import { EditView } from './editView';
@@ -922,9 +923,9 @@ el.btnFbReport.addEventListener('click', () =>
 const thumbs = new ClipThumbs();
 const editView = new EditView({
   api,
-  titleOf: (c) => {
+  nameOf: (c) => {
     const m = matches.find((x) => x.clips.some((y) => y.id === c.id));
-    return m ? matchTitle(m) : '클립';
+    return { ...clipName(c, m?.recorded ? m.startAt : undefined), match: m ? matchTitle(m) : '클립' };
   },
   thumbs,
   toast,

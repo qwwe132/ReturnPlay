@@ -1,14 +1,15 @@
 import type { ClipView } from '../shared/types';
-import { fightRange } from '../shared/clipEdit';
+import { mainFight } from '../shared/clipName';
 
 const W = 256;
 const H = 144;
 const KEEP = 200;
 
-/** 이 클립에서 무슨 일이 있었는지 가장 잘 보이는 시각: 교전 시작 무렵, 없으면 가운데 */
-export function keyMoment(clip: ClipView, duration: number): number {
-  const r = fightRange(clip, duration, 0, 0);
-  return r ? Math.min(r.start + 1, r.end) : duration / 2;
+/** 이 클립에서 무슨 일이 있었는지 가장 잘 보이는 시각: 가장 큰 교전의 한가운데, 없으면 클립 가운데 */
+function keyMoment(clip: ClipView, duration: number): number {
+  const e = mainFight(clip);
+  const t = e ? ((e.start + e.end) / 2 - clip.startAt) / 1000 : duration / 2;
+  return Math.min(Math.max(0, t), Math.max(0, duration - 0.1));
 }
 
 /** 클립 그림. 영상을 하나씩만 열어 그리고, 한 번 그린 것은 기억해 둔다 */

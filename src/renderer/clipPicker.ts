@@ -1,9 +1,12 @@
 import type { ClipView } from '../shared/types';
-import { ClipThumbs, keyMoment } from './clipThumbs';
+import { clipName, mainFight } from '../shared/clipName';
+import { ClipThumbs } from './clipThumbs';
 
 export interface PickGroup {
   key: string;
   startAt: number;
+  /** 시작을 기록한 판인지 (아니면 클립 시각으로 묶은 구간) */
+  recorded: boolean;
   clips: ClipView[];
 }
 
@@ -157,7 +160,7 @@ export class ClipPicker {
     const box = h('section', 'picker-group');
     box.dataset.key = g.key;
     const head = h('div', 'picker-group-head');
-    const cards = clips.map((c) => this.card(c));
+    const cards = clips.map((c) => this.card(c, g.recorded ? g.startAt : undefined));
     const all = (text: string, on: boolean) => {
       const b = h('button', 'btn small', text);
       b.addEventListener('click', () => {
@@ -173,7 +176,7 @@ export class ClipPicker {
     return box;
   }
 
-  private card(c: ClipView): { el: HTMLElement; set: (on: boolean) => void } {
+  private card(c: ClipView, matchStart: number | undefined): { el: HTMLElement; set: (on: boolean) => void } {
     const el = h('label', 'picker-card');
     el.dataset.id = c.id;
     const chk = h('input');
@@ -194,10 +197,10 @@ export class ClipPicker {
     pic.append(canvas, h('span', 'picker-len', len(c.duration)));
     this.d.thumbs.fill(canvas, c);
     this.preview(el, pic, c);
-    const n = fights(c);
-    const kind = n ? `교전 ${n}` : c.engagements?.length ? '사냥/불확실' : 'F9 마커';
+    const n = clipName(c, matchStart);
+    el.title = n.tip;
     const text = h('div', 'picker-text');
-    text.append(h('span', undefined, clock(c.startAt)), h('span', n ? 'fight' : 'muted', kind));
+    text.append(h('b', undefined, n.time), h('span', n.fight ? 'fight' : 'muted', n.what));
     if (c.kept) text.append(h('span', 'muted', '★'));
     el.append(pic, chk, text);
     return { el, set };
@@ -211,7 +214,7 @@ export class ClipPicker {
       timer = window.setTimeout(() => {
         const video = (v = h('video'));
         video.muted = true;
-        video.onloadedmetadata = () => (video.currentTime = Math.max(0, keyMoment(c, video.duration) - 2));
+        video.onloadedmetadata = () => (video.currentTime = Math.max(0, ((mainFight(c)?.start ?? c.startAt) - c.startAt) / 1000 - 1));
         video.onseeked = () => {
           video.onseeked = null;
           pic.append(video);

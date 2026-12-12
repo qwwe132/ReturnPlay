@@ -49,3 +49,24 @@ for (const encoder of ['nvenc', 'x264'])
         }
       }
     });
+
+const { clipName } = await load('src/shared/clipName.ts', 'name.mjs');
+const eng = (at, o = {}) => ({ start: at, end: at + 10_000, badgeEnd: at + 10_000, score: 0.7, signals: ['enemy_visible'], kDelta: 0, aDelta: 0, tkDelta: 0, died: false, teammateDeaths: 0, teamCombatRatio: 0, countersAvailable: true, ...o });
+test('클립 이름: 판 안의 시각과 무슨 일이 있었는지', () => {
+  const start = new Date(2026, 0, 2, 20, 0, 0).getTime();
+  const name = (engagements, markers = [], from = start) => {
+    const n = clipName({ startAt: start + 60_000, engagements, markers }, from);
+    return `${n.time} ${n.what}`;
+  };
+  assert.equal(name([eng(start + 580_000, { kDelta: 1, aDelta: 2, tkDelta: 3, score: 1 })]), '9:40 1킬 2어시');
+  assert.equal(name([eng(start + 75_000)]), '1:15 교전');
+  assert.equal(name([eng(start + 75_000, { tkDelta: 2 })]), '1:15 팀 2킬');
+  assert.equal(name([eng(start + 75_000, { died: true, signals: ['death', 'teammate_death'] })]), '1:15 사망');
+  assert.equal(name([eng(start + 75_000, { signals: ['teammate_death'] })]), '1:15 팀원 사망');
+  assert.equal(name([eng(start + 75_000, { score: 0 })]), '1:15 사냥/불확실');
+  // 교전이 둘이면 시각은 큰 것, 결과는 합쳐서. 사냥에서 읽은 숫자는 세지 않는다
+  assert.equal(name([eng(start + 70_000, { kDelta: 1 }), eng(start + 90_000, { kDelta: 1, score: 1 }), eng(start + 120_000, { score: 0, kDelta: 5 })]), '1:30 2킬');
+  assert.equal(name([], [{ kind: 'manual', at: start + 90_000, offset: 30 }]), '1:30 F9 저장');
+  assert.equal(name([eng(start - 5_000)]), '0:00 교전');
+  assert.equal(clipName({ startAt: start, engagements: [eng(start + 1_000)], markers: [] }).time, '20:00:01');
+});
