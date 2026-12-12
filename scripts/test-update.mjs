@@ -11,7 +11,10 @@ import assert from 'node:assert/strict';
 const dir = mkdtempSync(path.join(tmpdir(), 'update-test-'));
 const out = path.join(dir, 'update.mjs');
 await build({ entryPoints: ['src/main/updateCheck.ts'], outfile: out, bundle: true, format: 'esm', platform: 'node', logLevel: 'silent' });
-const { parseVersion, compareVersions, pickLatest, isReleasePage } = await import(pathToFileURL(out).href);
+const { parseVersion, compareVersions, pickLatest, isReleasePage, checkForUpdate } = await import(pathToFileURL(out).href);
+const infoOut = path.join(dir, 'info.mjs');
+await build({ entryPoints: ['src/shared/appInfo.ts'], outfile: infoOut, bundle: true, format: 'esm', platform: 'node', logLevel: 'silent' });
+const { versionLabel } = await import(pathToFileURL(infoOut).href);
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 
 const page = (v) => `https://github.com/qwwe132/ReturnPlay/releases/tag/${v}`;
@@ -58,4 +61,24 @@ test('릴리스 페이지 주소 확인', () => {
   assert.ok(!isReleasePage('https://github.com/qwwe132/ReturnPlayX/releases/tag/v1.0.0'));
   assert.ok(!isReleasePage('http://github.com/qwwe132/ReturnPlay/releases/tag/v0.3.5'));
   assert.ok(!isReleasePage(undefined));
+});
+
+test('버전 표시: 공개용으로 명시한 설치본만 번호만, 나머지는 시험용·개발판', () => {
+  const b = { release: false, commit: '1a2b3c4', dirty: false };
+  assert.equal(versionLabel('0.4.1', true, { ...b, release: true }), 'ReturnPlay 0.4.1');
+  assert.equal(versionLabel('0.4.1', true, b), 'ReturnPlay 0.4.1 (시험용 1a2b3c4)');
+  assert.equal(versionLabel('0.4.1', true, { ...b, dirty: true }), 'ReturnPlay 0.4.1 (시험용 1a2b3c4 + 수정)');
+  assert.equal(versionLabel('0.4.1', true, { ...b, commit: '' }), 'ReturnPlay 0.4.1 (시험용)');
+  assert.equal(versionLabel('0.4.1', false, { ...b, release: true }), 'ReturnPlay 0.4.1 (개발판 1a2b3c4)');
+});
+
+test('확인 결과: 새 버전 / 최신(null) / 확인 못 함(예외)', async (t) => {
+  const reply = (body, ok = true) => t.mock.method(globalThis, 'fetch', async () => ({ ok, status: ok ? 200 : 403, json: async () => body }));
+  reply([rel('v0.4.1')]);
+  assert.equal((await checkForUpdate('0.4.0')).version, '0.4.1');
+  assert.equal(await checkForUpdate('0.4.1'), null);
+  reply([]);
+  await assert.rejects(checkForUpdate('0.4.1'));
+  reply({}, false);
+  await assert.rejects(checkForUpdate('0.4.1'));
 });

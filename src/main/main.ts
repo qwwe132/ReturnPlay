@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type RecordCheckResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
+import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppLink, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type RecordCheckResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -22,7 +22,8 @@ import { characterName, countsFromEngagements, gameTitle } from '../shared/chara
 import { feedbackUrl, flushTelemetry, initTelemetry, reportMatchMetrics, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
 import { buildMatchMetrics, metricsSummary, sampleRateFor, type DetectorMatchKA } from './matchMetrics';
 import { trayState, type TrayLevel } from './trayState';
-import { checkForUpdate, compareVersions, isReleasePage, parseVersion, type UpdateInfo } from './updateCheck';
+import { checkForUpdate, compareVersions, isReleasePage, parseVersion, RELEASE_PAGE_PREFIX, type UpdateInfo } from './updateCheck';
+import { versionLabel, type BuildInfo } from '../shared/appInfo';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
 // 설치본은 productName(한글) 폴더를 쓰게 되므로, 개발 때와 같은 %APPDATA%\game-clip-assistant 로 고정
@@ -46,6 +47,11 @@ if (!GOT_LOCK) app.exit(0);
 // 베타 오류 보고 — 설치본에서만, 사용자가 동의했을 때만 실제로 보냄 (app ready 전에 켜야 함)
 // 곧 끝날 두 번째 실행은 켜지 않는다: 켜면 실행 중인 앱의 세션 기록(sentry/session.json)을 덮어씀
 initTelemetry({ active: GOT_LOCK && app.isPackaged && !IS_TEST, allowed: () => store?.settings.telemetry === 'on' });
+
+/** scripts/build.mjs 가 번들할 때 넣는 빌드 종류 */
+declare const __BUILD_INFO__: BuildInfo;
+/** 설정 → 앱 정보에서 여는 주소 */
+const APP_LINKS: Record<AppLink, string> = { releases: RELEASE_PAGE_PREFIX, site: 'https://qwwe132.github.io/ReturnPlay/' };
 
 let win: BrowserWindow | null = null;
 let store: Store;
@@ -851,14 +857,25 @@ function updateNotice(): UpdateNotice | null {
   return { version: u.version, url: u.url };
 }
 
+/** 개발판에서만: 공개 릴리스가 없을 때도 시험하도록 확인 주소를 바꿀 수 있다 (가짜 목록) */
+function fetchUpdate(): Promise<UpdateInfo | null> {
+  const api = app.isPackaged ? undefined : process.env.CLIP_ASSIST_RELEASES_URL;
+  return checkForUpdate(currentVersion(), 10_000, api || undefined);
+}
+
+/** 설정 → 앱 정보의 확인 버튼: 자동 확인이 꺼져 있거나 [나중에] 를 누른 버전이어도 알려 준다. 실패는 화면에만 (오류 보고 안 보냄) */
+async function checkUpdateNow(): Promise<UpdateNotice | null> {
+  latestUpdate = await fetchUpdate();
+  send(Events.update, updateNotice());
+  return latestUpdate && { version: latestUpdate.version, url: latestUpdate.url };
+}
+
 /** GitHub 릴리스 목록 확인. 테스트·꺼짐이면 안 하고, 실패(오프라인·GitHub 제한)는 조용히 넘어간다 (오류 보고도 안 보냄) */
 async function runUpdateCheck(): Promise<void> {
   if (IS_TEST || !store.settings.checkUpdates || updateChecking) return;
   updateChecking = true;
   try {
-    // 개발판에서만: 공개 릴리스가 없을 때도 배너를 시험하도록 확인 주소를 바꿀 수 있다 (가짜 목록)
-    const api = app.isPackaged ? undefined : process.env.CLIP_ASSIST_RELEASES_URL;
-    latestUpdate = await checkForUpdate(currentVersion(), 10_000, api || undefined);
+    latestUpdate = await fetchUpdate();
   } catch (e) {
     console.info('[update] 확인 못 함:', (e as Error).message);
     return;
@@ -983,8 +1000,13 @@ function setupIpc(): void {
     if (url) await shell.openExternal(url);
   });
   ipcMain.handle(Invoke.openUpdate, async () => {
-    const u = updateNotice();
+    const u = latestUpdate;
     if (u && isReleasePage(u.url)) await shell.openExternal(u.url);
+  });
+  ipcMain.handle(Invoke.appVersion, () => versionLabel(currentVersion(), app.isPackaged, __BUILD_INFO__));
+  ipcMain.handle(Invoke.checkUpdateNow, () => checkUpdateNow());
+  ipcMain.handle(Invoke.openAppLink, async (_e, link: AppLink) => {
+    if (Object.hasOwn(APP_LINKS, link)) await shell.openExternal(APP_LINKS[link]);
   });
   ipcMain.handle(Invoke.dismissUpdate, () => {
     const u = updateNotice();

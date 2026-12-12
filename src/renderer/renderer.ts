@@ -2480,6 +2480,28 @@ $('updateGet').addEventListener('click', () => void guard(() => api.openUpdate()
 $('updateLater').addEventListener('click', () => void guard(() => api.dismissUpdate()));
 api.onUpdate(renderUpdate);
 
+// 설정 → 앱 정보
+void api.appVersion().then((v) => ($('appVersion').textContent = v));
+$('btnCheckUpdate').addEventListener('click', async () => {
+  const btn = $<HTMLButtonElement>('btnCheckUpdate');
+  const result = $('checkUpdateResult');
+  btn.disabled = true;
+  $('btnGetUpdate').hidden = true;
+  result.textContent = '확인하는 중…';
+  try {
+    const u = await api.checkUpdateNow();
+    result.textContent = u ? `새 버전 ${u.version}가 나왔어요` : '최신 버전이에요';
+    $('btnGetUpdate').hidden = !u;
+  } catch {
+    result.textContent = '확인하지 못했어요';
+  } finally {
+    btn.disabled = false;
+  }
+});
+$('btnGetUpdate').addEventListener('click', () => void guard(() => api.openUpdate()));
+$('btnReleases').addEventListener('click', () => void guard(() => api.openAppLink('releases')));
+$('btnSite').addEventListener('click', () => void guard(() => api.openAppLink('site')));
+
 // 화면 쪽 처리 안 된 오류 → 메인의 오류 보고로 (동의했을 때만 실제로 나감)
 window.addEventListener('error', (e) => {
   void api.reportError({ message: e.message || String(e.error), stack: (e.error as Error | undefined)?.stack, kind: 'error' }).catch(() => undefined);

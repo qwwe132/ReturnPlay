@@ -19,6 +19,7 @@
     "build:detector": "detector\\.venv\\Scripts\\python -m PyInstaller detector/detector.spec --noconfirm --distpath build/detector-dist --workpath build/pyi",
     "build:recorder": "powershell -NoProfile -ExecutionPolicy Bypass -File recorder/scripts/build.ps1",
     "dist": "install-electron && npm run build && npm run build:detector && npm run build:recorder && electron-builder --win --x64",
+    "dist:release": "install-electron && npm run build -- --release && npm run build:detector && npm run build:recorder && electron-builder --win --x64",
     "icon": "electron scripts/make-icon.cjs",
     "test:portrait": "node scripts/test-portrait.mjs"
   },

@@ -48,7 +48,7 @@ export function pickLatest(releases: unknown): UpdateInfo | null {
   return best;
 }
 
-/** 지금 버전보다 높은 릴리스가 있으면 그것, 없거나 실패하면 null. 보내는 것은 User-Agent(앱 이름·버전)와 Accept 뿐 */
+/** 지금 버전보다 높은 릴리스가 있으면 그것, 없으면 null. 확인하지 못하면 예외. 보내는 것은 User-Agent(앱 이름·버전)와 Accept 뿐 */
 export async function checkForUpdate(current: string, timeoutMs = 10_000, api = RELEASES_API): Promise<UpdateInfo | null> {
   const res = await fetch(api, {
     headers: { 'User-Agent': `ReturnPlay/${current}`, Accept: 'application/vnd.github+json' },
@@ -56,5 +56,7 @@ export async function checkForUpdate(current: string, timeoutMs = 10_000, api = 
   });
   if (!res.ok) throw new Error(`GitHub 응답 ${res.status}`);
   const latest = pickLatest(await res.json());
-  return latest && compareVersions(latest.version, current) > 0 ? latest : null;
+  // 읽을 수 있는 릴리스가 하나도 없으면 "최신"이라고 말할 수 없다
+  if (!latest) throw new Error('릴리스 목록을 읽지 못함');
+  return compareVersions(latest.version, current) > 0 ? latest : null;
 }
