@@ -80,11 +80,15 @@ export class EditView {
   private active = false;
   /** 끝 지점 앞에서 재생을 시작했으면 끝에서 다음 클립으로 넘어간다 (끝 뒤를 살펴보는 중이면 그대로 재생) */
   private stopAtEnd = false;
-  private readonly video = $<HTMLVideoElement>('editVideo');
+  /** 전체 이어 보기: 막대가 저장될 영상 전체를 보여 준다 (아니면 클립 하나) */
+  private whole = false;
+  /** 화면에 나오는 영상과, 다음 클립을 시작 지점에 세워 두는 영상. 넘어갈 때 둘을 맞바꿔 끊기지 않게 한다 */
+  private video = $<HTMLVideoElement>('editVideo');
+  private spare = $<HTMLVideoElement>('editVideo2');
   private readonly mixer: SoundMixer;
 
   constructor(private readonly d: Deps) {
-    this.mixer = new SoundMixer(this.video, (id, from, sec) => d.api.editAudio(id, from, sec));
+    this.mixer = new SoundMixer(this.video, [this.spare], (id, from, sec) => d.api.editAudio(id, from, sec));
     this.bind();
   }
 
@@ -131,6 +135,7 @@ export class EditView {
       this.mixer.clear();
     }
     this.active = true;
+    this.whole = false;
     this.d.show();
     void this.refreshBlocked();
     this.select(this.cur);
@@ -173,9 +178,17 @@ export class EditView {
     this.cur = i;
     this.wantPlay = play;
     const t = at ?? it.start;
+    if (this.video.dataset.clip !== it.clip.id && this.spare.dataset.clip === it.clip.id) {
+      this.video.pause();
+      [this.video, this.spare] = [this.spare, this.video];
+      this.video.classList.add('on');
+      this.spare.classList.remove('on');
+      this.mixer.use(this.video);
+    }
     const go = () => {
       if (gen !== this.gen) return;
-      this.video.currentTime = Math.min(t, it.info.duration - 0.001);
+      // 이미 그 자리에 세워 둔 영상이면 다시 찾지 않는다 (찾는 동안 화면이 멈춤)
+      if (Math.abs(this.video.currentTime - t) > 0.001) this.video.currentTime = Math.min(t, it.info.duration - 0.001);
       if (play) void this.play();
     };
     if (this.video.dataset.clip !== it.clip.id) {
@@ -185,10 +198,32 @@ export class EditView {
       this.video.addEventListener('loadedmetadata', go, { once: true });
     } else {
       if (!play) this.video.pause();
-      go();
+      if (this.video.readyState > 0) go();
+      else this.video.addEventListener('loadedmetadata', go, { once: true });
     }
     this.mixer.prefetch(it.clip.id, t, it.info.duration, this.useMixer);
     this.render();
+    this.prime();
+  }
+
+  /** 다음 클립을 시작 지점에 미리 세워 둔다 */
+  private prime(): void {
+    const next = this.items[this.cur + 1];
+    const v = this.spare;
+    if (!next) return this.release(v);
+    if (v.dataset.clip !== next.clip.id) {
+      v.dataset.clip = next.clip.id;
+      v.src = next.clip.fileUrl;
+      v.addEventListener('loadedmetadata', () => v === this.spare && v.dataset.clip === next.clip.id && (v.currentTime = next.start), { once: true });
+    } else if (v.readyState > 0 && Math.abs(v.currentTime - next.start) > 0.001) v.currentTime = next.start;
+    if (this.useMixer) this.mixer.warm(next.clip.id, next.start, next.info.duration);
+  }
+
+  private release(v: HTMLVideoElement): void {
+    if (!v.dataset.clip) return;
+    delete v.dataset.clip;
+    v.removeAttribute('src');
+    v.load();
   }
 
   private async play(): Promise<void> {
@@ -197,8 +232,12 @@ export class EditView {
     const gen = this.gen;
     this.wantPlay = true;
     // 맨 끝에서 다시 누르면 처음부터
-    if (this.video.currentTime >= it.info.duration - 0.05) this.video.currentTime = it.start;
-    this.stopAtEnd = this.video.currentTime < it.end - this.frame;
+    if (this.whole) {
+      const atEnd = this.video.currentTime >= it.end - this.frame;
+      if (atEnd && this.cur === this.items.length - 1 && this.cur > 0) return this.select(0, undefined, true);
+      if (atEnd || this.video.currentTime < it.start - this.frame) this.video.currentTime = it.start;
+    } else if (this.video.currentTime >= it.info.duration - 0.05) this.video.currentTime = it.start;
+    this.stopAtEnd = this.whole || this.video.currentTime < it.end - this.frame;
     try {
       // 소리를 일부만 켰으면 섞을 소리를 먼저 읽어 와서, 앞부분 소리가 비지 않게
       if (this.useMixer) await this.mixer.ready(it.clip.id, this.video.currentTime, it.info.duration);
@@ -238,8 +277,52 @@ export class EditView {
     this.renderBar();
   }
 
+  // ---------- 전체 이어 보기 ----------
+
+  private setWhole(on: boolean): void {
+    if (on === this.whole) return;
+    this.whole = on;
+    if (on) return this.select(0, undefined, true);
+    this.pause();
+    this.render();
+  }
+
+  /** i 번째 클립이 저장될 영상에서 시작하는 시각 */
+  private offset(i: number): number {
+    return this.items.slice(0, i).reduce((a, x) => a + x.end - x.start, 0);
+  }
+
+  /** 저장될 영상에서 지금 위치 */
+  private get wholeAt(): number {
+    const it = this.item;
+    if (!it) return 0;
+    const t = this.video.dataset.clip === it.clip.id && this.video.readyState > 0 ? this.video.currentTime : it.start;
+    return this.offset(this.cur) + Math.min(Math.max(0, t - it.start), it.end - it.start);
+  }
+
+  private seekWhole(t: number, play = this.wantPlay): void {
+    let left = Math.max(0, t);
+    let i = 0;
+    while (i < this.items.length - 1 && left >= this.items[i].end - this.items[i].start) {
+      left -= this.items[i].end - this.items[i].start;
+      i++;
+    }
+    const it = this.items[i];
+    const at = Math.min(it.start + left, it.end - 0.5 / it.info.fps);
+    if (i !== this.cur) return this.select(i, at, play);
+    this.video.currentTime = at;
+    this.renderBar();
+  }
+
+  /** 몇 초 앞뒤로 */
+  private jump(sec: number): void {
+    if (this.whole) this.seekWhole(this.wholeAt + sec);
+    else this.seek(this.video.currentTime + sec);
+  }
+
   private step(frames: number): void {
     this.pause();
+    if (this.whole) return this.seekWhole((Math.floor(this.wholeAt / this.frame + 0.01) + frames + 0.5) * this.frame);
     this.seek((this.frameIndex() + frames + 0.5) * this.frame);
   }
 
@@ -261,7 +344,7 @@ export class EditView {
 
   private setStart(t: number): void {
     const it = this.item;
-    if (!it || this.saving) return;
+    if (!it || this.saving || this.whole) return;
     it.start = Math.max(0, Math.min(this.frameIndex(t) * this.frame, it.info.duration - MIN_LEN));
     if (it.end - it.start < MIN_LEN) it.end = it.info.duration;
     this.changed();
@@ -270,7 +353,7 @@ export class EditView {
   /** 지금 보이는 프레임까지 담는다 */
   private setEnd(t: number): void {
     const it = this.item;
-    if (!it || this.saving) return;
+    if (!it || this.saving || this.whole) return;
     it.end = Math.min(it.info.duration, Math.max(MIN_LEN, (this.frameIndex(t) + 1) * this.frame));
     if (it.end - it.start < MIN_LEN) it.start = 0;
     this.changed();
@@ -302,9 +385,8 @@ export class EditView {
     if (!this.items.length) {
       this.pause();
       this.gen++;
-      delete this.video.dataset.clip;
-      this.video.removeAttribute('src');
-      this.video.load();
+      this.release(this.video);
+      this.release(this.spare);
       if (this.active) this.d.back();
       return;
     }
@@ -317,6 +399,7 @@ export class EditView {
   private changed(): void {
     this.done = this.error = null;
     this.render();
+    this.prime();
   }
 
   // ---------- 소리 ----------
@@ -403,7 +486,8 @@ export class EditView {
     if (!it) return;
     const t = this.video.dataset.clip === it.clip.id && this.video.readyState > 0 ? this.video.currentTime : it.start;
     $('editHead').style.left = `${Math.min(100, (t / it.info.duration) * 100)}%`;
-    $('editTime').textContent = `${fmt(t)} / ${fmt(it.info.duration)}`;
+    $('editWholeHead').style.left = `${Math.min(100, (this.wholeAt / this.seconds) * 100)}%`;
+    $('editTime').textContent = this.whole ? `${fmt(this.wholeAt)} / ${fmt(this.seconds)}` : `${fmt(t)} / ${fmt(it.info.duration)}`;
     const b = $('editPlay');
     const name = this.wantPlay ? 'vcPause' : 'vcPlay';
     if (b.dataset.icon !== name) {
@@ -412,8 +496,38 @@ export class EditView {
     }
   }
 
+  /** 전체 막대: 자르고 남은 클립을 이어 붙일 순서대로 */
+  private renderWhole(): void {
+    $('editModeClip').classList.toggle('on', !this.whole);
+    $('editModeWhole').classList.toggle('on', this.whole);
+    $('editTrimWrap').hidden = $('editTrim').hidden = this.whole;
+    $('editWholeWrap').hidden = $('editWholeInfo').hidden = !this.whole;
+    if (!this.whole) return;
+    $('editWholeSegs').replaceChildren(
+      ...this.items.map((it, i) => {
+        const len = it.end - it.start;
+        const seg = h('div', i === this.cur ? 'cur' : undefined);
+        seg.style.flexGrow = String(len);
+        seg.title = `${i + 1}. ${this.d.titleOf(it.clip)} ${clock(it.clip.startAt)} (${fmt(len)})`;
+        for (const e of it.clip.engagements ?? []) {
+          const a = Math.max(0, (e.start - it.clip.startAt) / 1000 - it.start);
+          const b = Math.min(len, (e.end - it.clip.startAt) / 1000 - it.start);
+          if (b <= a) continue;
+          const m = h('i', e.score > 0 ? 'pvp' : undefined);
+          m.style.left = `${(a / len) * 100}%`;
+          m.style.width = `${((b - a) / len) * 100}%`;
+          seg.append(m);
+        }
+        seg.append(h('span', undefined, String(i + 1)));
+        return seg;
+      }),
+    );
+    $('editWholeInfo').textContent = `저장될 영상 전체 — ${this.items.length > 1 ? `${this.items.length}개 중 ${this.cur + 1}번째 클립. ` : ''}막대를 누르면 그 지점부터 봅니다`;
+  }
+
   /** 자르는 막대: 남길 구간, 손잡이, 교전 표시 */
   private renderTrim(): void {
+    this.renderWhole();
     const it = this.item!;
     const pct = (s: number) => (Math.min(it.info.duration, Math.max(0, s)) / it.info.duration) * 100;
     $('editKeep').style.left = `${pct(it.start)}%`;
@@ -557,10 +671,10 @@ export class EditView {
     on('editBack', () => this.d.back());
     on('editRepick', () => this.d.pick(this.items.map((i) => i.clip.id)));
     on('editPlay', () => this.toggle());
-    this.video.addEventListener('click', () => this.toggle());
-    on('editFromStart', () => this.select(0, undefined, true));
-    on('editBack5', () => this.seek(this.video.currentTime - 5));
-    on('editFwd5', () => this.seek(this.video.currentTime + 5));
+    on('editModeClip', () => this.setWhole(false));
+    on('editModeWhole', () => this.setWhole(true));
+    on('editBack5', () => this.jump(-5));
+    on('editFwd5', () => this.jump(5));
     on('editBackF', () => this.step(-1));
     on('editFwdF', () => this.step(1));
     on('editIn', () => this.setStart(this.video.currentTime));
@@ -607,6 +721,7 @@ export class EditView {
     vol.addEventListener('input', () => this.applySounds());
     vol.addEventListener('change', () => vol.blur());
     this.bindTrimBar();
+    this.bindWholeBar();
 
     // 끝 지점은 timeupdate(0.25초 간격)보다 촘촘히 봐야 정확히 멈춘다
     const loop = () => {
@@ -614,15 +729,18 @@ export class EditView {
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
-    this.video.addEventListener('ended', () => {
-      if (!this.active) return;
-      if (this.wantPlay && this.stopAtEnd && this.cur + 1 < this.items.length) this.select(this.cur + 1, undefined, true);
-      else this.pause();
-      this.renderBar();
-    });
-    this.video.addEventListener('error', () => {
-      if (this.active && this.video.dataset.clip) this.d.toast({ level: 'error', message: '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)' });
-    });
+    for (const v of [this.video, this.spare]) {
+      v.addEventListener('click', () => this.toggle());
+      v.addEventListener('ended', () => {
+        if (!this.active || v !== this.video) return;
+        if (this.wantPlay && this.stopAtEnd && this.cur + 1 < this.items.length) this.select(this.cur + 1, undefined, true);
+        else this.pause();
+        this.renderBar();
+      });
+      v.addEventListener('error', () => {
+        if (this.active && v === this.video && v.dataset.clip) this.d.toast({ level: 'error', message: '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)' });
+      });
+    }
     setInterval(() => this.active && void this.refreshBlocked(), 2000);
     this.d.api.onEditProgress((p) => {
       if (!this.saving) return;
@@ -662,6 +780,29 @@ export class EditView {
     for (const ev of ['pointerup', 'pointercancel'] as const) bar.addEventListener(ev, () => (this.drag = null));
   }
 
+  /** 전체 막대: 누르거나 끌어 이동. 끄는 동안은 멈췄다가 놓으면 이어서 재생 */
+  private bindWholeBar(): void {
+    const bar = $('editWholeBar');
+    let resume: boolean | null = null;
+    const at = (e: PointerEvent) => {
+      const r = bar.getBoundingClientRect();
+      this.seekWhole(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * this.seconds, false);
+    };
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      resume = this.wantPlay;
+      this.pause();
+      bar.setPointerCapture(e.pointerId);
+      at(e);
+    });
+    bar.addEventListener('pointermove', (e) => resume !== null && at(e));
+    for (const ev of ['pointerup', 'pointercancel'] as const)
+      bar.addEventListener(ev, () => {
+        if (resume) void this.play();
+        resume = null;
+      });
+  }
+
   private key(e: KeyboardEvent): void {
     if (!this.active || document.querySelector('.modal:not([hidden])') || e.ctrlKey || e.altKey || e.metaKey) return;
     if ((e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLSelectElement) return;
@@ -669,8 +810,8 @@ export class EditView {
       Space: () => this.toggle(),
       KeyI: () => this.setStart(this.video.currentTime),
       KeyO: () => this.setEnd(this.video.currentTime),
-      ArrowLeft: () => this.seek(this.video.currentTime - 5),
-      ArrowRight: () => this.seek(this.video.currentTime + 5),
+      ArrowLeft: () => this.jump(-5),
+      ArrowRight: () => this.jump(5),
       Comma: () => this.step(-1),
       Period: () => this.step(1),
     }[e.code];

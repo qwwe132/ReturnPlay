@@ -77,7 +77,7 @@
         <!-- 클립 편집 -->
         <section id="editView" class="edit-view" hidden>
           <div class="edit-main">
-            <div class="edit-stage"><video id="editVideo" preload="auto"></video></div>
+            <div class="edit-stage"><video id="editVideo" class="on" preload="auto"></video><video id="editVideo2" preload="auto"></video></div>
             <div class="edit-ctl">
               <button id="editPlay" class="vc-btn vc-play" title="재생/일시정지 (Space)" data-icon="vcPlay"></button>
               <button id="editBack5" class="vc-step" title="5초 뒤로 (←)">−5초</button>
@@ -87,16 +87,26 @@
               <span id="editTime" class="vc-time"></span>
               <input id="editVolume" class="edit-volume" type="range" min="0" max="1" step="0.05" value="1" title="미리 듣기 음량 (저장되는 소리 크기는 그대로)" />
               <div class="spacer"></div>
-              <button id="editFromStart" class="btn small" title="저장될 영상을 첫 클립부터 이어서 봅니다">처음부터 미리 보기</button>
+              <div class="edit-mode">
+                <button id="editModeClip" title="클립을 하나씩 보면서 자릅니다">클립별로 자르기</button>
+                <button id="editModeWhole" title="자른 클립을 순서대로 이어, 저장될 영상 전체를 처음부터 봅니다">전체 이어 보기</button>
+              </div>
             </div>
-            <div class="edit-bar-wrap">
+            <div id="editWholeWrap" class="edit-bar-wrap" hidden>
+              <div id="editWholeBar" class="edit-bar">
+                <div id="editWholeSegs" class="edit-segs"></div>
+                <div id="editWholeHead" class="edit-head"></div>
+              </div>
+            </div>
+            <div id="editWholeInfo" class="edit-whole-info muted small" hidden></div>
+            <div id="editTrimWrap" class="edit-bar-wrap">
               <div id="editBar" class="edit-bar" title="양쪽 손잡이를 끌어 자릅니다">
                 <div id="editKeep" class="edit-keep"><i data-edge="start"></i><i data-edge="end"></i></div>
                 <div id="editEngs" class="edit-engs"></div>
                 <div id="editHead" class="edit-head"></div>
               </div>
             </div>
-            <div class="edit-trim">
+            <div id="editTrim" class="edit-trim">
               <button id="editIn" class="btn small" title="지금 화면부터 (I)">시작 찍기 <kbd>I</kbd></button>
               <button id="editOut" class="btn small" title="지금 화면까지 (O)">끝 찍기 <kbd>O</kbd></button>
               <button id="editFit" class="btn small">교전 구간으로 맞추기</button>

@@ -26,11 +26,15 @@ export class SoundMixer {
   private run = 0;
 
   constructor(
-    private readonly video: HTMLVideoElement,
+    /** 화면에 나오는 영상. 전체 이어 보기에서 다음 클립으로 넘어가면 use() 로 바뀐다 */
+    private video: HTMLVideoElement,
+    others: HTMLVideoElement[],
     private readonly load: (id: string, from: number, seconds: number) => Promise<Uint8Array>,
   ) {
-    video.addEventListener('playing', () => void this.start());
-    for (const ev of ['pause', 'seeking', 'waiting', 'ended', 'emptied']) video.addEventListener(ev, () => this.stop());
+    for (const v of [video, ...others]) {
+      v.addEventListener('playing', () => v === this.video && void this.start());
+      for (const ev of ['pause', 'seeking', 'waiting', 'ended', 'emptied']) v.addEventListener(ev, () => v === this.video && this.stop());
+    }
     setInterval(() => this.follow(), 200);
   }
 
@@ -44,6 +48,14 @@ export class SoundMixer {
     this.applyGains();
   }
 
+  use(video: HTMLVideoElement): void {
+    if (video === this.video) return;
+    this.stop();
+    this.video = video;
+    video.muted = this.on;
+    video.volume = this.volume;
+  }
+
   clear(): void {
     this.stop();
     this.cache.clear();
@@ -53,6 +65,11 @@ export class SoundMixer {
   prefetch(id: string, at: number, duration: number, on: boolean): void {
     this.clip = { id, duration };
     if (on) void this.chunk(Math.floor(at / CHUNK)).catch(() => undefined);
+  }
+
+  /** 다음에 나올 클립의 앞부분 소리를 미리 읽어 둔다 */
+  warm(id: string, at: number, duration: number): void {
+    void this.chunk(Math.floor(at / CHUNK), { id, duration }).catch(() => undefined);
   }
 
   async ready(id: string, at: number, duration: number): Promise<void> {
@@ -95,8 +112,7 @@ export class SoundMixer {
     if (this.master) this.master.gain.value = this.volume;
   }
 
-  private chunk(idx: number): Promise<AudioBuffer[]> {
-    const { id, duration } = this.clip!;
+  private chunk(idx: number, { id, duration } = this.clip!): Promise<AudioBuffer[]> {
     const key = `${id}:${idx}`;
     const hit = this.cache.get(key);
     if (hit) {
