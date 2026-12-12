@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Clip, EngagementTag, MarkerKind, Notice, PendingCapture } from '../shared/types';
 import type { BuiltinRecorder } from './builtinRecorder';
 import type { Store } from './store';
+import { engagementClipStart } from './clipWindow';
 import { deleteFileWithRetry } from './deleteWithRetry';
 import { probeDuration, trimTail } from './ffmpeg';
 
@@ -67,7 +68,7 @@ export class ClipManager extends EventEmitter {
     this.notice('info', merged ? `마커 추가 (마커 ${merged.markers.length}개)` : `마커 저장됨 — ${postSeconds}초 후 클립 저장`);
   }
 
-  /** 감지기가 낸 교전 구간을 앞뒤 pre/post 초 붙여 클립으로 저장 예약 */
+  /** 감지기가 낸 교전 구간을 앞뒤 pre/post 초 붙여 클립으로 저장 예약 (앞은 본게임 시작까지만) */
   addEngagement(tag: EngagementTag): void {
     const { preSeconds, postSeconds, minPvpScore, saveUncertain } = this.store.settings;
     const why = tag.signals.length ? tag.signals.join(', ') : '증거 없음';
@@ -83,7 +84,7 @@ export class ClipManager extends EventEmitter {
     if (!this.ready()) return;
     const saveIn = Math.max(0, Math.round((tag.end + postSeconds * 1000 - Date.now()) / 1000));
     this.request(
-      tag.start - preSeconds * 1000,
+      engagementClipStart(tag, preSeconds),
       tag.end + postSeconds * 1000,
       { at: tag.start, kind: 'engagement', label: `PvP ${tag.score}`, endAt: tag.end },
       tag,
@@ -190,6 +191,7 @@ export class ClipManager extends EventEmitter {
         endAt: saveCalledAt,
         duration,
         trimmed,
+        soundTracks: 'mix-game-other-mic',
         markers: [...p.markers]
           .sort((a, b) => a.at - b.at)
           .map((m) => ({

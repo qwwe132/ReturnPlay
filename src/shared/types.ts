@@ -1,3 +1,5 @@
+import type { EditClipInfo, EditProgress, EditRequest, EditResult } from './clipEdit';
+
 /** 내장 녹화의 화면 캡처 방식 (auto = 게임 캡처 → 창 캡처 → 모니터 캡처 자동 전환) */
 export type CaptureMode = 'auto' | 'game' | 'window' | 'monitor';
 
@@ -232,6 +234,8 @@ export interface EngagementTag {
   enemySamples?: number;
   /** 보인 적 팀 색 (게임 기본 색 기준 t1~t8) */
   enemyTeams?: string[];
+  /** 이 교전 앞의 대기로비가 끝나고 본게임이 시작된 시각 (epoch ms). 대기로비를 못 봤으면 없음 */
+  matchStart?: number;
 }
 
 export interface DetectorStatus {
@@ -300,6 +304,8 @@ export interface Clip {
   kept?: boolean;
   /** 사용자가 남긴 감지 판정 (개선 리포트용) */
   feedback?: ClipFeedback[];
+  /** 소리 트랙 순서: 지금 녹화 프로그램 = 합본·게임·게임 외·마이크, 'unknown' = 순서가 달랐던 옛 시험판. 없으면 clipEdit.soundsKnown 이 판단 */
+  soundTracks?: 'mix-game-other-mic' | 'unknown';
 }
 
 /**
@@ -553,6 +559,18 @@ export interface RendererApi {
   revealClip(id: string): Promise<void>;
   /** 클립 파일을 원본 그대로 다른 곳에 복사. 저장 위치를 묻고, 취소하면 null */
   exportClip(id: string): Promise<string | null>;
+  /** 클립 편집: 길이·화면 크기·소리 구성 읽기 (읽지 못한 클립은 빠짐) */
+  editProbe(ids: string[]): Promise<EditClipInfo[]>;
+  /** 클립 편집 미리 듣기: 게임·게임 외·마이크 6채널 16비트 PCM */
+  editAudio(id: string, from: number, seconds: number): Promise<Uint8Array>;
+  /** 편집 결과를 새 파일로 저장. 저장 위치를 묻고, 저장 창이나 도중에 취소하면 null */
+  editSave(req: EditRequest): Promise<EditResult | null>;
+  editCancel(): Promise<void>;
+  /** 지금 저장할 수 없으면 이유 (판 진행 중) */
+  editBlocked(): Promise<string | null>;
+  /** 방금 저장한 편집 결과를 폴더에서 보기 */
+  editReveal(): Promise<void>;
+  onEditProgress(cb: (p: EditProgress) => void): () => void;
   setClipKept(id: string, kept: boolean): Promise<void>;
   storageInfo(): Promise<StorageInfo>;
   /** 지금 꽂혀 있는 녹음 장치 (내장 녹화 프로그램이 읽음) */
@@ -605,6 +623,7 @@ export const Events = {
   clips: 'evt:clips',
   notice: 'evt:notice',
   clipAdded: 'evt:clip-added',
+  editProgress: 'evt:edit-progress',
   calibProgress: 'evt:calib-progress',
   autoStatus: 'evt:auto-status',
   settings: 'evt:settings',
@@ -635,6 +654,12 @@ export const Invoke = {
   deleteClip: 'clip:delete',
   revealClip: 'clip:reveal',
   exportClip: 'clip:export',
+  editProbe: 'edit:probe',
+  editAudio: 'edit:audio',
+  editSave: 'edit:save',
+  editCancel: 'edit:cancel',
+  editBlocked: 'edit:blocked',
+  editReveal: 'edit:reveal',
   setClipKept: 'clip:set-kept',
   storageInfo: 'storage:info',
   listMics: 'recorder:list-mics',
