@@ -38,6 +38,8 @@ const APP_ID = app.isPackaged ? 'com.timetrail.app' : 'com.timetrail.app.dev';
 const START_HIDDEN = process.argv.includes('--hidden');
 /** 테스트는 실제 사용자 시작 프로그램을 건드리지 않는다 */
 const IS_TEST = !!process.env.CLIP_ASSIST_USER_DATA;
+/** 테스트를 화면에 아무것도 안 띄우고 돌린다: 창·윈도우 알림을 보이지 않고 전역 단축키도 잡지 않음 (사용자가 PC 를 쓰는 동안용) */
+const TEST_HIDDEN = IS_TEST && process.env.CLIP_ASSIST_TEST_HIDDEN === '1';
 /** 개발용 메뉴(배지 보정·숫자 본보기·ROI 확인·Python 경로 등)는 개발 실행이나 --dev 일 때만 */
 const DEV = !app.isPackaged || process.argv.includes('--dev');
 
@@ -89,7 +91,8 @@ function state(): AppState {
 function registerHotkey(accel: string): void {
   if (registeredHotkey) globalShortcut.unregister(registeredHotkey);
   registeredHotkey = null;
-  hotkeyRegistered = false;
+  hotkeyRegistered = TEST_HIDDEN;
+  if (TEST_HIDDEN) return;
   try {
     hotkeyRegistered = globalShortcut.register(accel, () => clips.mark());
     if (hotkeyRegistered) registeredHotkey = accel;
@@ -167,7 +170,7 @@ function iconPath(name: string): string {
 /** 트레이에서 열거나 알림을 누르면 창을 띄운다 */
 function showWindow(): void {
   if (!win) createWindow();
-  if (!win) return;
+  if (!win || TEST_HIDDEN) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -371,7 +374,7 @@ function notifySession(list: Clip[], g?: GameRecord): void {
   if (skip || !Notification.isSupported()) return;
   const n = new Notification({ title, body, icon: iconPath('icon.png') });
   n.on('click', showWindow);
-  n.show();
+  if (!TEST_HIDDEN) n.show();
   lastNotification = n; // 가비지 컬렉션되면 클릭 이벤트가 사라짐
 }
 let lastNotification: Notification | null = null;
@@ -384,7 +387,7 @@ function notifyAdminNeeded(what: string): void {
   if (!Notification.isSupported()) return;
   const n = new Notification({ title: '관리자 권한 녹화가 필요합니다', body: message, icon: iconPath('icon.png') });
   n.on('click', showWindow);
-  n.show();
+  if (!TEST_HIDDEN) n.show();
   lastNotification = n;
 }
 
@@ -913,7 +916,7 @@ function warnLowSpace(): void {
   if (!Notification.isSupported()) return;
   const n = new Notification({ title: '저장공간 부족', body: message, icon: iconPath('icon.png') });
   n.on('click', showWindow);
-  n.show();
+  if (!TEST_HIDDEN) n.show();
   lowSpaceNotification = n;
 }
 let lowSpaceNotification: Notification | null = null;
@@ -990,12 +993,13 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      ...(TEST_HIDDEN ? { backgroundThrottling: false } : {}),
     },
   });
   win.setMenuBarVisibility(false);
   void win.loadFile(path.join(__dirname, '../renderer/index.html'));
   win.once('ready-to-show', () => {
-    if (!START_HIDDEN || shownOnce) win?.show();
+    if (!TEST_HIDDEN && (!START_HIDDEN || shownOnce)) win?.show();
     shownOnce = true;
   });
   // 닫기(X) = 트레이에 최소화 / 종료 / 취소 창 (트레이 메뉴 "종료"는 확인 없이 종료)

@@ -234,6 +234,8 @@ export interface EngagementTag {
   enemySamples?: number;
   /** 보인 적 팀 색 (게임 기본 색 기준 t1~t8) */
   enemyTeams?: string[];
+  /** 이 교전 앞의 대기로비가 끝나고 본게임이 시작된 시각 (epoch ms). 대기로비를 못 봤으면 없음 */
+  matchStart?: number;
 }
 
 export interface DetectorStatus {

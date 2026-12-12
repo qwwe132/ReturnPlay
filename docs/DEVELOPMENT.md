@@ -70,8 +70,11 @@ npm start
 - **대기로비 제외**: 화면 위쪽 시계(1080 기준 `922,14 – 998,36`)가 10초 넘게 그대로면 로비 (글자 모양이 60픽셀 넘게 바뀌어야 '움직임' —
   시계 칸 배경이 반투명이라 로비에서도 비친 바닥 때문에 최대 37픽셀까지 흔들림). 교전 구간의 절반 이상이
   로비면 클립을 만들지 않고 감지기 로그에 "대기로비 교전 제외"만 남김.
+  화면이 어두워지는 중의 반쯤 지워진 시계는 움직임으로 세지 않음 (본게임 시작 6초 전 시작 위치로 옮길 때 나옴).
   로비가 막 뜬 뒤 약 10초는 로딩 화면과 비교돼 '움직임'으로 읽히므로, 멈춤이 확인되면 멈춰 있던 처음까지 거슬러 로비로 고친다
   (안 고치면 그 10초 안에 끝난 짧은 싸움이 클립이 됨. 2026-12-12 녹화 프레임에서 싸움만 일찍 끝나게 바꿔 재현)
+- **클립 앞 자르기**: 감지기가 교전마다 바로 앞 대기로비가 끝난 시각(`live_start`)을 붙이고, 앱(`src/main/clipWindow.ts`)이 클립을 그보다
+  앞에서 시작하지 않게 함. 판 시작 이벤트는 15초 늦게 와서 쓰지 않음. 키프레임(1초 간격) 때문에 1초 뒤에서 자르되 교전 시작은 넘지 않음
 - **연습 모드 제외** (`src/main/main.ts` skipAsPractice): 게임 로그의 마지막 접속이 `GameClient:InitTester` 이고 그 뒤 로비 복귀가 없으면 연습.
   설정 `savePractice` 가 꺼져 있으면 판·교전 이벤트를 버린다. 감지기의 판은 로비 복귀 때 닫아 다음 일반 판 시작을 놓치지 않게 한다
 - 실제 녹화본 재채점(video.mp4 23분, 라벨 비교): 대기로비 2개 제외, 본게임 교전 9개 중 6개 빨강, 사냥 16개 중 빨강 1개(팀원 사망)
@@ -98,11 +101,14 @@ npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
 npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) + 판정 리포트 (feedbackReport.ts) 단위 테스트
 npm run test:edit       # 클립 편집 (clipEditor.ts): ffmpeg 로 만든 작은 영상을 실제로 자르고 붙여 시작 프레임·순서·끈 소리·용량·취소 뒤 정리·원본 그대로를 확인. 영상 없이 명령 길이만 보려면 node scripts/test-clipedit-plan.mjs
 npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 제목 (characters.ts) 단위 테스트
+npm run test:clipstart  # 교전 클립 시작점: 본게임 시작보다 앞으로 가지 않음 (clipWindow.ts·clipManager.ts, 만든 영상을 실제로 자름)
 npm run test:portrait   # 판 카드 실험체 얼굴 자르기 (portrait.ts)
 npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 (updateCheck.ts). 개발판에서 배너를 보려면 CLIP_ASSIST_FAKE_VERSION=0.3.0 으로 실행 (공개 릴리스가 없으면 CLIP_ASSIST_RELEASES_URL 로 가짜 목록 주소를 줌, 둘 다 개발판에서만)
 npm run test:e2e        # 가짜 녹화 프로그램 + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
 node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
+- 화면에 안 띄우고 돌리기: 환경 변수 `CLIP_ASSIST_TEST_HIDDEN=1` 을 주고 e2e 를 돌리면 앱 창·윈도우 알림이 안 뜨고 전역 단축키도 안 잡음 (테스트일 때만 먹힘).
+  창이 실제로 보이는지는 확인하지 못하므로 배포 직전 한 번은 보통으로 돌리거나 직접 켜 본다
 - 가짜 녹화 프로그램: `scripts/fake-recorder.mjs` 가 내장 녹화 프로그램과 같은 파이프 통신을 하고, csc 로 컴파일한 `fake-recorder.exe`(`scripts/fake-launcher.cs`)가 그것을 띄움.
   앱은 테스트(`CLIP_ASSIST_USER_DATA`)일 때만 `CLIP_ASSIST_RECORDER_EXE` 로 녹화 프로그램 경로를 바꿀 수 있음
 - `e2e-auto.mjs`: node.exe 복사본(`FakeGame.exe`)을 게임으로 써서 녹화 프로그램 실행·종료·비정상 종료 뒤 재시작·시작 프로그램 미등록,

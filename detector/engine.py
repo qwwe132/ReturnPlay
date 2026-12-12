@@ -134,6 +134,8 @@ class Engagement:
     team_combat_ratio: float
     counters_available: bool
     extra: dict = field(default_factory=dict)
+    # 이 교전 앞의 대기로비가 끝나고 본게임 시계가 움직이기 시작한 시각 (대기로비를 못 봤으면 None). 앱이 클립 앞을 여기서 자른다
+    live_start: float | None = None
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -368,6 +370,7 @@ class Engine:
                 self._note_interval(g, "teammate_no_enemy")
                 continue  # 팀원 교전은 적이 충분히 보였을 때만 (한 프레임 잡음 방지)
             self._note_interval(g, "emitted")
+            g.live_start = self._live_start(samples, g.start)
             out.append(g)
         return out
 
@@ -379,6 +382,20 @@ class Engine:
     def _is_lobby(samples: list[Sample], start: float, end: float) -> bool:
         flags = [s.lobby for s in samples if start <= s.t <= end and s.lobby is not None]
         return bool(flags) and sum(flags) / len(flags) >= LOBBY_RATIO
+
+    @staticmethod
+    def _live_start(samples: list[Sample], start: float) -> float | None:
+        """교전 시작 전(또는 시작할 때) 마지막 대기로비가 끝난 시각. 샘플에 대기로비가 없으면 None.
+        판 시작 이벤트는 15초 늦게 와서 첫 교전이 먼저 나갈 수 있으므로, 이미 가진 시계 기록에서 바로 찾는다.
+        그때그때 이 교전 바로 앞의 대기로비를 보므로 이전 판의 시작 시각이 섞이지 않는다."""
+        last = next((i for i in range(len(samples) - 1, -1, -1) if samples[i].t <= start and samples[i].lobby), None)
+        if last is None:
+            return None
+        live = next((s.t for s in samples[last + 1 :] if s.lobby is False), None)
+        if live is None:
+            return None
+        # 시계가 잠깐 안 보이는 사이 교전이 시작됐으면 교전 시작까지만 (교전 장면은 자르지 않음)
+        return min(live, start) if samples[last].t < start else live
 
     def _score(self, samples: list[Sample], start: float, end: float) -> Engagement:
         k_events = to_events([(s.t, s.k) for s in samples], "K")

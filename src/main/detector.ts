@@ -413,5 +413,6 @@ function toTag(m: any): EngagementTag {
     countersAvailable: m.counters_available,
     enemySamples: m.extra?.enemy_samples,
     enemyTeams: m.extra?.enemy_teams,
+    ...(typeof m.live_start === 'number' ? { matchStart: Math.round(m.live_start * 1000) } : {}),
   };
 }
