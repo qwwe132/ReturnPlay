@@ -408,3 +408,86 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .rec-check-verdict .ok { color: var(--ok); font-weight: 600; }
 .rec-check-verdict .bad { color: var(--err); font-weight: 600; }
 .rec-check-verdict .note { color: var(--muted); }
+
+/* 클립 편집 */
+.edit-view { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; }
+.edit-view[hidden] { display: none; }
+.edit-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.edit-stage { position: relative; flex: 1; min-height: 0; background: #000; border-radius: 4px; overflow: hidden; }
+.edit-stage video { position: absolute; inset: 0; visibility: hidden; width: 100%; height: 100%; object-fit: contain; cursor: pointer; display: block; }
+.edit-stage video.on { visibility: visible; }
+.edit-scroll { flex: none; overflow-x: auto; overflow-y: hidden; padding: 4px 0 2px; }
+.edit-track { position: relative; min-width: 100%; }
+.edit-segs, .edit-names { position: absolute; inset: 0; overflow: hidden; }
+.edit-segs > div { position: absolute; top: 0; bottom: 0; overflow: hidden; background: rgba(91, 140, 255, .3); border-radius: 4px; box-shadow: inset 0 0 0 1px var(--bg); }
+.edit-segs > div.cur { background: rgba(91, 140, 255, .6); }
+.edit-segs i { position: absolute; bottom: 9px; height: 10px; min-width: 3px; background: #8a8d96; border-radius: 1px; pointer-events: none; }
+.edit-segs i.pvp { background: var(--accent); }
+.edit-segs b { position: absolute; top: 1px; bottom: 1px; width: min(10px, 35%); background: rgba(91, 140, 255, .75); cursor: ew-resize; }
+.edit-segs b::after { content: ''; position: absolute; left: calc(50% - 1px); top: 12px; bottom: 12px; width: 2px; background: rgba(255, 255, 255, .85); }
+.edit-segs b:hover, .edit-segs .cur b { background: var(--clip); }
+.edit-segs b.cut::after { background: var(--marker); }
+.edit-segs b[data-edge='start'] { left: 1px; border-radius: 4px 0 0 4px; }
+.edit-segs b[data-edge='end'] { right: 1px; border-radius: 0 4px 4px 0; }
+.edit-names { position: relative; height: 22px; }
+.edit-names > div { position: absolute; top: 4px; padding: 0 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
+.edit-names > div.cur { color: var(--text); }
+.edit-names em { margin-right: 6px; font-style: normal; font-weight: 600; color: #9db8ff; }
+.edit-ctl, .edit-trim { display: flex; align-items: center; gap: 6px; flex: none; }
+.edit-trim .muted { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.edit-volume { width: 80px; margin-left: 8px; accent-color: #fff; }
+.edit-bar { position: relative; height: 44px; background: var(--panel-2); border-radius: 4px; cursor: pointer; touch-action: none; user-select: none; }
+.edit-bar.trimming, .edit-bar.trimming b { cursor: ew-resize; }
+.edit-head { position: absolute; top: -4px; bottom: -2px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+.edit-list { display: flex; gap: 8px; overflow-x: auto; flex: none; padding-bottom: 4px; }
+.ed-card { position: relative; flex: none; width: 240px; display: flex; gap: 8px; align-items: center; background: var(--panel-2); border: 1px solid transparent; border-radius: 4px; padding: 6px; cursor: pointer; }
+.ed-card:hover { background: var(--panel-3); }
+.ed-card.sel { background: #4a4b52; border-color: #5d5f67; }
+.ed-card.over { border-color: var(--clip); }
+.ed-thumb { width: 96px; height: 54px; flex: none; background: #000; border-radius: 3px; }
+.ed-card-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11px; }
+.ed-card:has(.ed-card-btns) .ed-card-body { padding-bottom: 16px; }
+.ed-card-body b { font-size: 12px; font-weight: 500; }
+.ed-card-body b, .ed-card-body span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-card-body .cut { color: #9db8ff; }
+.ed-card-btns { position: absolute; right: 4px; bottom: 3px; display: flex; gap: 2px; }
+.ed-card-btns button { height: 18px; padding: 0 6px; background: none; border: 0; border-radius: 3px; color: var(--muted); font-size: 10px; cursor: pointer; }
+.ed-card-btns button:hover:not(:disabled) { background: var(--panel); color: var(--text); }
+.ed-card-btns button:disabled { opacity: .3; cursor: default; }
+.edit-side { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding: 0 2px; }
+.edit-side > #editBack { align-self: flex-end; }
+.edit-side h3 { font-size: 13px; font-weight: 600; margin: 14px 0 2px; }
+.edit-side .inp { width: 100%; }
+.edit-side p { margin: 0; }
+.edit-side p:empty { display: none; }
+.edit-side .note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.edit-side .note.warn, .edit-warn { color: var(--warn); font-size: 12px; line-height: 1.5; }
+.edit-warn.bad { color: var(--err); }
+.edit-sounds[hidden] { display: none; }
+.edit-sounds .check { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+.edit-side #editSave { margin-top: 10px; padding: 9px; }
+.edit-progress { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.edit-progress[hidden] { display: none; }
+.edit-result { font-size: 12px; line-height: 1.5; color: var(--ok); white-space: pre-line; overflow-wrap: anywhere; }
+.edit-result.err { color: var(--err); }
+.edit-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.picker-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.picker-view[hidden] { display: none; }
+.picker-head { display: flex; align-items: center; gap: 8px; flex: none; }
+.picker-head #pickerInfo { font-size: 14px; font-variant-numeric: tabular-nums; }
+.picker-head .inp { max-width: 320px; }
+.picker-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding-right: 4px; }
+.picker-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.picker-group-head .muted { font-size: 12px; margin-right: 4px; }
+.picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.picker-card { position: relative; background: var(--panel-2); border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer; user-select: none; }
+.picker-card:hover { background: var(--panel-3); }
+.picker-card.on { border-color: var(--clip); }
+.picker-card:focus-within:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 1px; }
+.picker-card input { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; margin: 0; accent-color: var(--clip); cursor: pointer; }
+.picker-pic { position: relative; aspect-ratio: 16 / 9; background: #000; }
+.picker-pic canvas, .picker-pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.picker-card:not(.on) .picker-pic canvas { opacity: .55; }
+.picker-len { position: absolute; right: 6px; bottom: 6px; z-index: 1; padding: 1px 5px; border-radius: 3px; background: rgba(0, 0, 0, .75); font-size: 11px; font-variant-numeric: tabular-nums; }
+.picker-text { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.picker-text .fight { color: var(--accent); }

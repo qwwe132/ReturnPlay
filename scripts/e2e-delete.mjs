@@ -226,8 +226,9 @@ await stage('영상 화면 — 판 2개', 5000, (s) => (s.cards.length === 2 ? s
 await cdpEval(`(() => {
   const card = document.querySelector('.mcard[data-key="g3"]');
   card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
-  const b = document.querySelector('#ctxMenu button');
-  if (!b || !/이 판 삭제/.test(b.textContent)) throw new Error('판 메뉴 ' + (b && b.textContent));
+  const items = [...document.querySelectorAll('#ctxMenu button')];
+  const b = items.find((x) => /이 판 삭제/.test(x.textContent));
+  if (!b || b.disabled) throw new Error('판 메뉴 ' + items.map((x) => x.textContent).join(' / '));
   b.click();
   return true;
 })()`);

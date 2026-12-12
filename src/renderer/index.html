@@ -62,6 +62,84 @@
           <div id="daysList" class="days-list"></div>
         </section>
 
+        <!-- 편집할 클립 고르기 -->
+        <section id="pickerView" class="picker-view" hidden>
+          <div class="picker-head">
+            <span id="pickerInfo"></span>
+            <div class="spacer"></div>
+            <select id="pickerAdd" class="inp" title="다른 판의 클립을 섞어 한 영상으로 만들 수 있습니다"></select>
+            <button id="pickerCancel" class="btn" title="고르지 않고 돌아가기 (Esc)">취소</button>
+            <button id="pickerGo" class="btn accent"></button>
+          </div>
+          <div id="pickerBody" class="picker-body"></div>
+        </section>
+
+        <!-- 클립 편집 -->
+        <section id="editView" class="edit-view" hidden>
+          <div class="edit-main">
+            <div class="edit-stage"><video id="editVideo" class="on" preload="auto"></video><video id="editVideo2" preload="auto"></video></div>
+            <div class="edit-ctl">
+              <button id="editPlay" class="vc-btn vc-play" title="재생/일시정지 (Space)" data-icon="vcPlay"></button>
+              <button id="editBack5" class="vc-step" title="5초 뒤로 (←)">−5초</button>
+              <button id="editBackF" class="vc-step" title="1프레임 뒤로 (,)">−1F</button>
+              <button id="editFwdF" class="vc-step" title="1프레임 앞으로 (.)">+1F</button>
+              <button id="editFwd5" class="vc-step" title="5초 앞으로 (→)">+5초</button>
+              <span id="editTime" class="vc-time"></span>
+              <input id="editVolume" class="edit-volume" type="range" min="0" max="1" step="0.05" value="1" title="미리 듣기 음량 (저장되는 소리 크기는 그대로)" />
+              <div class="spacer"></div>
+              <button id="editZoomOut" class="vc-step" title="타임라인 축소 (Ctrl+휠)">−</button>
+              <span class="muted small">타임라인 확대</span>
+              <button id="editZoomIn" class="vc-step" title="타임라인 확대 — 길면 크게 늘려서 자르세요 (Ctrl+휠)">+</button>
+            </div>
+            <div id="editScroll" class="edit-scroll">
+              <div id="editTrack" class="edit-track">
+                <div id="editBar" class="edit-bar">
+                  <div id="editSegs" class="edit-segs"></div>
+                  <div id="editHead" class="edit-head"></div>
+                </div>
+                <div id="editNames" class="edit-names"></div>
+              </div>
+            </div>
+            <div class="edit-trim">
+              <button id="editIn" class="btn small" title="지금 클립을 이 화면부터 (I)">시작 찍기 <kbd>I</kbd></button>
+              <button id="editOut" class="btn small" title="지금 클립을 이 화면까지 (O)">끝 찍기 <kbd>O</kbd></button>
+              <button id="editFit" class="btn small">교전 구간으로 맞추기</button>
+              <button id="editFitAll" class="btn small" title="감지된 교전이 있는 클립을 모두 교전 구간으로 자릅니다">모든 클립 맞추기</button>
+              <button id="editWhole" class="btn small" title="지금 클립을 자르지 않고 전부">클립 전체</button>
+              <div class="spacer"></div>
+              <span id="editRange" class="muted"></span>
+            </div>
+            <div class="edit-list-head">
+              <span id="editListHead" class="muted small"></span>
+              <button id="editRepick" class="btn small" title="편집에 넣을 클립을 다시 고릅니다. 이미 자른 클립은 그대로 남습니다">클립 추가·빼기</button>
+            </div>
+            <div id="editList" class="edit-list"></div>
+          </div>
+          <aside class="edit-side">
+            <button id="editBack" class="btn small">← 돌아가기</button>
+            <h3>넣을 소리</h3>
+            <div id="editSounds" class="edit-sounds">
+              <label class="check"><input id="editSound-game" type="checkbox" /></label>
+              <label class="check"><input id="editSound-other" type="checkbox" /></label>
+              <label class="check"><input id="editSound-mic" type="checkbox" /></label>
+            </div>
+            <p id="editSoundsNote" class="note"></p>
+            <h3>크기</h3>
+            <select id="editSize" class="inp"></select>
+            <p id="editSummary" class="note"></p>
+            <p id="editWarn" class="edit-warn"></p>
+            <button id="editSave" class="btn accent">저장…</button>
+            <p id="editBlocked" class="edit-warn"></p>
+            <div id="editProgress" class="edit-progress" hidden>
+              <span id="editPct" class="small"></span>
+              <div class="progress"><i id="editFill"></i></div>
+              <button id="editCancel" class="btn small">취소</button>
+            </div>
+            <p id="editResult" class="edit-result"></p>
+            <button id="editReveal" class="btn small" hidden>폴더에서 보기</button>
+          </aside>
+        </section>
+
         <div id="playerView" class="player-view">
         <!-- 판 목록 -->
         <div class="strip-row">
@@ -93,6 +171,7 @@
           <button id="btnPrevEng" class="icon-btn" title="이전 교전 (Alt+←)" data-icon="prev"></button>
           <button id="btnNextEng" class="icon-btn" title="다음 교전 (Alt+→)" data-icon="next"></button>
           <button id="btnKeep" class="icon-btn" title="보관 (자동 정리에서 제외)" data-icon="star"></button>
+          <button id="btnEdit" class="icon-btn" title="이 클립만 편집 — 자르고 소리를 골라 새 영상으로 저장" data-icon="scissors"></button>
           <button id="btnExport" class="icon-btn" title="내보내기 — 클립을 원본 화질 그대로 다른 곳에 저장" data-icon="export"></button>
           <button id="btnReveal" class="icon-btn" title="폴더에서 보기" data-icon="folder"></button>
           <button id="btnDelete" class="icon-btn" title="이 클립 삭제" data-icon="trash"></button>
@@ -152,6 +231,7 @@
           <div class="tl-tools">
             <span id="tlInfo" class="muted"></span>
             <label id="tlUncertain" class="check small" hidden title="PvP 점수가 0인 클립(동물 사냥 등)은 기본으로 접어 둡니다"><input id="tlUncertainChk" type="checkbox" /> <span id="tlUncertainText">사냥/불확실 보기</span></label>
+            <button id="btnEditPick" class="btn small" hidden title="클립을 골라 자르고 이어 붙여 새 영상으로 저장합니다">편집</button>
             <button id="btnPickDelete" class="btn small" hidden title="이 판의 사냥/불확실 클립을 골라서 영구 삭제">삭제할 클립 고르기</button>
             <div class="spacer"></div>
             <span class="legend"><i class="lg-eng"></i>교전 <span class="dev-only"><i class="lg-pvp"></i>PvP 신호 </span><i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>

@@ -11,6 +11,8 @@ import { ClipManager } from './clipManager';
 import { Detector } from './detector';
 import { BuiltinRecorder, CAPTURE_LABEL } from './builtinRecorder';
 import { trimTail } from './ffmpeg';
+import { EditCancelled, freePath, previewAudio, probeMedia, renderEdit } from './clipEditor';
+import { EDIT_SIZES, saveBlockedBy, SOUND_KEYS, soundsKnown, type EditClipInfo, type EditRequest, type EditResult } from '../shared/clipEdit';
 import { roisFor } from './rois';
 import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
@@ -694,6 +696,94 @@ async function deleteMatches(reqs: DeleteMatchRequest[]): Promise<DeleteMatchesR
   return { ...r, matchesRemoved, keptLeft: groups.reduce((a, g) => a + g.kept, 0) };
 }
 
+// ---------- 클립 편집: 자르고 이어 붙여 새 파일로 저장 (원본은 읽기만) ----------
+let editJob: AbortController | null = null;
+let lastEdit: string | null = null;
+
+/** 판 진행 중이면 편집 저장을 막는다 — 같은 그래픽카드 인코더·디스크를 나눠 써서 녹화가 끊길 수 있다 */
+function editBlocked(): string | null {
+  return saveBlockedBy({
+    recording: recorder.status.bufferActive,
+    inMatch: !!store.openGame() || !!skippedPractice,
+    matchKnown: detector.status.running && !detector.status.error,
+  });
+}
+
+async function editInfo(c: Clip): Promise<EditClipInfo> {
+  const m = await probeMedia(c.filePath);
+  return { id: c.id, duration: m.duration, width: m.width, height: m.height, fps: m.fps, videoKbps: m.videoKbps, soundsKnown: soundsKnown(c, m.audioStreams) };
+}
+
+async function editSave(req: EditRequest): Promise<EditResult | null> {
+  if (editJob) throw new Error('이미 저장하는 중입니다');
+  const why = editBlocked();
+  if (why) throw new Error(why);
+  if (!EDIT_SIZES.includes(req.size)) throw new Error('저장 크기가 올바르지 않습니다');
+  const job = new AbortController();
+  editJob = job;
+  let stopped: string | null = null;
+  let watch: NodeJS.Timeout | undefined;
+  try {
+    const segments = [];
+    for (const it of req.items) {
+      const c = store.clips.find((x) => x.id === it.clipId);
+      if (!c) throw new Error('목록에서 지워진 클립이 있습니다 — 빼고 다시 저장해 주세요');
+      const info = await probeMedia(c.filePath);
+      segments.push({ file: c.filePath, start: Math.max(0, Number(it.start)), end: Math.min(info.duration, Number(it.end)), info, soundsKnown: soundsKnown(c, info.audioStreams) });
+    }
+    if (!segments.length) throw new Error('저장할 클립이 없습니다');
+    // E2E 는 저장 대화 상자를 조작할 수 없어 저장 경로를 환경 변수로 넘긴다
+    let dest = process.env.CLIP_ASSIST_TEST_EXPORT || null;
+    let overwrite = false;
+    if (!dest) {
+      const last = store.settings.lastExportDir;
+      const dir = last && fs.existsSync(last) ? last : app.getPath('videos');
+      const first = store.clips.find((x) => x.id === req.items[0].clipId)!;
+      const r = await dialog.showSaveDialog(win!, {
+        title: '편집한 영상 저장',
+        defaultPath: freePath(path.join(dir, exportName(first, ' 편집.mp4'))),
+        filters: [{ name: '영상', extensions: ['mp4'] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      // 확장자를 앱이 붙였으면 그 이름은 저장 창이 "바꾸기"를 묻지 않은 것
+      const typed = r.filePath;
+      dest = /\.mp4$/i.test(typed) ? typed : `${typed}.mp4`;
+      overwrite = dest === typed && fs.existsSync(dest);
+      store.updateSettings({ lastExportDir: path.dirname(dest) });
+    }
+    // 저장하는 동안 판이 시작되면 녹화를 지키려고 멈춘다
+    const check = () => {
+      stopped ??= editBlocked();
+      if (stopped) job.abort();
+    };
+    check();
+    watch = setInterval(check, 1000);
+    const r = await renderEdit({
+      segments,
+      sounds: Object.fromEntries(SOUND_KEYS.map((k) => [k, req.sounds?.[k] === true])) as EditRequest['sounds'],
+      size: req.size,
+      dest,
+      overwrite,
+      protect: store.clips.flatMap((c) => [c.filePath, c.sourcePath]),
+      signal: job.signal,
+      gentle: recorder.status.bufferActive,
+      onProgress: (p) => send(Events.editProgress, p),
+    });
+    console.info(`[edit] 저장 (${r.encoder}, ${sizeLabel(r.bytes)})`);
+    lastEdit = r.path;
+    return { path: r.path, bytes: r.bytes };
+  } catch (e) {
+    if (e instanceof EditCancelled) {
+      if (stopped) throw new Error(`저장을 멈췄습니다. ${stopped}`);
+      return null;
+    }
+    throw e;
+  } finally {
+    clearInterval(watch);
+    editJob = null;
+  }
+}
+
 // ---------- 녹화 점검 (설정 → 녹화): 5초 녹화해서 화면이 나오는지 보여 줌 ----------
 const CHECK_SECONDS = 5;
 let recordChecking = false;
@@ -1094,6 +1184,28 @@ function setupIpc(): void {
     return target;
   });
 
+  ipcMain.handle(Invoke.editProbe, async (_e, ids: string[]): Promise<EditClipInfo[]> => {
+    const list = store.clips.filter((c) => ids.includes(c.id));
+    const out: EditClipInfo[] = [];
+    // 클립마다 ffmpeg 를 띄우므로 많이 골랐을 때 한꺼번에 뜨지 않게 몇 개씩
+    for (let i = 0; i < list.length; i += 4) {
+      const some = await Promise.all(list.slice(i, i + 4).map((c) => editInfo(c).catch((e) => (console.warn('[edit]', (e as Error).message), null))));
+      out.push(...some.filter((x): x is EditClipInfo => !!x));
+    }
+    return out;
+  });
+  ipcMain.handle(Invoke.editAudio, (_e, id: string, from: number, seconds: number) => {
+    const c = store.clips.find((x) => x.id === id);
+    if (!c) throw new Error('클립을 찾지 못했습니다');
+    return previewAudio(c.filePath, Number(from) || 0, Number(seconds) || 0);
+  });
+  ipcMain.handle(Invoke.editSave, (_e, req: EditRequest) => editSave(req));
+  ipcMain.handle(Invoke.editCancel, () => editJob?.abort());
+  ipcMain.handle(Invoke.editBlocked, () => editBlocked());
+  ipcMain.handle(Invoke.editReveal, () => {
+    if (lastEdit && !IS_TEST) shell.showItemInFolder(lastEdit);
+  });
+
   // Electron 43 부터 defaultPath 없는 열기 창은 늘 다운로드 폴더에서 열린다 → 마지막으로 고른 폴더(없으면 클립 폴더)를 넘긴다
   let lastPickedDir: string | undefined;
   const pickStartDir = (): string | undefined =>
@@ -1352,8 +1464,17 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
   quitting = true;
+  if (!editJob) return;
+  // 편집 저장 중이면 멈추고 만들다 만 파일을 지운 뒤 끝낸다
+  e.preventDefault();
+  editJob.abort();
+  const wait = setInterval(() => {
+    if (editJob) return;
+    clearInterval(wait);
+    app.quit();
+  }, 100);
 });
 
 app.on('will-quit', () => {

@@ -76,6 +76,8 @@ export class Store {
         games: Array.isArray(raw.games) ? raw.games : [],
       };
       const settings = this.data.settings as unknown as Record<string, unknown>;
+      // 0.2.0(소리 트랙 순서가 달랐던 시험판)에서 바로 올라온 경우: 지금까지의 클립은 소리 구성을 모르는 것으로 둔다
+      if ('recordDiscord' in settings) for (const c of this.data.clips) c.soundTracks = 'unknown';
       for (const k of REMOVED_SETTINGS) delete settings[k];
       // 화질 설정이 생기기 전(0.3.5 이하) 설치본: 비트레이트를 직접 바꿔 둔 사람은 그 값을 그대로 쓴다 (직접 입력).
       // 예전 기본값(20000) 그대로인 사람은 새 기본값(1080p 60 보통)을 따른다
