@@ -262,16 +262,21 @@ class EngineTest(unittest.TestCase):
     def test_fade_before_match_start_is_still_lobby(self):
         """본게임 시작 6초 전 화면이 잠깐 어두워져 시계가 반쯤 지워져도 본게임 시작은 시계가 실제로 움직인 때
         (2026-12-12 14:55 실제 클립: 글자 435픽셀 → 10 → 0 → 397)"""
-        e = Engine(PROFILE)
-        dim = (frame(clock="00:00") * 0.76).astype(np.uint8)  # 255 → 193: 글자 심만 남음
-        black = np.zeros_like(dim)
-        lobby = [frame(clock="00:00")]
-        frames = lobby * 60 + [dim, black, dim] + lobby * 11
-        frames += [frame(clock=f"02:{19 - (i // 2) % 20:02d}", combat=8 <= i < 16) for i in range(38)]
-        frames += [frame(clock=f"01:{59 - i // 2:02d}") for i in range(20)]
-        out, _ = run(e, frames)
-        self.assertEqual([g.live_start for g in out], [1037.0])
-        self.assertEqual([(m.kind, m.t) for m in e.match_events], [("start", 1037.0)])
+        x0, y0, x1, y1 = CLOCK1080
+        full = frame(clock="00:00")
+        for keep in (0.05, 0.5, 0.86):  # 남은 글자 비율. 실제 녹화 37판에서 3% ~ 94% 까지 나옴
+            with self.subTest(keep=keep):
+                e = Engine(PROFILE)
+                dim = full.copy()
+                ys, xs = np.nonzero(dim[y0:y1, x0:x1].min(axis=2) >= 190)
+                gone = np.random.default_rng(0).permutation(len(ys))[int(len(ys) * keep):]
+                dim[y0 + ys[gone], x0 + xs[gone]] = 40
+                frames = [full] * 60 + [dim, np.zeros_like(full), dim] + [full] * 11
+                frames += [frame(clock=f"02:{19 - (i // 2) % 20:02d}", combat=8 <= i < 16) for i in range(38)]
+                frames += [frame(clock=f"01:{59 - i // 2:02d}") for i in range(20)]
+                out, _ = run(e, frames)
+                self.assertEqual([g.live_start for g in out], [1037.0])
+                self.assertEqual([(m.kind, m.t) for m in e.match_events], [("start", 1037.0)])
 
     def test_live_start_when_fight_spans_lobby_end(self):
         """대기로비에서 시작해 본게임까지 이어진 싸움: 본게임 시작 시각은 교전 시작보다 뒤 (앱이 로비 부분만 자른다)"""

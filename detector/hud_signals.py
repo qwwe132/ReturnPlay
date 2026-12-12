@@ -29,11 +29,10 @@ CONFIRM_SAMPLES = 2  # 새 모양이 이만큼 연달아 보여야 '바뀜'
 # 시계: 로비에서도 시계 칸 배경(반투명)에 밝은 바닥이 비치면 10초 안에 최대 37픽셀까지 달라진다 (2026-12-08 녹화).
 # 본게임은 10초 안에 초 자리가 여러 번 바뀌어 최대 차이가 늘 100픽셀을 넘는다 (video.mp4, 2026-12-08 녹화)
 CLOCK_STILL_MAX_PIXELS = 60
-# 화면이 어두워지거나 밝아지는 중의 시계: 직전 글자 안쪽에만(95% 이상) 남고 글자 픽셀이 85% 아래로 줄어든 모양.
+# 화면이 어두워지거나 밝아지는 중의 시계: 직전 글자 안쪽에만(95% 이상) 남고 나머지가 지워진 모양.
 # 대기로비에서 시작 위치로 옮길 때(본게임 시작 6초 전) 이런 프레임이 하나 끼면 시계가 움직인 것으로 보여 시작이 6초 일러졌다
 # (2026-12-12 14:55, fight_20261212_145605.mp4). 본게임에서 숫자가 바뀌면 새 글자가 옛 글자 밖으로 나와 여기 걸리지 않는다
 FADE_INSIDE = 0.95
-FADE_INK = 0.85
 # "나가기" 버튼: 결과 화면은 글자 위쪽이 y=968, 순위표는 987 → 둘 다 들어가게 넉넉히 (1080 기준)
 EXIT_ROI_1080 = (880, 930, 1040, 1040)
 EXIT_MIN_INK = 120  # 글자 픽셀이 이보다 적으면 버튼 없음
@@ -83,8 +82,9 @@ class ShapeChange:
 
 
 def _is_fading(m: np.ndarray, prev: np.ndarray) -> bool:
-    ink = int(m.sum())
-    return ink <= FADE_INK * int(prev.sum()) and int((m & prev).sum()) >= FADE_INSIDE * ink
+    if int((m ^ prev).sum()) <= CLOCK_STILL_MAX_PIXELS:
+        return False  # 그대로인 시계
+    return int((m & prev).sum()) >= FADE_INSIDE * int(m.sum())
 
 
 class ClockStill:
