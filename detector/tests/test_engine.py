@@ -207,6 +207,36 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(out, [])
         self.assertEqual(len(e.lobby_skipped), 1)
 
+    def test_short_fight_right_after_lobby_appears_is_dropped(self):
+        """로딩 화면(시계 자리에 다른 흰 글자) 직후 대기로비: 처음 10초는 시계가 '움직임'으로 보이지만,
+        곧 멈춘 것이 확인되므로 그 사이에 끝난 짧은 싸움도 로비로 본다 (2026-12-12 녹화 11:29·11:45 대기로비)"""
+        e = Engine(PROFILE)
+        loading = frame(hud=False)
+        x0, y0, x1, y1 = CLOCK1080
+        loading[y0:y1, x0:x1 - 30] = 255  # 로딩 화면의 흰 그림이 시계 자리에 비침
+        frames = [loading] * 30
+        frames += [frame(clock="00:00") for _ in range(2)]
+        frames += [frame(combat=True, clock="00:00") for _ in range(10)]  # 로비 1~6초
+        frames += [frame(clock="00:00") for _ in range(50)]
+        first = [e.analyze(f, 1000 + i * 0.5).lobby for i, f in enumerate(frames[:40])]
+        self.assertIs(first[-1], False)  # 이 시점엔 아직 본게임처럼 보인다 (재현 조건)
+        e = Engine(PROFILE)
+        out, _ = run(e, frames)
+        self.assertEqual(out, [])
+        self.assertEqual(len(e.lobby_skipped), 1)
+
+    def test_fight_right_after_match_start_is_kept(self):
+        """대기로비에서 바로 이어진 본게임 시작 3초 뒤의 짧은 싸움은 그대로 내보낸다 (로비로 거슬러 고치지 않음)"""
+        e = Engine(PROFILE)
+        clock = lambda i: f"02:{19 - (i // 2) % 20:02d}"  # noqa: E731
+        frames = [frame(clock="00:00") for _ in range(60)]
+        frames += [frame(clock=clock(i), combat=6 <= i < 16) for i in range(40)]
+        frames += [frame(clock=f"01:{59 - i // 2:02d}") for i in range(20)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(e.lobby_skipped, [])
+        self.assertAlmostEqual(out[0].start, 1033.0, delta=0.5)
+
     def test_running_clock_is_not_lobby(self):
         e = Engine(PROFILE)
         clock = lambda i: f"01:{59 - (i // 2) % 60:02d}"  # 1초마다 줄어드는 본게임 시계  # noqa: E731

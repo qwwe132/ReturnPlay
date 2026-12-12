@@ -154,6 +154,7 @@ const el = {
   setAuto: $<HTMLInputElement>('setAuto'),
   setKeepSource: $<HTMLInputElement>('setKeepSource'),
   setSaveUncertain: $<HTMLInputElement>('setSaveUncertain'),
+  setSavePractice: $<HTMLInputElement>('setSavePractice'),
   setKeepCount: $<HTMLInputElement>('setKeepCount'),
   setKeepDays: $<HTMLInputElement>('setKeepDays'),
   setFrameStep: $<HTMLInputElement>('setFrameStep'),
@@ -1212,6 +1213,7 @@ function renderSettings(): void {
   el.setAuto.checked = s.autoStartBuffer;
   el.setKeepSource.checked = s.keepSourceReplay;
   el.setSaveUncertain.checked = s.saveUncertain;
+  el.setSavePractice.checked = s.savePractice;
   el.setKeepCount.value = String(s.uncertainKeepCount);
   el.setKeepDays.value = String(s.uncertainKeepDays);
   el.setFrameStep.value = String(frameStep);
@@ -1638,6 +1640,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       hotkey: el.setHotkey.value.trim() || 'F9',
       autoStartBuffer: el.setAuto.checked,
       saveUncertain: el.setSaveUncertain.checked,
+      savePractice: el.setSavePractice.checked,
       uncertainKeepCount: Number(el.setKeepCount.value),
       uncertainKeepDays: Number(el.setKeepDays.value),
       storageLimitGB: Number(el.setLimitGB.value),

@@ -210,6 +210,8 @@ class Engine:
         s = Sample(t=t, combat=combat, swords=swords)
         clock_crop = self.native_crop(frame, "clock", CLOCK_SIZE)
         s.lobby = self.clock.update(t, clock_crop)
+        if s.lobby:
+            self._mark_lobby_since(self.clock.still_since)
         s.clock_ink = int(ink_mask(clock_crop).sum()) if clock_crop is not None else 0
         s.exit_score = exit_button_score(self.native_crop(frame, "exit_button", EXIT_SIZE))
         self._apply_match_events(self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score))
@@ -250,6 +252,17 @@ class Engine:
                 self.match_tk.append((t, s.tk))
         self._record_ka(s)
         return s
+
+    def _mark_lobby_since(self, since: float | None) -> None:
+        """시계가 since 부터 그대로였음이 이제 확인됨 → 그동안 본게임·모름으로 적어 둔 샘플도 로비로 고친다.
+        안 고치면 대기로비가 뜨자마자 한 짧은 싸움이 본게임 교전으로 나간다. 교전은 끝나고 SETTLE_SEC(13.5초) 뒤에
+        판정하므로 그 전에 고쳐진다. 본게임 시계는 매초 바뀌어 여기 걸리지 않는다."""
+        if since is None:
+            return
+        for s in reversed(self.samples):
+            if s.t < since:
+                break
+            s.lobby = True
 
     def _record_ka(self, s: Sample) -> None:
         if self.match.in_match and self.match_ka is not None:

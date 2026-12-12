@@ -83,9 +83,15 @@ class ClockStill:
     def __init__(self, still_sec: float = 10.0) -> None:
         self.still_sec = still_sec
         self.hist: deque[tuple[float, np.ndarray]] = deque()
+        # 마지막 update 가 True 였으면, 그 판정에 쓴 '시계가 그대로였던' 구간의 시작 시각
+        self.still_since: float | None = None
 
     def update(self, t: float, crop: np.ndarray | None) -> bool | None:
-        """True = 로비(시계 멈춤), False = 본게임(시계 움직임), None = 아직 모름/시계 안 보임."""
+        """True = 로비(시계 멈춤), False = 본게임(시계 움직임), None = 아직 모름/시계 안 보임.
+
+        대기로비가 막 뜬 뒤 약 10초는 기록에 로딩 화면이 섞여 있어 False 로 나온다 (2026-12-12 녹화, 세 판 모두).
+        엔진은 True 가 나온 순간 still_since 까지 거슬러 로비로 고쳐 적는다."""
+        self.still_since = None
         if crop is None:
             return None
         m = ink_mask(crop)
@@ -98,7 +104,10 @@ class ClockStill:
             return None
         if any(int((m ^ h).sum()) > CLOCK_STILL_MAX_PIXELS for _, h in self.hist):
             return False
-        return True if t - self.hist[0][0] >= self.still_sec - 1.0 else None
+        if t - self.hist[0][0] < self.still_sec - 1.0:
+            return None
+        self.still_since = self.hist[0][0]
+        return True
 
 
 @lru_cache(maxsize=1)

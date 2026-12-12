@@ -16,7 +16,7 @@ import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
 import { GB, pickStorageVictims } from './storagePolicy';
 import { buildFeedbackReport } from './feedbackReport';
-import { characterFor, GameLogTail, lobbyReturnAfter, readGameLog, type LogEvent } from './gameLog';
+import { characterFor, GameLogTail, inPracticeAt, lobbyReturnAfter, readGameLog, type LogEvent } from './gameLog';
 import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
 import { feedbackUrl, flushTelemetry, initTelemetry, reportMatchMetrics, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
@@ -455,6 +455,15 @@ function sendMatchMetrics(g: GameRecord, ka: DetectorMatchKA, tags: EngagementTa
   }
 }
 
+/** 저장하지 않기로 한 연습 판 (감지기에는 열려 있지만 판 기록은 만들지 않음). 감지기의 판을 로비 복귀 때 닫으려고 기억한다 —
+ *  안 닫으면 바로 이어진 일반 판의 시작 이벤트가 오지 않을 수 있다 */
+let skippedPractice: { startAt: number } | null = null;
+
+/** 이 시각의 화면이 저장하지 않을 연습 모드인지 (설정 "연습 모드도 저장"이 꺼져 있을 때). 지금 실행 로그만 본다 */
+function skipAsPractice(at: number): boolean {
+  return !store.settings.savePractice && inPracticeAt(readGameLog(undefined, ['Player.log']), at);
+}
+
 /** 판이 열려 있는 동안 게임 로그(Player.log)를 이어 읽어, 판 시작 뒤 로비 복귀가 찍히면 판을 닫는다.
  *  전체화면 게임을 알트탭해 결과 화면을 안 보면 화면 신호(나가기 버튼·로비 시계·HUD 사라짐)가 하나도 안 와서
  *  판이 게임을 끌 때까지 열려 있었다 (2026-12-10). 감지기가 닫으면 끝 시각·K·TK 는 평소처럼 마지막 본게임 화면 기준 */
@@ -462,7 +471,8 @@ let logTail: GameLogTail | null = null;
 let logLobby: LogEvent[] = [];
 let logEnding = false;
 async function endMatchFromGameLog(): Promise<void> {
-  const open = store.openGame();
+  const game = store.openGame();
+  const open = game ?? skippedPractice;
   if (!open) {
     logTail = null;
     logLobby = [];
@@ -477,7 +487,9 @@ async function endMatchFromGameLog(): Promise<void> {
   try {
     const ended = await detector.endMatch('game_log');
     // 감지기가 판을 몰랐거나(재시작 등) 응답하지 않으면 로그 시각으로 직접 닫는다
-    if (!ended && store.openGame()?.id === open.id) await endMatch(open.id, at, 'game_log');
+    if (!game) {
+      if (skippedPractice === open) skippedPractice = null;
+    } else if (!ended && store.openGame()?.id === game.id) await endMatch(game.id, at, 'game_log');
   } finally {
     logEnding = false;
   }
@@ -1196,6 +1208,7 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.barCustomColors !== undefined) out.barCustomColors = sanitizeBarColors(patch.barCustomColors);
   if (patch.barHintDismissed !== undefined) out.barHintDismissed = !!patch.barHintDismissed;
   delete out.barHintAt; // 메인만 정한다 (감지기 안내)
+  if (patch.savePractice !== undefined) out.savePractice = !!patch.savePractice;
   if (patch.notifyMatchEnd !== undefined) out.notifyMatchEnd = !!patch.notifyMatchEnd;
   // 아래 둘은 메인만 정한다 (배너 [나중에]·윈도우 알림)
   delete out.dismissedUpdate;
@@ -1256,6 +1269,7 @@ app.whenReady().then(() => {
     send(Events.settings, store.settings);
   });
   detector.on('engagement', (tag: EngagementTag) => {
+    if (skipAsPractice(tag.start)) return;
     if (store.openGame()) matchTags.push(tag);
     clips.addEngagement(tag);
   });
@@ -1268,6 +1282,7 @@ app.whenReady().then(() => {
   auto.on('notice', (n) => send(Events.notice, n));
   // 게임 프로그램 종료: 열린 판이 있으면 닫고 알림, 판으로 안 잡힌 클립만 있으면 그것만 알림
   auto.on('session-end', (s: { startedAt: number; endedAt: number }) => {
+    skippedPractice = null;
     const open = store.openGame();
     if (open) void endMatch(open.id, s.endedAt, 'exit');
     else {
@@ -1279,11 +1294,20 @@ app.whenReady().then(() => {
     const open = store.openGame();
     if (m.event === 'start') {
       if (open) return;
+      skippedPractice = null;
+      // 판 시작(m.t)은 로딩 화면 때로 잡혀 접속 기록보다 이를 수 있다 — 이벤트는 15초 뒤에 오므로 지금 기준으로 본다
+      if (skipAsPractice(Date.now())) {
+        skippedPractice = { startAt: m.t };
+        send(Events.notice, { level: 'info', message: '연습 모드 — 자동 저장 안 함 (F9 직접 저장은 됩니다. 설정 → 클립에서 바꿀 수 있음)' });
+        return;
+      }
       matchTags = [];
       store.startGame(auto.status.game ?? 'screen', m.t);
       fillCharacters();
       send(Events.games, store.games);
       auto.setInMatch(true);
+    } else if (skippedPractice) {
+      skippedPractice = null;
     } else if (open) {
       void endMatch(open.id, m.t, m.reason, { k: m.k, tk: m.tk }, m.ka);
     }

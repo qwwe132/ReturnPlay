@@ -8,6 +8,7 @@
 // 6) 게임을 끄면 열린 판은 'exit' 로 닫히고 버퍼·녹화 프로그램도 꺼진다 (클립 저장 뒤). 다시 켜면 다시 띄운다
 // 7) 녹화 중에 녹화 프로그램이 죽으면 앱이 다시 띄우고 버퍼를 다시 켠다
 // 8) 결과 화면을 안 봐도 게임 로그(Player.log)의 로비 복귀 줄로 판이 끝난다
+// 8-2) 연습 모드(게임 로그 InitTester)는 판 기록도 자동 클립도 없고 F9 는 저장된다. 바로 이어진 일반 판은 정상으로 열린다
 // 9) 사용자가 버퍼를 직접 껐다 켰으면 게임 종료 때 그 버퍼(와 녹화 프로그램)는 그대로 둔다
 // 사용자 설정·시작 프로그램은 건드리지 않는다 (임시 CLIP_ASSIST_USER_DATA). 프로세스는 PID 로만 종료.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
@@ -22,7 +23,7 @@ import { appCommand, fakeRecorder, PACKAGED } from './e2e-app.mjs';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CDP_PORT = 9341;
-const GLOBAL_TIMEOUT_MS = 300_000;
+const GLOBAL_TIMEOUT_MS = 480_000;
 const POLL_MS = 1000;
 const CDP_CALL_TIMEOUT_MS = 5000;
 
@@ -199,6 +200,7 @@ const STATE_EXPR = `window.api.getState().then(s => ({
   devMenuVisible: document.getElementById('btnCalib').offsetParent !== null,
   matchCards: [...document.querySelectorAll('.mcard')].map(e => e.textContent),
   toasts: [...document.querySelectorAll('#toasts > *')].map(e => e.textContent),
+  fightStarts: [...s.pending.flatMap(p => p.engagements ? p.markers : []), ...s.clips.flatMap(c => c.markers.filter(m => m.kind === 'engagement').map(m => m.at))],
   clips: s.clips.map(c => ({ file: c.filePath, duration: c.duration, engagements: c.engagements?.length ?? 0, endAt: c.endAt }))
 }))`;
 
@@ -302,6 +304,29 @@ log('가짜 게임 로그에 로비 복귀 줄 추가 (결과 화면은 아직)'
 fs.appendFileSync(path.join(erLogDir, 'Player.log'), `\r\n[INFO][PC][${logTime(Date.now())}][1][LoadingView:Show:136] [PROFILE TIME][LOADING][LOBBY]\r\n`);
 await stage('게임 로그 로비 복귀 → 판 끝', 20_000, (s) =>
   s.games[logMatchIdx]?.endAt && !s.auto.inMatch ? `끝난 이유 ${s.games[logMatchIdx].endReason}` : null,
+);
+
+// 8-2) 연습 모드: 화면은 본게임과 똑같이 반복되지만(한 바퀴 약 70초) 판도 교전 클립도 생기면 안 된다
+const erLog = (msg) => fs.appendFileSync(path.join(erLogDir, 'Player.log'), `[INFO][PC][${logTime(Date.now())}][1]${msg}\r\n`);
+log('게임 로그에 연습 모드 접속 추가');
+const before = await stage('연습 전 대기 클립 없음', 20_000, (s) => (s.pending.length === 0 ? `판 ${s.games.length}개, 클립 ${s.clips.length}개` : null));
+// 가짜 화면은 로그와 따로 돌아 접속 줄 직전에 교전이 시작될 수 있다 (실제 게임은 접속 뒤에야 HUD 가 뜸) → 접속 뒤에 시작한 교전만 따진다
+const practiceAt = Date.now();
+erLog('[GameClient:InitTester:265] [GameClient] standalone: True, host: localhost:1, userId: 1');
+await stage('연습 모드 안내 (판은 안 열림)', 90_000, (s) => s.toasts.find((t) => t.includes('연습 모드')) ?? null);
+for (const until = Date.now() + 75_000; Date.now() < until; await new Promise((r) => setTimeout(r, POLL_MS))) {
+  const s = await poll();
+  if (s.pollError) continue;
+  if (s.games.length !== before.games.length || s.auto.inMatch) finish(false, '연습 모드인데 판이 열림');
+  if (s.fightStarts.some((at) => at > practiceAt)) finish(false, '연습 모드인데 교전 클립이 저장됨');
+}
+await cdpEval('window.api.mark().then(() => true)');
+await stage('연습 모드에서도 F9 저장 대기', 10_000, (s) => (s.pending.some((p) => p.engagements === 0) ? '대기 중' : null));
+erLog('[LoadingView:Show:136] [PROFILE TIME][LOADING][LOBBY]');
+await new Promise((r) => setTimeout(r, 4000)); // 앱이 로비 복귀를 읽고(3초마다) 감지기의 연습 판을 닫을 시간
+erLog('[GameClient:Init:232] [GameClient] battleTokenKey: , host: 0.0.0.0, userId: 1');
+await stage('연습 뒤 바로 이어진 일반 판은 정상으로 열림', 90_000, (s) =>
+  s.games.length === before.games.length + 1 && s.auto.inMatch && s.clips.some((c) => c.engagements === 0) ? `판 ${s.games.length}개, F9 클립 저장됨` : null,
 );
 
 // 9) 사용자가 버퍼 버튼으로 껐다 다시 켠 버퍼는 사용자 것 → 게임 종료 때 끄지 않는다

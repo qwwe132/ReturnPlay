@@ -293,6 +293,7 @@
             <label class="field"><span class="fl">마커 단축키</span><span class="ctl"><input id="setHotkey" class="inp tiny" placeholder="F9" /><span class="unit"></span></span></label>
             <label class="field"><span class="fl">저장 폴더</span><span class="ctl"><span id="setDir" class="path"></span><button id="btnDir" class="btn small">변경</button></span></label>
             <label class="check dev-only" title="내장 녹화는 저장 폴더 아래 .replay-buffer 에 버퍼 전체(수 분)를 먼저 저장하고 클립 길이로 자릅니다. 켜면 그 원본을 지우지 않습니다 (감지·자르기 확인용)"><input id="setKeepSource" type="checkbox" /> 원본 리플레이 유지 (끄면 잘라낸 뒤 삭제)</label>
+            <label class="check" title="끄면 연습 모드는 판 기록과 자동 클립을 남기지 않습니다. F9 직접 저장은 그대로 됩니다"><input id="setSavePractice" type="checkbox" /> 연습 모드도 저장</label>
             <h3 class="sub" title="PvP 점수가 0이고 F9 마커도 없는 클립 (동물 사냥 등)">사냥/불확실 클립</h3>
             <label class="check" title="끄면 PvP 교전과 F9 마커만 저장합니다"><input id="setSaveUncertain" type="checkbox" /> 저장하기</label>
             <label class="field" title="판이 끝날 때 정리합니다. 넘으면 오래된 것부터 휴지통으로"><span class="fl">최대 개수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepCount" class="inp tiny" type="number" min="0" /><span class="unit">개</span></span></label>
