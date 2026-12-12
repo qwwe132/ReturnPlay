@@ -13,6 +13,7 @@ import {
   type EditSounds,
 } from '../shared/clipEdit';
 import { ICONS } from './icons';
+import { ClipThumbs } from './clipThumbs';
 import { SoundMixer } from './soundMixer';
 
 interface Item {
@@ -27,9 +28,12 @@ interface Deps {
   api: RendererApi;
   /** 클립이 속한 판 제목 (카드에 표시) */
   titleOf: (c: ClipView) => string;
+  thumbs: ClipThumbs;
   toast: (n: Notice) => void;
   show: () => void;
   back: () => void;
+  /** 넣고 뺄 클립 다시 고르기 (지금 넣은 클립 id) */
+  pick: (ids: string[]) => void;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -84,7 +88,12 @@ export class EditView {
     this.bind();
   }
 
-  async open(clips: ClipView[]): Promise<void> {
+  get busy(): boolean {
+    return !!this.saving;
+  }
+
+  /** keep: 지금 편집하던 것에서 클립만 넣고 뺀다 (남은 클립의 자른 지점·순서와 소리·크기는 그대로) */
+  async open(clips: ClipView[], keep = false): Promise<void> {
     // 저장 중에는 편집 내용을 바꾸지 않고 그 화면으로 돌아간다
     if (this.saving) {
       this.active = true;
@@ -98,27 +107,43 @@ export class EditView {
       return;
     }
     const gen = ++this.openGen;
-    const infos = new Map((await this.d.api.editProbe(list.map((c) => c.id))).map((i) => [i.id, i]));
+    const fresh = keep ? list.filter((c) => !this.items.some((i) => i.clip.id === c.id)) : list;
+    const infos = new Map(fresh.length ? (await this.d.api.editProbe(fresh.map((c) => c.id))).map((i) => [i.id, i]) : []);
     if (gen !== this.openGen) return;
-    const ok = list.filter((c) => infos.has(c.id));
-    if (ok.length < list.length) this.d.toast({ level: 'error', message: `클립 ${list.length - ok.length}개는 파일을 읽지 못해 뺐습니다` });
-    if (!ok.length) return;
-    this.items = ok.map((clip) => {
+    const ok = fresh.filter((c) => infos.has(c.id));
+    if (ok.length < fresh.length) this.d.toast({ level: 'error', message: `클립 ${fresh.length - ok.length}개는 파일을 읽지 못해 뺐습니다` });
+    const before = keep ? this.items : [];
+    const kept = before.filter((i) => list.some((c) => c.id === i.clip.id));
+    if (!ok.length && !kept.length) return;
+    const now = keep ? this.item : undefined;
+    const byTime = before.every((i, n) => !n || before[n - 1].clip.startAt <= i.clip.startAt);
+    const added = ok.map((clip) => {
       const info = infos.get(clip.id)!;
-      const thumb = h('canvas', 'ed-thumb');
-      thumb.width = 128;
-      thumb.height = 72;
-      return { clip, info, start: 0, end: info.duration, thumb };
+      return { clip, info, start: 0, end: info.duration, thumb: ClipThumbs.canvas('ed-thumb') };
     });
-    this.cur = 0;
-    this.sounds = { game: true, other: true, mic: true };
+    this.items = [...kept, ...added];
+    // 순서를 손대지 않았으면 시간순으로 끼워 넣고, 바꿔 놨으면 그 순서 뒤에 붙인다
+    if (byTime) this.items.sort((a, b) => a.clip.startAt - b.clip.startAt);
+    this.cur = Math.max(0, now ? this.items.indexOf(now) : 0);
     this.done = this.error = null;
-    this.mixer.clear();
+    if (!keep) {
+      this.sounds = { game: true, other: true, mic: true };
+      this.mixer.clear();
+    }
     this.active = true;
     this.d.show();
     void this.refreshBlocked();
-    this.select(0, 0);
-    void this.drawThumbs(gen);
+    this.select(this.cur);
+    for (const i of added) this.d.thumbs.fill(i.thumb, i.clip);
+  }
+
+  /** 고르기에서 취소하고 편집하던 화면으로 */
+  resume(): void {
+    if (!this.items.length) return this.d.back(); // 그 사이 클립이 모두 지워짐
+    this.active = true;
+    this.d.show();
+    void this.refreshBlocked();
+    this.render();
   }
 
   /** 다른 화면으로 나갈 때 (저장은 계속된다) */
@@ -412,6 +437,7 @@ export class EditView {
 
   private renderList(): void {
     const many = this.items.length > 1;
+    $<HTMLButtonElement>('editRepick').disabled = !!this.saving;
     $('editListHead').textContent = many ? '이어 붙일 순서 — 끌거나 화살표로 바꾸고, ✕ 로 뺍니다 (원본 클립은 그대로)' : '클립 하나 — 자르기만 합니다 (원본 클립은 그대로)';
     $('editList').replaceChildren(...this.items.map((it, i) => this.card(it, i, many)));
   }
@@ -520,35 +546,6 @@ export class EditView {
     $('editPct').textContent = p.attempt > 1 ? `크기를 맞추려고 다시 만드는 중 (${p.attempt}번째) ${pct}%` : `저장하는 중 ${pct}%`;
   }
 
-  /** 카드 그림: 교전 시작 무렵(없으면 가운데) 한 장면 */
-  private async drawThumbs(gen: number): Promise<void> {
-    const v = document.createElement('video');
-    v.muted = true;
-    v.preload = 'auto';
-    for (const it of [...this.items]) {
-      if (gen !== this.openGen) break;
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 5000);
-        const end = () => (clearTimeout(timer), resolve());
-        v.onerror = end;
-        v.onloadedmetadata = () => {
-          const r = fightRange(it.clip, it.info.duration, 0, 0);
-          v.currentTime = r ? Math.min(r.start + 1, r.end) : it.info.duration / 2;
-        };
-        v.onseeked = () => {
-          const s = Math.min(128 / v.videoWidth, 72 / v.videoHeight);
-          const [w, hh] = [v.videoWidth * s, v.videoHeight * s];
-          it.thumb.getContext('2d')?.drawImage(v, (128 - w) / 2, (72 - hh) / 2, w, hh);
-          end();
-        };
-        v.src = it.clip.fileUrl;
-      });
-    }
-    v.onerror = null;
-    v.removeAttribute('src');
-    v.load();
-  }
-
   // ---------- 조작 ----------
 
   private bind(): void {
@@ -558,6 +555,7 @@ export class EditView {
         (document.activeElement as HTMLElement | null)?.blur(); // 단축키가 다시 영상에 가도록
       });
     on('editBack', () => this.d.back());
+    on('editRepick', () => this.d.pick(this.items.map((i) => i.clip.id)));
     on('editPlay', () => this.toggle());
     this.video.addEventListener('click', () => this.toggle());
     on('editFromStart', () => this.select(0, undefined, true));

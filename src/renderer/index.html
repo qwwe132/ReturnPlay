@@ -62,6 +62,18 @@
           <div id="daysList" class="days-list"></div>
         </section>
 
+        <!-- 편집할 클립 고르기 -->
+        <section id="pickerView" class="picker-view" hidden>
+          <div class="picker-head">
+            <span id="pickerInfo"></span>
+            <div class="spacer"></div>
+            <select id="pickerAdd" class="inp" title="다른 판의 클립을 섞어 한 영상으로 만들 수 있습니다"></select>
+            <button id="pickerCancel" class="btn" title="고르지 않고 돌아가기 (Esc)">취소</button>
+            <button id="pickerGo" class="btn accent"></button>
+          </div>
+          <div id="pickerBody" class="picker-body"></div>
+        </section>
+
         <!-- 클립 편집 -->
         <section id="editView" class="edit-view" hidden>
           <div class="edit-main">
@@ -93,7 +105,10 @@
               <div class="spacer"></div>
               <span id="editRange" class="muted"></span>
             </div>
-            <div id="editListHead" class="muted small"></div>
+            <div class="edit-list-head">
+              <span id="editListHead" class="muted small"></span>
+              <button id="editRepick" class="btn small" title="편집에 넣을 클립을 다시 고릅니다. 이미 자른 클립은 그대로 남습니다">클립 추가·빼기</button>
+            </div>
             <div id="editList" class="edit-list"></div>
           </div>
           <aside class="edit-side">
@@ -152,7 +167,7 @@
           <button id="btnPrevEng" class="icon-btn" title="이전 교전 (Alt+←)" data-icon="prev"></button>
           <button id="btnNextEng" class="icon-btn" title="다음 교전 (Alt+→)" data-icon="next"></button>
           <button id="btnKeep" class="icon-btn" title="보관 (자동 정리에서 제외)" data-icon="star"></button>
-          <button id="btnEdit" class="icon-btn" title="편집 — 자르고 소리를 골라 새 영상으로 저장" data-icon="scissors"></button>
+          <button id="btnEdit" class="icon-btn" title="이 클립만 편집 — 자르고 소리를 골라 새 영상으로 저장" data-icon="scissors"></button>
           <button id="btnExport" class="icon-btn" title="내보내기 — 클립을 원본 화질 그대로 다른 곳에 저장" data-icon="export"></button>
           <button id="btnReveal" class="icon-btn" title="폴더에서 보기" data-icon="folder"></button>
           <button id="btnDelete" class="icon-btn" title="이 클립 삭제" data-icon="trash"></button>
@@ -212,8 +227,7 @@
           <div class="tl-tools">
             <span id="tlInfo" class="muted"></span>
             <label id="tlUncertain" class="check small" hidden title="PvP 점수가 0인 클립(동물 사냥 등)은 기본으로 접어 둡니다"><input id="tlUncertainChk" type="checkbox" /> <span id="tlUncertainText">사냥/불확실 보기</span></label>
-            <button id="btnEditMatch" class="btn small" hidden title="이 판의 교전 클립을 시간순으로 이어 편집합니다 (사냥/불확실 제외)">이 판 편집</button>
-            <button id="btnEditPick" class="btn small" hidden title="클립을 여러 개 골라 하나로 이어 붙입니다. 고르는 동안 다른 판으로 옮겨 가도 됩니다">골라서 편집</button>
+            <button id="btnEditPick" class="btn small" hidden title="클립을 골라 자르고 이어 붙여 새 영상으로 저장합니다">편집</button>
             <button id="btnPickDelete" class="btn small" hidden title="이 판의 사냥/불확실 클립을 골라서 영구 삭제">삭제할 클립 고르기</button>
             <div class="spacer"></div>
             <span class="legend"><i class="lg-eng"></i>교전 <span class="dev-only"><i class="lg-pvp"></i>PvP 신호 </span><i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>
@@ -224,16 +238,6 @@
             <div id="tlPlayhead" class="tl-playhead"></div>
           </div>
           <div id="tlAxis" class="tl-axis"></div>
-          <!-- 편집할 클립 고르기 -->
-          <div id="editPickPanel" class="pick-panel" hidden>
-            <div class="pick-head">
-              <span id="editPickInfo"></span>
-              <div class="spacer"></div>
-              <button id="editPickGo" class="btn small accent">편집</button>
-              <button id="editPickCancel" class="btn small">취소</button>
-            </div>
-            <div id="editPickList" class="pick-list"></div>
-          </div>
           <!-- 사냥/불확실 골라서 삭제 -->
           <div id="pickPanel" class="pick-panel" hidden>
             <div class="pick-head">

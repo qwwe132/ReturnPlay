@@ -459,4 +459,24 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .edit-progress[hidden] { display: none; }
 .edit-result { font-size: 12px; line-height: 1.5; color: var(--ok); white-space: pre-line; overflow-wrap: anywhere; }
 .edit-result.err { color: var(--err); }
-.tl-clip.edit-on { background: var(--clip); }
+.edit-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.picker-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.picker-view[hidden] { display: none; }
+.picker-head { display: flex; align-items: center; gap: 8px; flex: none; }
+.picker-head #pickerInfo { font-size: 14px; font-variant-numeric: tabular-nums; }
+.picker-head .inp { max-width: 320px; }
+.picker-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding-right: 4px; }
+.picker-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.picker-group-head .muted { font-size: 12px; margin-right: 4px; }
+.picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.picker-card { position: relative; background: var(--panel-2); border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer; user-select: none; }
+.picker-card:hover { background: var(--panel-3); }
+.picker-card.on { border-color: var(--clip); }
+.picker-card:focus-within:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 1px; }
+.picker-card input { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; margin: 0; accent-color: var(--clip); cursor: pointer; }
+.picker-pic { position: relative; aspect-ratio: 16 / 9; background: #000; }
+.picker-pic canvas, .picker-pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.picker-card:not(.on) .picker-pic canvas { opacity: .55; }
+.picker-len { position: absolute; right: 6px; bottom: 6px; z-index: 1; padding: 1px 5px; border-radius: 3px; background: rgba(0, 0, 0, .75); font-size: 11px; font-variant-numeric: tabular-nums; }
+.picker-text { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.picker-text .fight { color: var(--accent); }
