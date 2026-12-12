@@ -105,7 +105,7 @@ for i, f in enumerate(seq): cv2.imwrite(f"{sys.argv[1]}/{i:04d}.png", cv2.cvtCol
 );
 if (gen.status !== 0) finish(false, `합성 프레임 생성 실패: ${gen.stderr || gen.error}`);
 const replay = path.join(work, 'replay.mp4');
-execFileSync(require('ffmpeg-static'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30', '-t', '120', '-c:v', 'libx264', '-g', '60', replay], { timeout: 60_000 });
+execFileSync(require('ffmpeg-static'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30', '-t', '120', '-c:v', 'libx264', '-g', '30', replay], { timeout: 60_000 });
 
 rec = fakeRecorder(ROOT, recDir, { frame: framesDir, replay });
 // 가짜 게임: node.exe 복사본을 다른 이름으로 실행 (프로세스 이름만 맞으면 됨)
@@ -116,7 +116,7 @@ fs.writeFileSync(
   path.join(userData, 'store.json'),
   JSON.stringify({
     settings: {
-      preSeconds: 10,
+      preSeconds: 30, // 본게임 시작~첫 교전(15초)보다 길게 → 클립이 대기로비까지 거슬러 가지 않는지 확인
       postSeconds: 120, // 판 끝(결과 화면) 시점에 아직 저장 대기 중이도록 길게 → 판 끝에 즉시 저장되는지 확인
       maxClipSeconds: 120,
       hotkey: 'F9',
@@ -201,7 +201,7 @@ const STATE_EXPR = `window.api.getState().then(s => ({
   matchCards: [...document.querySelectorAll('.mcard')].map(e => e.textContent),
   toasts: [...document.querySelectorAll('#toasts > *')].map(e => e.textContent),
   fightStarts: [...s.pending.flatMap(p => p.engagements ? p.markers : []), ...s.clips.flatMap(c => c.markers.filter(m => m.kind === 'engagement').map(m => m.at))],
-  clips: s.clips.map(c => ({ file: c.filePath, duration: c.duration, engagements: c.engagements?.length ?? 0, endAt: c.endAt }))
+  clips: s.clips.map(c => ({ file: c.filePath, duration: c.duration, engagements: c.engagements?.length ?? 0, startAt: c.startAt, endAt: c.endAt, matchStart: c.engagements?.[0]?.matchStart, fightAt: c.engagements?.[0]?.start }))
 }))`;
 
 async function poll() {
@@ -376,6 +376,9 @@ if (PACKAGED ? !/교전 [1-9]/.test(noti.body) || noti.body.includes('PvP') : !n
   problems.push(`알림 내용 "${noti.body}"`);
 if (!ended.toasts.some((t) => t.includes('이번 판 교전 클립'))) problems.push(`앱 안 알림 없음: ${JSON.stringify(ended.toasts)}`);
 if (!metricsLines.length || !/교전 [1-9]/.test(metricsLines[0])) problems.push(`판 끝 감지 지표 로그 ${JSON.stringify(metricsLines)}`);
+// 앞 여유 30초 > 본게임 시작~교전 15초: 클립은 본게임 시작에서 시작해야 한다 (전체 시작점 오차 여유 1초), 교전은 그대로 들어 있어야 한다
+if (!fight.matchStart || fight.startAt < fight.matchStart - 1000 || fight.startAt > fight.fightAt || fight.fightAt - fight.startAt > 20_000)
+  problems.push(`클립 앞에 대기로비가 들어감: 클립 시작 ${fight.startAt}, 본게임 시작 ${fight.matchStart}, 교전 ${fight.fightAt}`);
 if (fight.duration > 60) problems.push(`클립 길이 ${fight.duration}s — 판 끝에 즉시 저장되지 않음 (postSeconds 120)`);
 // 판 기록: 첫 판은 결과 화면으로, 두 번째 판은 게임 종료로 끝남. 판 카드에 교전 수 표시
 const fin = await poll();
