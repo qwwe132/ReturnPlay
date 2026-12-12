@@ -14,7 +14,7 @@ const load = async (entry, name) => {
   await build({ entryPoints: [entry], outfile: out, bundle: true, format: 'esm', platform: 'node', logLevel: 'silent' });
   return import(pathToFileURL(out).href);
 };
-const { parseGameLog, characterFor, readGameLog, lobbyReturnAfter, GameLogTail } = await load('src/main/gameLog.ts', 'gamelog.mjs');
+const { parseGameLog, characterFor, readGameLog, lobbyReturnAfter, inPracticeAt, GameLogTail } = await load('src/main/gameLog.ts', 'gamelog.mjs');
 const { characterName, gameTitle, countsFromEngagements, CHARACTER_NAMES } = await load('src/shared/characters.ts', 'chars.mjs');
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 
@@ -105,6 +105,24 @@ test('판 시작 뒤 첫 로비 복귀를 판 끝으로 (판 전 로비 복귀�
   assert.equal(lobbyReturnAfter(ev, at('2026-12-10 23:08:00')), null);
   // 로비 복귀 기록이 실험체 판단의 접속 기록으로 섞이지 않는다
   assert.deepEqual(characterFor(ev, at('2026-12-10 23:04:00'), at('2026-12-10 23:07:00')), { code: 35, practice: true });
+});
+
+test('연습 모드 안인지: 연습 접속 ~ 로비 복귀 사이만 true, 바로 이어진 일반 판·모르는 때는 false', () => {
+  // 2026-12-12 실제 순서: 일반 판 끝 → 연습 → 로비 → 일반 판
+  const ev = parseGameLog([
+    L('2026-12-12 14:54:10,043', 'GameClient:Init:232', '[GameClient] battleTokenKey: , host: 0.0.0.0, userId: 1'),
+    L('2026-12-12 15:13:36,825', 'LoadingView:Show:136', '[PROFILE TIME][LOADING][LOBBY]'),
+    L('2026-12-12 15:14:34,958', 'GameClient:InitTester:265', '[GameClient] standalone: True, host: localhost:36947, userId: 1'),
+    L('2026-12-12 15:14:38,006', 'ItemGuide:UpdateGuide:54', '[InitGuide] Start Load Guide. CharacterCode(86))'),
+    L('2026-12-12 15:16:12,531', 'LoadingView:Show:136', '[PROFILE TIME][LOADING][LOBBY]'),
+    L('2026-12-12 15:18:11,288', 'GameClient:Init:232', '[GameClient] battleTokenKey: , host: 0.0.0.0, userId: 1'),
+  ].join('\r\n'));
+  assert.equal(inPracticeAt(ev, at('2026-12-12 14:40:00')), false); // 접속 기록 전 = 모름
+  assert.equal(inPracticeAt(ev, at('2026-12-12 15:13:10')), false);
+  for (const t of ['15:15:00', '15:15:38', '15:16:03']) assert.equal(inPracticeAt(ev, at(`2026-12-12 ${t}`)), true); // 잘못 저장됐던 클립 3개
+  assert.equal(inPracticeAt(ev, at('2026-12-12 15:16:30')), false);
+  assert.equal(inPracticeAt(ev, at('2026-12-12 15:19:43')), false);
+  assert.equal(inPracticeAt([], Date.now()), false);
 });
 
 test('GameLogTail: 새로 붙은 줄만, 줄 중간은 다음 번에, 파일이 줄면 처음부터', () => {

@@ -72,6 +72,13 @@ export function lobbyReturnAfter(events: LogEvent[], startAt: number): number | 
   return hit ? hit.t : null;
 }
 
+/** 이 시각에 연습 모드 안이었는지: 그때까지의 마지막 접속·로비 복귀 기록이 연습 접속이면 true.
+ *  기록이 없거나 모르면 false — 일반 판으로 보고 저장한다 (놓치는 것보다 낫다) */
+export function inPracticeAt(events: LogEvent[], at: number): boolean {
+  const last = events.filter((e) => e.kind !== 'pick' && e.t <= at).pop();
+  return last?.kind === 'practice';
+}
+
 /** Player.log 를 이어 읽는다: read() 는 지난번 뒤로 새로 붙은 줄의 이벤트만 돌려준다.
  *  파일이 작아지면(게임을 다시 켬 → 새 로그) 처음부터 다시 읽는다. 끝이 줄 중간이면 그 줄은 다음 번에 */
 export class GameLogTail {
@@ -106,9 +113,9 @@ export function gameLogDir(): string {
 }
 
 /** 지금·직전 실행 로그를 읽어 이벤트로 (없으면 빈 목록) */
-export function readGameLog(dir = gameLogDir()): LogEvent[] {
+export function readGameLog(dir = gameLogDir(), names = ['Player-prev.log', 'Player.log']): LogEvent[] {
   const out: LogEvent[] = [];
-  for (const name of ['Player-prev.log', 'Player.log']) {
+  for (const name of names) {
     try {
       out.push(...parseGameLog(fs.readFileSync(path.join(dir, name), 'utf8')));
     } catch {

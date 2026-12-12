@@ -37,6 +37,7 @@ function defaultSettings(): Settings {
     detectFps: 2,
     minPvpScore: 0,
     saveUncertain: false,
+    savePractice: false,
     pythonPath: '',
     detectLog: false,
     barColors: 'default',
