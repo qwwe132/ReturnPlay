@@ -200,6 +200,7 @@ const STATE_EXPR = `window.api.getState().then(s => ({
   devMenuVisible: document.getElementById('btnCalib').offsetParent !== null,
   matchCards: [...document.querySelectorAll('.mcard')].map(e => e.textContent),
   toasts: [...document.querySelectorAll('#toasts > *')].map(e => e.textContent),
+  fightStarts: [...s.pending.flatMap(p => p.engagements ? p.markers : []), ...s.clips.flatMap(c => c.markers.filter(m => m.kind === 'engagement').map(m => m.at))],
   clips: s.clips.map(c => ({ file: c.filePath, duration: c.duration, engagements: c.engagements?.length ?? 0, endAt: c.endAt }))
 }))`;
 
@@ -309,13 +310,15 @@ await stage('게임 로그 로비 복귀 → 판 끝', 20_000, (s) =>
 const erLog = (msg) => fs.appendFileSync(path.join(erLogDir, 'Player.log'), `[INFO][PC][${logTime(Date.now())}][1]${msg}\r\n`);
 log('게임 로그에 연습 모드 접속 추가');
 const before = await stage('연습 전 대기 클립 없음', 20_000, (s) => (s.pending.length === 0 ? `판 ${s.games.length}개, 클립 ${s.clips.length}개` : null));
+// 가짜 화면은 로그와 따로 돌아 접속 줄 직전에 교전이 시작될 수 있다 (실제 게임은 접속 뒤에야 HUD 가 뜸) → 접속 뒤에 시작한 교전만 따진다
+const practiceAt = Date.now();
 erLog('[GameClient:InitTester:265] [GameClient] standalone: True, host: localhost:1, userId: 1');
 await stage('연습 모드 안내 (판은 안 열림)', 90_000, (s) => s.toasts.find((t) => t.includes('연습 모드')) ?? null);
 for (const until = Date.now() + 75_000; Date.now() < until; await new Promise((r) => setTimeout(r, POLL_MS))) {
   const s = await poll();
   if (s.pollError) continue;
   if (s.games.length !== before.games.length || s.auto.inMatch) finish(false, '연습 모드인데 판이 열림');
-  if (s.clips.length !== before.clips.length || s.pending.length) finish(false, '연습 모드인데 교전 클립이 저장됨');
+  if (s.fightStarts.some((at) => at > practiceAt)) finish(false, '연습 모드인데 교전 클립이 저장됨');
 }
 await cdpEval('window.api.mark().then(() => true)');
 await stage('연습 모드에서도 F9 저장 대기', 10_000, (s) => (s.pending.some((p) => p.engagements === 0) ? '대기 중' : null));
