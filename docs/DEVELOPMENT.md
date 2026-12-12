@@ -96,7 +96,7 @@ npm start
 ```
 npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
 npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) + 판정 리포트 (feedbackReport.ts) 단위 테스트
-npm run test:edit       # 클립 편집 (clipEditor.ts): ffmpeg 로 만든 작은 영상을 실제로 자르고 붙여 시작 프레임·순서·끈 소리·용량·취소 뒤 정리·원본 그대로를 확인
+npm run test:edit       # 클립 편집 (clipEditor.ts): ffmpeg 로 만든 작은 영상을 실제로 자르고 붙여 시작 프레임·순서·끈 소리·용량·취소 뒤 정리·원본 그대로를 확인. 영상 없이 명령 길이만 보려면 node scripts/test-clipedit-plan.mjs
 npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 제목 (characters.ts) 단위 테스트
 npm run test:portrait   # 판 카드 실험체 얼굴 자르기 (portrait.ts)
 npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 (updateCheck.ts). 개발판에서 배너를 보려면 CLIP_ASSIST_FAKE_VERSION=0.3.0 으로 실행 (공개 릴리스가 없으면 CLIP_ASSIST_RELEASES_URL 로 가짜 목록 주소를 줌, 둘 다 개발판에서만)

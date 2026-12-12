@@ -139,6 +139,33 @@ for (const encoder of encoders) {
   });
 }
 
+test('클립이 많을 때(30·60개): 나눠 만들어 이어도 순서·길이·소리가 맞고 조각이 안 남음', async () => {
+  const a = await seg(A, 0);
+  const b = await seg(B, 0);
+  for (const count of [30, 60]) {
+    // 클립마다 다른 곳 0.5초씩, 가끔 프레임·비율이 다른 B 를 섞음
+    const list = Array.from({ length: count }, (_, i) => ({ ...(i % 7 === 3 ? b : a), start: (i % 10) / 2, end: (i % 10) / 2 + 0.5 }));
+    let top = 0;
+    const r = await save(list, { onProgress: (p) => (assert.ok(p.ratio >= top, '진행률이 뒤로 감'), (top = p.ratio)), sounds: { ...ON, other: false } });
+    const f = frameNumbers(r.path, { content: (i) => (Math.floor(i / 30) % 7 === 3 ? 480 : 640) });
+    assert.equal(f.length, count * 30);
+    list.forEach((s, i) => assert.equal(f[i * 30], i % 7 === 3 ? 500 + s.start * 30 : s.start * 60, `${i + 1}번째 클립 첫 프레임`));
+    const x = pcm(r.path);
+    assert.ok(Math.abs(x.length / 48000 - count / 2) < 0.05, `소리 길이 ${x.length / 48000}`);
+    // 정수 초에서 시작하는 클립마다 신호음: 끝까지 가도 소리가 밀리지 않아야 함
+    list.forEach((s, i) => Number.isInteger(s.start) && assert.ok(Math.abs(beepAt(x, Math.max(0, i / 2 - 0.1)) - i / 2) < 0.03, `${i + 1}번째 클립 소리`));
+    assert.ok(level(x, 1000, 4800, x.length - 4800) < 0.001, '끈 소리가 남음');
+    assert.deepEqual(leftovers(), []);
+  }
+});
+
+test('나눠 만드는 중에 취소해도 조각이 안 남음', async () => {
+  const ac = new AbortController();
+  const a = await seg(A, 0.1, 2);
+  await assert.rejects(save(Array(14).fill(a), { encoder: 'x264', signal: ac.signal, onProgress: (p) => p.ratio > 0.5 && ac.abort() }), EditCancelled);
+  assert.deepEqual(leftovers(), []);
+});
+
 test('소리별 끄기: 끈 소리는 결과 어디에도 없고 켠 소리는 그대로', async () => {
   const cases = [
     [{ game: true, other: false, mic: true }, [1000]],

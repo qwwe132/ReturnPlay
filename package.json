@@ -10,7 +10,7 @@
     "start": "npm run build && electron .",
     "dev": "node scripts/build.mjs && electron .",
     "test:storage": "node scripts/test-storage.mjs",
-    "test:edit": "node scripts/test-clipedit.mjs",
+    "test:edit": "node scripts/test-clipedit-plan.mjs && node scripts/test-clipedit.mjs",
     "test:gamelog": "node scripts/test-gamelog.mjs",
     "test:metrics": "node scripts/test-metrics.mjs",
     "test:update": "node scripts/test-update.mjs",

@@ -1182,8 +1182,13 @@ function setupIpc(): void {
 
   ipcMain.handle(Invoke.editProbe, async (_e, ids: string[]): Promise<EditClipInfo[]> => {
     const list = store.clips.filter((c) => ids.includes(c.id));
-    const out = await Promise.all(list.map((c) => editInfo(c).catch((e) => (console.warn('[edit]', (e as Error).message), null))));
-    return out.filter((x): x is EditClipInfo => !!x);
+    const out: EditClipInfo[] = [];
+    // 클립마다 ffmpeg 를 띄우므로 많이 골랐을 때 한꺼번에 뜨지 않게 몇 개씩
+    for (let i = 0; i < list.length; i += 4) {
+      const some = await Promise.all(list.slice(i, i + 4).map((c) => editInfo(c).catch((e) => (console.warn('[edit]', (e as Error).message), null))));
+      out.push(...some.filter((x): x is EditClipInfo => !!x));
+    }
+    return out;
   });
   ipcMain.handle(Invoke.editAudio, (_e, id: string, from: number, seconds: number) => {
     const c = store.clips.find((x) => x.id === id);

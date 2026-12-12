@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Readable } from 'node:stream';
 import { allSoundsOn, limitBytes, planOutput, PREVIEW_RATE, SOUND_KEYS, SOUND_STREAM, type EditProgress, type EditResult, type EditSize, type EditSounds, type OutputPlan } from '../shared/clipEdit';
 import { ffmpegPath } from './ffmpeg';
 
@@ -54,6 +55,11 @@ export type Encoder = 'nvenc' | 'x264';
 export class EditCancelled extends Error {}
 
 const MAX_ATTEMPTS = 6;
+/**
+ * ffmpeg 한 번에 여는 클립 수. 더 많으면 나눠 만든 뒤 잇는다 —
+ * 전부 한 명령에 넣으면 윈도우 명령줄 한도(32,767자)를 넘고, 디코더를 한꺼번에 열어 메모리도 많이 쓴다.
+ */
+export const CLIPS_PER_RUN = 6;
 
 // ---------- 읽기 ----------
 
@@ -131,14 +137,16 @@ export async function renderEdit(o: RenderOptions): Promise<EditResult & { encod
 
   const dir = path.dirname(o.dest);
   const temp = path.join(dir, `.${path.parse(o.dest).name.slice(0, 60)}.${randomUUID().slice(0, 8)}.part.mp4`);
+  /** 나눠 만들 때 조각을 두는 폴더 */
+  const pieces = temp.replace(/\.mp4$/, '');
   try {
     await fs.promises.mkdir(dir, { recursive: true });
     const encoders: Encoder[] = o.encoder ? [o.encoder] : (await nvencAvailable()) ? ['nvenc', 'x264'] : ['x264'];
     let used: Encoder | 'copy' = encoders[0];
     const encode = async (p: OutputPlan, attempt: number): Promise<void> => {
       for (;;) {
-        const r = await runJob(renderArgs(o, p, hasAudio, encoders[0], temp), seconds, o, attempt);
-        if (o.signal.aborted) throw new EditCancelled('취소했습니다');
+        // 조각끼리 인코더가 다르면 이을 수 없으므로, 인코더를 바꾸면 첫 조각부터 다시 만든다
+        const r = await runCommands(renderCommands(o, p, hasAudio, encoders[0], temp, pieces), pieces, seconds, o, attempt);
         used = encoders[0];
         if (r.code === 0) return;
         // NVENC 가 도중에 안 되면(세션 수 제한·드라이버) CPU 로 처음부터 다시
@@ -152,7 +160,7 @@ export async function renderEdit(o: RenderOptions): Promise<EditResult & { encod
     };
 
     if (canCopyVideo(o)) {
-      const r = await runJob(copyArgs(o, hasAudio, temp), seconds, o, 1);
+      const r = await runJob(copyArgs(o, hasAudio, temp), o, 1, 0, 1, seconds);
       if (o.signal.aborted) throw new EditCancelled('취소했습니다');
       if (r.code === 0) used = 'copy';
       else await encode(plan, 1);
@@ -174,6 +182,7 @@ export async function renderEdit(o: RenderOptions): Promise<EditResult & { encod
     await fs.promises.rename(temp, final);
     return { path: final, bytes, encoder: used };
   } catch (e) {
+    await removePieces(pieces);
     await fs.promises.rm(temp, { force: true, maxRetries: 10, retryDelay: 200 }).catch((x) => console.error('[edit] 임시 파일 정리 실패', temp, x));
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENOSPC') throw new Error('저장할 드라이브에 남은 공간이 없습니다');
@@ -208,11 +217,67 @@ function mixSounds(input: number, sounds: EditSounds): string {
   return `${legs.join(';')};${on.map((k) => `[m${input}${k}]`).join('')}amix=inputs=${on.length}:normalize=0:duration=longest`;
 }
 
-function renderArgs(o: RenderOptions, plan: OutputPlan, hasAudio: boolean, encoder: Encoder, out: string): string[] {
+export interface RenderCommands {
+  /** 차례로 실행. 하나뿐이면 그 결과가 곧 완성본 */
+  parts: { args: string[]; seconds: number }[];
+  /** 조각이 여럿일 때: 목록 파일 내용과 잇는 명령 (영상은 복사, 소리는 여기서 한 번만 AAC 로) */
+  join?: { list: string; args: string[] };
+}
+
+const listFile = (pieces: string) => path.join(pieces, 'list.txt');
+
+export function renderCommands(o: RenderOptions, plan: OutputPlan, hasAudio: boolean, encoder: Encoder, out: string, pieces: string): RenderCommands {
+  if (o.segments.length <= CLIPS_PER_RUN) return { parts: [{ args: [...renderArgs(o, o.segments, plan, hasAudio, encoder, false), ...tailArgs(out)], seconds: totalSeconds(o.segments) }] };
+  const parts: RenderCommands['parts'] = [];
+  const names: string[] = [];
+  for (let i = 0; i < o.segments.length; i += CLIPS_PER_RUN) {
+    const group = o.segments.slice(i, i + CLIPS_PER_RUN);
+    const name = `${names.length}.mov`;
+    names.push(name);
+    parts.push({ args: [...renderArgs(o, group, plan, hasAudio, encoder, true), '-f', 'mov', '-y', path.join(pieces, name)], seconds: totalSeconds(group) });
+  }
+  const audio = hasAudio ? ['-map', '0:a:0', '-c:a', 'aac', '-b:a', `${plan.audioKbps}k`] : ['-an'];
+  return {
+    parts,
+    join: {
+      list: names.map((n) => `file '${n}'\n`).join(''),
+      args: ['-f', 'concat', '-safe', '0', '-i', listFile(pieces), '-map', '0:v:0', ...audio, '-c:v', 'copy', ...tailArgs(out)],
+    },
+  };
+}
+
+/** 조각 만들기 → 잇기. 실패하면 그 결과를 돌려주고, 취소면 EditCancelled */
+async function runCommands(c: RenderCommands, pieces: string, seconds: number, o: RenderOptions, attempt: number): Promise<RunResult> {
+  const share = c.join ? 0.97 : 1; // 잇기는 금방 끝난다
+  let done = 0;
+  let last: RunResult | undefined;
+  if (c.join) {
+    await fs.promises.mkdir(pieces, { recursive: true });
+    await fs.promises.writeFile(listFile(pieces), c.join.list);
+  }
+  for (const p of c.parts) {
+    last = await runJob(p.args, o, attempt, (done / seconds) * share, (p.seconds / seconds) * share, p.seconds);
+    if (o.signal.aborted) throw new EditCancelled('취소했습니다');
+    if (last.code !== 0) return last;
+    done += p.seconds;
+  }
+  if (c.join) {
+    last = await runJob(c.join.args, o, attempt, share, 1 - share, seconds);
+    if (o.signal.aborted) throw new EditCancelled('취소했습니다');
+    if (last.code === 0) await removePieces(pieces);
+  }
+  return last!;
+}
+
+const removePieces = (pieces: string): Promise<void> =>
+  fs.promises.rm(pieces, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch((e) => console.error('[edit] 임시 조각 정리 실패', pieces, e));
+
+/** 입력·필터·인코더 설정까지 (출력 파일은 부르는 쪽이 붙인다). piece: 나중에 이을 조각 — 이음매에서 소리가 튀지 않게 압축하지 않은 소리로 둔다 */
+function renderArgs(o: RenderOptions, segments: EditSegment[], plan: OutputPlan, hasAudio: boolean, encoder: Encoder, piece: boolean): string[] {
   const args: string[] = [];
   const graph: string[] = [];
   const { width: w, height: h, fps } = plan;
-  o.segments.forEach((s, i) => {
+  segments.forEach((s, i) => {
     const { first, count } = snapRange(s.start, Math.min(s.end, s.info.duration), s.info.fps);
     // 프레임 시각 사이의 반올림 오차로 한 프레임 밀리지 않게 1/4 프레임 앞에서 자른다
     const from = Math.max(0, (first - 0.25) / s.info.fps);
@@ -228,11 +293,11 @@ function renderArgs(o: RenderOptions, plan: OutputPlan, hasAudio: boolean, encod
       graph.push(`${src},apad,atrim=0:${len.toFixed(6)},asetpts=PTS-STARTPTS[a${i}]`);
     }
   });
-  const legs = o.segments.map((_, i) => `[v${i}]${hasAudio ? `[a${i}]` : ''}`).join('');
-  graph.push(`${legs}concat=n=${o.segments.length}:v=1:a=${hasAudio ? 1 : 0}[v]${hasAudio ? '[a]' : ''}`);
+  const legs = segments.map((_, i) => `[v${i}]${hasAudio ? `[a${i}]` : ''}`).join('');
+  graph.push(`${legs}concat=n=${segments.length}:v=1:a=${hasAudio ? 1 : 0}[v]${hasAudio ? '[a]' : ''}`);
 
   args.push('-filter_complex', graph.join(';'), '-map', '[v]');
-  if (hasAudio) args.push('-map', '[a]', '-c:a', 'aac', '-b:a', `${plan.audioKbps}k`);
+  if (hasAudio) args.push('-map', '[a]', ...(piece ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'aac', '-b:a', `${plan.audioKbps}k`]));
   else args.push('-an');
   if (encoder === 'nvenc') args.push('-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr');
   else args.push('-c:v', 'libx264', '-preset', 'veryfast');
@@ -250,17 +315,18 @@ function renderArgs(o: RenderOptions, plan: OutputPlan, hasAudio: boolean, encod
   if (o.gentle && encoder === 'x264') args.push('-threads', String(Math.max(1, Math.floor(os.cpus().length / 2))));
   args.push('-profile:v', 'high', '-pix_fmt', 'yuv420p', '-g', String(Math.round(fps * 2)));
   args.push('-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709');
-  return [...args, ...tailArgs(out)];
+  return args;
 }
 
-function runJob(args: string[], seconds: number, o: RenderOptions, attempt: number): Promise<RunResult> {
-  o.onProgress({ ratio: 0, attempt });
+/** 진행률은 from 에서 from + span 까지 (seconds 초를 만드는 동안) */
+function runJob(args: string[], o: RenderOptions, attempt: number, from: number, span: number, seconds: number): Promise<RunResult> {
+  o.onProgress({ ratio: Math.min(0.99, from), attempt });
   return runFfmpeg(['-hide_banner', '-nostats', '-progress', 'pipe:1', ...args], {
     signal: o.signal,
     priority: o.gentle ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL,
     onLine: (line) => {
       const us = /^out_time_us=(\d+)/.exec(line);
-      if (us) o.onProgress({ ratio: Math.min(0.99, Number(us[1]) / 1e6 / seconds), attempt });
+      if (us) o.onProgress({ ratio: Math.min(0.99, from + span * Math.min(1, Number(us[1]) / 1e6 / seconds)), attempt });
     },
   });
 }
@@ -276,7 +342,13 @@ interface RunResult {
 
 function runFfmpeg(args: string[], opts: { signal?: AbortSignal; stdout?: boolean; priority?: number; onLine?: (line: string) => void } = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegPath(), ['-nostdin', ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let proc: ChildProcessByStdio<null, Readable, Readable>;
+    try {
+      proc = spawn(ffmpegPath(), ['-nostdin', ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      reject(cannotRun(e));
+      return;
+    }
     if (opts.priority !== undefined && proc.pid) {
       try {
         os.setPriority(proc.pid, opts.priority);
@@ -306,13 +378,19 @@ function runFfmpeg(args: string[], opts: { signal?: AbortSignal; stdout?: boolea
     };
     proc.on('error', (e) => {
       done();
-      reject(e);
+      reject(cannotRun(e));
     });
     proc.on('close', (code) => {
       done();
       resolve({ code: code ?? -1, stdout: Buffer.concat(out), stderr });
     });
   });
+}
+
+/** ffmpeg 를 띄우지도 못함 (spawn ENOENT·ENAMETOOLONG 등). 원래 오류는 기록에만 남긴다 */
+function cannotRun(e: unknown): Error {
+  console.error('[edit] ffmpeg 실행 실패', e);
+  return new Error('영상 만드는 프로그램(ffmpeg)을 실행하지 못했습니다 — 앱을 다시 켜 보고, 계속되면 앱을 다시 설치해 주세요');
 }
 
 /** ffmpeg 오류 출력 → 사용자에게 보여 줄 이유 */
