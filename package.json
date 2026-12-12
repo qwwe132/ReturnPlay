@@ -18,8 +18,8 @@
     "test:e2e": "npm run build && node scripts/e2e-detect.mjs --canvas 1080 && node scripts/e2e-detect.mjs --canvas 4k && node scripts/e2e-calib.mjs && node scripts/e2e-delete.mjs && node scripts/e2e-check.mjs && node scripts/e2e-auto.mjs",
     "build:detector": "detector\\.venv\\Scripts\\python -m PyInstaller detector/detector.spec --noconfirm --distpath build/detector-dist --workpath build/pyi",
     "build:recorder": "powershell -NoProfile -ExecutionPolicy Bypass -File recorder/scripts/build.ps1",
-    "dist": "install-electron && npm run build && npm run build:detector && npm run build:recorder && electron-builder --win --x64",
-    "dist:release": "install-electron && npm run build -- --release && npm run build:detector && npm run build:recorder && electron-builder --win --x64",
+    "dist": "node scripts/dist.mjs",
+    "dist:release": "node scripts/dist.mjs --release",
     "icon": "electron scripts/make-icon.cjs",
     "test:portrait": "node scripts/test-portrait.mjs"
   },
@@ -40,7 +40,7 @@
     "appId": "com.timetrail.app",
     "productName": "ReturnPlay",
     "executableName": "ReturnPlay",
-    "artifactName": "ReturnPlay-Setup-${version}.${ext}",
+    "artifactName": "ReturnPlay-Setup-${version}-test.${ext}",
     "directories": {
       "output": "release",
       "buildResources": "assets"

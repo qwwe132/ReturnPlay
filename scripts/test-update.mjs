@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installerName, releaseBlocked } from './buildInfo.mjs';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'update-test-'));
 const out = path.join(dir, 'update.mjs');
@@ -81,4 +82,15 @@ test('확인 결과: 새 버전 / 최신(null) / 확인 못 함(예외)', async 
   await assert.rejects(checkForUpdate('0.4.1'));
   reply({}, false);
   await assert.rejects(checkForUpdate('0.4.1'));
+});
+
+test('설치 파일 이름: 시험용은 -test-커밋, 공개용은 번호만. 공개용은 수정이 섞이면 막음', () => {
+  const clean = { commit: '1a2b3c4', dirty: false };
+  assert.equal(installerName('0.4.1', true, clean), 'ReturnPlay-Setup-0.4.1');
+  assert.equal(installerName('0.4.1', false, clean), 'ReturnPlay-Setup-0.4.1-test-1a2b3c4');
+  assert.equal(installerName('0.4.1', false, { ...clean, dirty: true }), 'ReturnPlay-Setup-0.4.1-test-1a2b3c4-dirty');
+  assert.equal(installerName('0.4.1', false, { commit: '', dirty: false }), 'ReturnPlay-Setup-0.4.1-test');
+  assert.equal(releaseBlocked(clean), null);
+  assert.match(releaseBlocked({ ...clean, dirty: true }), /커밋하지 않은/);
+  assert.ok(releaseBlocked({ commit: '', dirty: false }));
 });

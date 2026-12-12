@@ -11,10 +11,11 @@ ReturnPlay = Electron 앱(`src/`) + Python 교전 감지기(`detector/`) + 내�
 npm install
 detector\.venv\Scripts\python -m pip install -r detector\requirements.txt -r detector\requirements-build.txt
 npm run dist            # 감지기 detector.exe(PyInstaller) + 녹화 프로그램 + electron-builder NSIS → release\
-npm run dist:release    # 공개용. 위와 같고 앱 정보에 "시험용" 표시가 없음
+npm run dist:release    # 공개용 (위는 시험용)
 ```
-- **GitHub 에 올릴 설치본은 꼭 `npm run dist:release`** 로 만듭니다. `npm run dist` 로 만든 것은 설정 → 앱 정보에 "시험용"과 커밋 앞 7자리가 나옵니다
-  (커밋 안 한 수정이 섞였으면 "+ 수정"). 두 설치 파일의 이름은 같으니 설치한 뒤 앱 정보로 구분합니다
+- **공개용(GitHub 에 올릴 설치본)은 꼭 `npm run dist:release`** 로 만듭니다. 파일 이름은 `ReturnPlay-Setup-<버전>.exe` 이고, 커밋하지 않은 수정이 있으면 만들지 않고 멈춥니다
+- `npm run dist` 는 시험용입니다. 파일 이름이 `ReturnPlay-Setup-<버전>-test-<커밋>.exe` 이고 설정 → 앱 정보에도 "시험용"과 커밋이 나옵니다
+  (커밋 안 한 수정이 섞였으면 이름에 `-dirty`, 앱 정보에 "+ 수정")
 - 녹화 프로그램 빌드(`npm run build:recorder`)는 Visual Studio 2019 Build Tools 와 OBS Studio 공식 배포판·소스가 필요합니다 — [recorder/README.md](../recorder/README.md)
 
 ## 개발 실행
