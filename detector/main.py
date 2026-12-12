@@ -6,7 +6,7 @@ Electron 이 stdin 으로 JSON 한 줄씩 보낸다:
   {"type":"bar_colors","preset":"...","custom":{...}|null}   # 게임 체력바 색 설정만 바꿈 (판·교전 상태 유지)
   {"type":"frame","t":<epoch ms>,"image":"<base64 png/jpg>"}
   {"type":"flush"}                                  # 감지 중지: 열린 교전 구간 마감
-  {"type":"idle","t":<epoch ms>}                    # 게임 창 최소화: 화면 없이 시각만 (판 유지)
+  {"type":"idle","t":<epoch ms>}                    # 게임 창 최소화: 화면 없이 시각만 (판 유지, 끝난 교전은 내보냄)
   {"type":"end_match","reason":"game_log"}          # 게임 로그 로비 복귀: 열린 판 끝 → match_ended {ended}
   {"type":"collect_list"}
   {"type":"build_templates","labels":{"<clusterId>": 0~9 | -1 | null}}
@@ -33,8 +33,11 @@ from engine import Engine, Profile, Sample  # noqa: E402
 from enemy_bars import Palette, palette_for  # noqa: E402
 from lumia_detect.badge import classify_badge  # noqa: E402
 from swords import SwordModel  # noqa: E402
+from utf8_io import use_utf8_stdio  # noqa: E402
 
 COLLECT_SAVE_INTERVAL_SEC = 30.0
+# 묶음이 다 찬 뒤에는 개수와 표본 교체만 바뀐다 — 그것만으로 30초마다 파일 전체(약 1MB)를 다시 쓰지 않는다
+COLLECT_IDLE_SAVE_INTERVAL_SEC = 600.0
 LOG_MAX_FRAMES = 7200  # 2fps 기준 1시간
 LOG_THUMB_SIZE = (640, 360)
 # 색약 프리셋 아군 초록 바가 이만큼의 프레임에서 보이면 안내 (2fps 기준 누적 약 15초)
@@ -143,16 +146,37 @@ class Sidecar:
         self.last_collect_save = time.monotonic()
         self.frame_log: FrameLog | None = None
         self.cb_hint_sent = False
+        self.config_key: str | None = None  # 엔진을 만든 설정 (좌표·화면 크기·데이터 폴더·가중치)
 
     def configure(self, msg: dict) -> None:
         profile = Profile(msg["rois"], msg.get("reference"))
         w, h = profile.crop_size("k_value")
         data_dir = Path(msg["dataDir"])
-        self.collector = Collector(data_dir, (h, w))
+        size = (int(msg["width"]), int(msg["height"]))
+        key = json.dumps([msg["rois"], msg.get("reference"), msg.get("weights"), size, str(data_dir)], sort_keys=True)
         swords = SwordModel.load(data_dir)
-        self.engine = Engine(profile, self.collector.load_templates(), msg.get("weights"), swords, bar_palette(msg.get("barColors")))
+        palette = bar_palette(msg.get("barColors"))
+        if self.engine and self.collector and key == self.config_key:
+            # 같은 설정을 다시 받음 (앱은 화면 캡처가 한 번 실패해도, 보정 적용·감지 기록 토글 때도 config 를 다시 보낸다).
+            # 엔진을 새로 만들면 진행 중이거나 마감을 기다리는 교전과 판 상태가 사라지므로 바뀔 수 있는 것만 갈아 끼운다
+            self.engine.swords = swords or SwordModel.default()
+            self.engine.bar_palette = palette
+        else:
+            old = self.engine
+            if old:
+                # 화면 크기·좌표가 바뀜: 옛 엔진의 열린 교전은 지금까지 분량으로 내보내고, 판은 새 엔진이 이어받는다
+                for e in old.flush():
+                    emit({"type": "engagement", **e.to_json()})
+                self.report_lobby()
+            if self.collector:
+                self.collector.save()
+            self.collector = Collector(data_dir, (h, w))
+            self.engine = Engine(profile, self.collector.load_templates(), msg.get("weights"), swords, palette)
+            if old:
+                self.engine.adopt_match(old)
+            self.config_key = key
         self.collect = bool(msg.get("collect", True))
-        self.size = (int(msg["width"]), int(msg["height"]))
+        self.size = size
         # 감지 기록: 켜져 있으면 config 마다 새 폴더 (이미 같은 세션이 열려 있으면 이어서 씀)
         if msg.get("log"):
             if self.frame_log is None or self.frame_log.full:
@@ -201,7 +225,9 @@ class Sidecar:
                 "teamCombat": sample.team_combat,
             },
         })
-        if time.monotonic() - self.last_collect_save > COLLECT_SAVE_INTERVAL_SEC:
+        # 새 묶음·새 표본이 생겼으면 30초마다, 개수만 늘었으면 가끔만 저장 (끝낼 때·flush 때는 늘 저장)
+        due = COLLECT_SAVE_INTERVAL_SEC if self.collector.grew else COLLECT_IDLE_SAVE_INTERVAL_SEC
+        if time.monotonic() - self.last_collect_save > due:
             self.collector.save()
             self.last_collect_save = time.monotonic()
 
@@ -233,7 +259,10 @@ class Sidecar:
                 self.engine.bar_palette = bar_palette(msg)
         elif kind == "idle":
             if self.engine:
-                self.engine.hold(float(msg["t"]) / 1000.0)
+                # 최소화 직전에 끝난 교전은 프레임이 다시 오기를 기다리지 않고 여기서 나간다
+                for e in self.engine.hold(float(msg["t"]) / 1000.0):
+                    emit({"type": "engagement", **e.to_json()})
+                self.report_lobby()
         elif kind == "end_match":
             engagements = self.engine.end_match(str(msg.get("reason") or "game_log")) if self.engine else []
             for e in engagements:  # 교전을 판 끝 이벤트보다 먼저 보내 앱이 이 판 클립으로 저장하게
@@ -259,6 +288,7 @@ class Sidecar:
 
 
 def main() -> None:
+    use_utf8_stdio()
     sidecar = Sidecar()
     emit({"type": "ready", "python": sys.version.split()[0]})
     for line in sys.stdin:

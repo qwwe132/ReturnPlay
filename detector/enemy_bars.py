@@ -165,6 +165,15 @@ def _dark_mask(frame_rgb: np.ndarray, gray: np.ndarray, pal: Palette) -> np.ndar
     return mask.astype(np.uint8)
 
 
+def _box_like(stats: np.ndarray) -> np.ndarray:
+    """connectedComponentsWithStats 의 stats 에서 플레이어 레벨 상자 크기인 덩어리 번호 (오름차순, 0번 배경 제외).
+    어두운 덩어리는 장면에 따라 수만 개라 하나씩 파이썬으로 보면 프레임 비용의 대부분이 된다 → 크기 조건은 배열로 거른다."""
+    bw, bh, area = stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT], stats[:, cv2.CC_STAT_AREA]
+    ok = (bw >= BOX_W[0]) & (bw <= BOX_W[1]) & (bh >= BOX_H[0]) & (bh <= BOX_H[1]) & (area >= 0.55 * bw * bh)
+    ok[:1] = False
+    return np.flatnonzero(ok)
+
+
 def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None, counts: dict[str, int] | None = None) -> list[Bar]:
     """RGB 프레임(16:9)에서 플레이어 체력바를 찾아 팀 색으로 분류한다.
 
@@ -177,11 +186,9 @@ def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None, counts: dic
     gray = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY)
     n, _, stats, _ = cv2.connectedComponentsWithStats(_dark_mask(frame_rgb, gray, pal), connectivity=8)
     bars: list[Bar] = []
-    for i in range(1, n):
-        x, y, bw, bh, area = (int(v) for v in stats[i])
-        if not (BOX_W[0] <= bw <= BOX_W[1] and BOX_H[0] <= bh <= BOX_H[1]):
-            continue
-        if area < 0.55 * bw * bh or _hud(x, y):
+    for i in _box_like(stats[:n]):
+        x, y, bw, bh, _area = (int(v) for v in stats[i])
+        if _hud(x, y):
             continue
         inner = gray[y + 3:y + bh - 3, x + 3:x + bw - 3]
         if inner.size == 0 or (inner > 150).mean() < 0.06:

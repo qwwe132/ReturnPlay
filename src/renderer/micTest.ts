@@ -33,12 +33,18 @@ export class MicTest {
   private playerUrl = '';
   private countdown = 0;
   private discard = false; // 닫는 중 — 녹음이 끝나도 재생하지 않음
+  /** 마이크를 여는 중이면 그 작업 (다 열리기 전에 또 누르면 하나 더 열지 않고 이걸 기다린다) */
+  private opening: Promise<void> | null = null;
+  /** 멈출 때마다 올라감 — 그 전에 열기 시작한 마이크가 뒤늦게 열리면 바로 닫으려고 */
+  private gen = 0;
+  private starting = false; // 녹음을 시작하려고 마이크를 기다리는 중
 
   constructor(
     private el: MicTestElements,
     private listMics: () => Promise<MicDevice[]>,
   ) {
-    el.btnListen.addEventListener('click', () => void (this.stream ? this.stop() : this.listen()));
+    // 여는 중에 다시 누르면 열기를 그만둔다
+    el.btnListen.addEventListener('click', () => void (this.stream || this.opening ? this.stop() : this.listen()));
     el.btnRecord.addEventListener('click', () => void this.recordAndPlay());
     // 장치를 바꾸면 듣던 것을 멈춘다 (새 장치로 다시 누르게)
     el.select.addEventListener('change', () => this.close());
@@ -115,11 +121,25 @@ export class MicTest {
   }
 
   /** 실시간 음량 막대 */
-  private async listen(): Promise<void> {
+  private listen(): Promise<void> {
+    if (this.opening) return this.opening;
+    const p = this.startListening().finally(() => {
+      if (this.opening === p) this.opening = null;
+    });
+    return (this.opening = p);
+  }
+
+  private async startListening(): Promise<void> {
     this.stopPlayback();
+    const gen = this.gen;
     try {
       const stream = await this.open();
       if (!stream) return;
+      if (gen !== this.gen) {
+        // 여는 사이에 멈췄거나 설정을 닫았다 — 켜 두지 않는다
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       this.stream = stream;
       this.ctx = new AudioContext();
       const src = this.ctx.createMediaStreamSource(stream);
@@ -156,6 +176,7 @@ export class MicTest {
       this.el.btnListen.textContent = '멈춤';
       this.say('말해 보세요 — 막대가 움직이면 녹음됩니다');
     } catch (e) {
+      if (gen !== this.gen) return; // 이미 멈춘 뒤의 실패
       this.stop();
       this.say(`마이크를 열지 못했습니다: ${(e as Error).message}`, true);
     }
@@ -163,10 +184,18 @@ export class MicTest {
 
   /** 5초 녹음해서 바로 들려준다 (모노 옵션을 켜면 모노로) */
   private async recordAndPlay(): Promise<void> {
-    if (this.recorder) return;
+    if (this.recorder || this.starting) return;
     this.stopPlayback();
-    const wasListening = !!this.stream;
-    if (!wasListening) await this.listen();
+    // "테스트"로 켜 둔(켜는 중인) 마이크면 녹음이 끝나도 끄지 않는다
+    const wasListening = !!this.stream || !!this.opening;
+    if (!this.stream) {
+      this.starting = true;
+      try {
+        await this.listen();
+      } finally {
+        this.starting = false;
+      }
+    }
     if (!this.stream || !this.ctx || !this.out) return;
     // 크기·리미터를 거친 소리를 녹음한다
     const dest = this.ctx.createMediaStreamDestination();
@@ -220,6 +249,8 @@ export class MicTest {
 
   /** 테스트를 모두 멈춘다 (설정을 닫을 때·장치를 바꿀 때) */
   stop(): void {
+    this.gen++;
+    this.opening = null;
     if (this.recorder?.state === 'recording') this.recorder.stop();
     cancelAnimationFrame(this.raf);
     this.stream?.getTracks().forEach((t) => t.stop());

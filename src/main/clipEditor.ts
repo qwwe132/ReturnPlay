@@ -101,10 +101,17 @@ const cleanAudio = `aresample=${PREVIEW_RATE}:async=1:first_pts=0,aformat=sample
 let nvencOk: Promise<boolean> | null = null;
 /** NVENC 가 실제로 되는지 작은 영상으로 한 번 해 본다 (그래픽카드·드라이버가 없으면 실패) */
 export function nvencAvailable(): Promise<boolean> {
-  nvencOk ??= runFfmpeg(['-hide_banner', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=30', '-frames:v', '5', '-c:v', 'h264_nvenc', '-preset', 'p5', '-f', 'null', '-'])
+  if (nvencOk) return nvencOk;
+  const probe: Promise<boolean> = runFfmpeg(['-hide_banner', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=30', '-frames:v', '5', '-c:v', 'h264_nvenc', '-preset', 'p5', '-f', 'null', '-'])
     .then((r) => r.code === 0)
-    .catch(() => false);
-  return nvencOk;
+    .catch(() => false)
+    .then((ok) => {
+      // 안 된 결과는 기억하지 않는다 — 게임 중이라 인코더 자리가 없었던 것처럼 잠깐의 실패일 수 있다 (다음 저장 때 다시 확인)
+      if (!ok && nvencOk === probe) nvencOk = null;
+      return ok;
+    });
+  nvencOk = probe;
+  return probe;
 }
 
 /** 프레임 단위로 맞춘 구간: 시작은 화면에 보이던 프레임, 끝은 그 프레임 직전까지 */
@@ -125,7 +132,8 @@ export async function renderEdit(o: RenderOptions): Promise<EditResult & { encod
     // 끈 소리가 섞여 나갈 수 있으면 만들지 않는다
     if (!allSoundsOn(o.sounds) && !s.soundsKnown) throw new Error(`소리 구성을 알 수 없는 클립이 있어 소리를 따로 끌 수 없습니다: ${path.basename(s.file)}`);
   }
-  if (o.protect.some((p) => p && samePath(p, o.dest))) throw new Error('원본 클립 파일에는 저장할 수 없습니다 — 다른 이름을 골라 주세요');
+  const destReal = realPath(o.dest);
+  if (o.protect.some((p) => p && realPath(p) === destReal)) throw new Error('원본 클립 파일에는 저장할 수 없습니다 — 다른 이름을 골라 주세요');
   if (o.signal.aborted) throw new EditCancelled('취소했습니다');
 
   const hasAudio = SOUND_KEYS.some((k) => o.sounds[k]) && o.segments.some((s) => s.info.audioStreams > 0);
@@ -403,16 +411,54 @@ function reason(stderr: string): string {
   return `영상 만들기 실패: ${tail || '알 수 없는 오류'}`;
 }
 
-/** 같은 파일인지 (대소문자·링크까지 풀어서) */
-function samePath(a: string, b: string): boolean {
-  const real = (p: string) => {
+/** 같은 파일인지 비교할 때 쓰는 경로 (대소문자·링크까지 풀어서) */
+function realPath(p: string): string {
+  try {
+    return fs.realpathSync.native(p).toLowerCase();
+  } catch {
+    return path.resolve(p).toLowerCase();
+  }
+}
+
+/** renderEdit 가 만드는 임시 이름: ".이름(60자까지).8자리16진수.part.mp4" 와 조각 폴더 ".이름.8자리16진수.part" */
+const PART_FILE = /^\..{0,60}\.[0-9a-f]{8}\.part\.mp4$/;
+const PART_DIR = /^\..{0,60}\.[0-9a-f]{8}\.part$/;
+const PIECE_FILE = /^(list\.txt|\d+\.mov)$/;
+
+/**
+ * 저장 도중 앱이 강제로 꺼져 남은 임시 파일·조각 폴더를 치운다. 지운 경로들을 돌려준다.
+ * 사용자 파일을 건드리지 않게: 이름이 위 형식과 정확히 맞고, minAgeMs 보다 오래됐고,
+ * 폴더는 안에 조각(list.txt, 숫자.mov)만 있을 때만 — 그 파일들을 하나씩 지운 뒤 빈 폴더를 지운다 (통째 삭제 안 함)
+ */
+export async function removeStaleParts(dir: string, minAgeMs: number, now = Date.now()): Promise<string[]> {
+  const removed: string[] = [];
+  const old = (st: fs.Stats) => now - st.mtimeMs >= minAgeMs;
+  let names: string[];
+  try {
+    names = await fs.promises.readdir(dir);
+  } catch {
+    return removed;
+  }
+  for (const name of names) {
+    const full = path.join(dir, name);
     try {
-      return fs.realpathSync.native(p).toLowerCase();
-    } catch {
-      return path.resolve(p).toLowerCase();
+      const st = await fs.promises.lstat(full);
+      if (PART_FILE.test(name) && st.isFile() && old(st)) {
+        await fs.promises.unlink(full);
+        removed.push(full);
+      } else if (PART_DIR.test(name) && st.isDirectory() && old(st)) {
+        const inner = await fs.promises.readdir(full);
+        const stats = await Promise.all(inner.map((f) => fs.promises.lstat(path.join(full, f))));
+        if (!inner.every((f, i) => PIECE_FILE.test(f) && stats[i].isFile() && old(stats[i]))) continue;
+        for (const f of inner) await fs.promises.unlink(path.join(full, f));
+        await fs.promises.rmdir(full);
+        removed.push(full);
+      }
+    } catch (e) {
+      console.warn('[edit] 남은 임시 파일 정리 실패', full, (e as Error).message);
     }
-  };
-  return real(a) === real(b);
+  }
+  return removed;
 }
 
 /** 같은 이름이 있으면 "이름 (2).mp4" */

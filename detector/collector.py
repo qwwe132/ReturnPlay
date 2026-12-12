@@ -38,17 +38,19 @@ class Cluster:
     count: int = 0
     label: int | None = None  # 0~9, None = 미지정, -1 = 무시
 
-    def add(self, crop: np.ndarray, score: np.ndarray) -> None:
+    def add(self, crop: np.ndarray, score: np.ndarray) -> bool:
+        """표본이 새로 늘었으면 True (다 찬 묶음은 개수만 늘거나 표본 하나가 바뀐다)."""
         self.count += 1
         if len(self.samples) < MAX_SAMPLES_PER_CLUSTER:
             self.samples.append(crop)
             n = len(self.samples)
             self.rep = self.rep + (score - self.rep) / n
-        else:
-            # 저수지 샘플링: 오래된 것만 남지 않게
-            j = random.randrange(self.count)
-            if j < MAX_SAMPLES_PER_CLUSTER:
-                self.samples[j] = crop
+            return True
+        # 저수지 샘플링: 오래된 것만 남지 않게
+        j = random.randrange(self.count)
+        if j < MAX_SAMPLES_PER_CLUSTER:
+            self.samples[j] = crop
+        return False
 
 
 class Collector:
@@ -58,6 +60,8 @@ class Collector:
         self.shape = shape
         self.clusters: list[Cluster] = []
         self.dirty = False
+        # 저장한 뒤로 묶음이나 표본이 새로 늘었는지 — 개수만 바뀐 것과 달리 곧 저장할 값어치가 있다 (main.py 저장 주기)
+        self.grew = False
         self._load()
 
     @property
@@ -83,14 +87,15 @@ class Collector:
             if s > best_sim:
                 best, best_sim = c, s
         if best is not None and best_sim >= MATCH_SIMILARITY:
-            best.add(crop, score)
+            grew = best.add(crop, score)
         elif len(self.clusters) < MAX_CLUSTERS:
             c = Cluster(id=max((c.id for c in self.clusters), default=-1) + 1, rep=score.copy())
-            c.add(crop, score)
+            grew = c.add(crop, score)
             self.clusters.append(c)
         else:
             return
         self.dirty = True
+        self.grew = self.grew or grew
 
     # ---------- 앱과 주고받는 형태 ----------
     def listing(self) -> dict:
@@ -118,12 +123,20 @@ class Collector:
         missing = [d for d in range(10) if d not in templates]
         if templates:
             self.dir.mkdir(parents=True, exist_ok=True)
-            save_templates(templates, self.templates_path)
+            # 임시 파일에 쓴 뒤 바꿔치기 — 쓰는 도중 꺼지면 반쯤 쓰인 파일이 남아 다음 실행에 못 읽는다
+            tmp = self.templates_path.with_suffix(".tmp.npz")
+            save_templates(templates, tmp)
+            tmp.replace(self.templates_path)
         return {"digits": sorted(templates), "missing": missing, "complete": not missing, "path": str(self.templates_path)}
 
     def load_templates(self) -> dict[int, np.ndarray] | None:
         """사용자가 만든 본보기 + 빠진 숫자는 앱 기본 본보기로 채움 (기본 본보기만 있어도 K·A·TK 판독)"""
-        user = load_templates(self.templates_path) if self.templates_path.exists() else {}
+        try:
+            user = load_templates(self.templates_path) if self.templates_path.exists() else {}
+            # 크기가 다른 본보기가 하나라도 섞이면 숫자 판독 전체가 안 되므로 뺀다
+            user = {d: t for d, t in user.items() if 0 <= d <= 9 and t.shape == self.shape}
+        except Exception:  # 깨진 파일은 없는 것으로 (config 가 매번 실패해 감지 전체가 꺼지지 않게)
+            user = {}
         default = default_templates(self.shape)
         merged = {**default, **user}
         return merged or None
@@ -146,6 +159,7 @@ class Collector:
         np.savez_compressed(tmp, **arrays)
         tmp.replace(self._collect_path)
         self.dirty = False
+        self.grew = False
 
     def _load(self) -> None:
         if not self._collect_path.exists():

@@ -660,6 +660,7 @@ bool Recorder::configure(const RecorderConfig &cfg, std::string &err)
 	bool video_changed = cfg.fps != cfg_.fps || cfg.out_width != cfg_.out_width || cfg.out_height != cfg_.out_height;
 	release_pipeline();
 	stop_frames();
+	const RecorderConfig old = cfg_;
 	cfg_ = cfg;
 
 	if (video_changed) {
@@ -674,11 +675,20 @@ bool Recorder::configure(const RecorderConfig &cfg, std::string &err)
 		ovi.output_height = out_h_;
 		int rc = obs_reset_video(&ovi);
 		if (rc != OBS_VIDEO_SUCCESS) {
+			// 옛 설정으로 되돌린다 — 안 그러면 다음 configure 가 "영상 설정은 그대로"로 보고 fps·해상도를 다시 적용하지 않는다
+			cfg_ = old;
+			out_w_ = cfg_.out_width ? cfg_.out_width : base_w_;
+			out_h_ = cfg_.out_height ? cfg_.out_height : base_h_;
 			err = "영상 설정 변경 실패 (코드 " + std::to_string(rc) + ")";
 			return false;
 		}
 	}
-	return build_sources(err);
+	if (!build_sources(err)) {
+		// 만들다 만 장면을 남기면 같은 설정이 다시 올 때 "이미 됨"으로 넘어가 캡처 없이 녹화된다
+		release_pipeline();
+		return false;
+	}
+	return true;
 }
 
 void Recorder::add_audio(int slot_idx, const char *id, obs_data_t *settings, uint32_t mixers, int channel)
@@ -960,6 +970,17 @@ void Recorder::stop_buffer()
 		obs_output_stop(output_);
 }
 
+bool Recorder::wait_buffer_stopped(int timeout_ms)
+{
+	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+	while (buffer_active()) {
+		if (std::chrono::steady_clock::now() >= deadline)
+			return false;
+		Sleep(5);
+	}
+	return true;
+}
+
 bool Recorder::save(std::string &err)
 {
 	if (!buffer_active()) {
@@ -999,19 +1020,28 @@ void Recorder::hooked_cb(void *param, calldata_t *cd)
 {
 	Recorder *self = static_cast<Recorder *>(param);
 	const char *exe = calldata_string(cd, "executable");
+	std::string name = exe ? exe : "";
 	self->hooked_ = true;
-	self->hooked_exe_ = exe ? exe : "";
+	{
+		std::lock_guard<std::mutex> lock(self->hooked_mutex_);
+		self->hooked_exe_ = name;
+	}
 	self->hooked_changed_ = true; // 검은 화면 시간은 후킹된 때부터 (tick 에서 처리)
 	if (self->on_hooked)
-		self->on_hooked(self->cb_param, true, self->hooked_exe_);
+		self->on_hooked(self->cb_param, true, name);
 }
 
 void Recorder::unhooked_cb(void *param, calldata_t *)
 {
 	Recorder *self = static_cast<Recorder *>(param);
 	self->hooked_ = false;
+	std::string name;
+	{
+		std::lock_guard<std::mutex> lock(self->hooked_mutex_);
+		name = self->hooked_exe_;
+	}
 	if (self->on_hooked)
-		self->on_hooked(self->cb_param, false, self->hooked_exe_);
+		self->on_hooked(self->cb_param, false, name);
 }
 
 // ---------------------------------------------------------------- 음량계
@@ -1061,7 +1091,10 @@ void Recorder::fill_status(obs_data_t *d) const
 	obs_data_set_bool(d, "game_elevated", game_elevated_);
 	obs_data_set_bool(d, "black", black_);
 	obs_data_set_string(d, "mic_device_name", mic_device_name_.c_str());
-	obs_data_set_string(d, "hooked_exe", hooked_exe_.c_str());
+	{
+		std::lock_guard<std::mutex> lock(hooked_mutex_);
+		obs_data_set_string(d, "hooked_exe", hooked_exe_.c_str());
+	}
 	obs_data_set_int(d, "base_width", base_w_);
 	obs_data_set_int(d, "base_height", base_h_);
 	obs_data_set_string(d, "adapter", adapter_name_.c_str());
@@ -1371,8 +1404,6 @@ void Recorder::tick()
 		obs_data_t *u = obs_data_create();
 		obs_data_set_string(u, "window", exact.c_str());
 		obs_source_update(capture_, u);
-		if (audio_[1].source)
-			obs_source_update(audio_[1].source, u);
 		obs_data_release(u);
 		capture_window_str_ = exact;
 		blog(LOG_INFO, "[recorder] 게임 창 찾음: %s", exact.c_str());

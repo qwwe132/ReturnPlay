@@ -347,9 +347,25 @@ function buildMatches(): Match[] {
   const used = new Set<string>();
   const out: Omit<Match, 'index' | 'engs' | 'marks'>[] = [];
   const games: GameRecord[] = [...state.games].sort((a, b) => a.startAt - b.startAt);
+  // 판마다 클립 전체를 훑지 않게: 시작 시각순이므로 그 판에 걸칠 수 있는 범위만 본다 (가장 긴 클립 길이만큼 앞에서부터)
+  const longest = clips.reduce((a, c) => Math.max(a, c.endAt - c.startAt), 0);
+  const firstFrom = (t: number) => {
+    let lo = 0;
+    let hi = clips.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (clips[mid].startAt < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
   for (const g of games) {
     const end = g.endAt ?? now;
-    const mine = clips.filter((c) => !used.has(c.id) && c.endAt >= g.startAt && c.startAt <= end);
+    const mine: ClipView[] = [];
+    for (let i = firstFrom(g.startAt - longest); i < clips.length && clips[i].startAt <= end; i++) {
+      const c = clips[i];
+      if (!used.has(c.id) && c.endAt >= g.startAt) mine.push(c);
+    }
     if (!mine.length && end - g.startAt < 60_000) continue; // 바로 꺼진 게임
     mine.forEach((c) => used.add(c.id));
     out.push({ key: g.id, startAt: g.startAt, endAt: end, live: g.endAt === null, recorded: true, game: g, clips: mine });
@@ -385,6 +401,15 @@ function matchTitle(m: Match): string {
 
 let matches: Match[] = [];
 const currentMatch = () => matches.find((m) => m.key === selectedMatch);
+/** 클립 id → 그 클립이 든 판 (판 목록을 다시 묶으면 버리고 처음 찾을 때 다시 만든다) */
+let matchByClip: Map<string, Match> | null = null;
+function matchOfClip(id: string): Match | undefined {
+  if (!matchByClip) {
+    matchByClip = new Map();
+    for (const m of matches) for (const c of m.clips) matchByClip.set(c.id, m);
+  }
+  return matchByClip.get(id);
+}
 
 /** 화면에 보일 클립: 접었으면 사냥/불확실(0점) 클립은 뺀다 */
 const shownClips = (m: Match) => (showUncertain ? m.clips : m.clips.filter((c) => !isUncertainClip(c)));
@@ -396,15 +421,28 @@ function selectedClip(): ClipView | undefined {
   return state.clips.find((c) => c.id === selectedId);
 }
 
+/** 사용자가 직접 골라 틀었거나 만진 클립이 올라와 있는지 — 그동안은 새 판이 시작돼도 보던 것을 바꾸지 않는다 */
+let watching = false;
+/** 영상이 준비되면 할 일 (이동·재생). 로드가 실패하거나 취소되면 남아서 다음 클립에서 실행되지 않게 따로 쥐고 있다가 뗀다 */
+let pendingGo: (() => void) | null = null;
+function dropPendingGo(): void {
+  if (pendingGo) el.video.removeEventListener('loadedmetadata', pendingGo);
+  pendingGo = null;
+}
+
 function loadClip(clip: ClipView, seekTo?: number, play = true): void {
   const changed = selectedId !== clip.id || !el.video.src;
   selectedId = clip.id;
+  watching = play; // play=false 는 판을 고를 때 첫 클립을 올려만 두는 것
+  dropPendingGo();
   const go = () => {
+    pendingGo = null;
     if (seekTo !== undefined) el.video.currentTime = Math.max(0, Math.min(seekTo, (el.video.duration || clip.duration) - 0.1));
     if (play) void el.video.play().catch(() => undefined);
   };
   if (changed) {
     el.video.src = clip.fileUrl;
+    pendingGo = go;
     el.video.addEventListener('loadedmetadata', go, { once: true });
   } else go();
   renderPlayerHead();
@@ -427,6 +465,8 @@ function selectMatch(key: string, opts: { autoload?: boolean } = {}): void {
 
 function unloadClip(): void {
   selectedId = null;
+  watching = false;
+  dropPendingGo();
   if (el.video.src) {
     el.video.removeAttribute('src');
     el.video.load();
@@ -467,6 +507,7 @@ function watchFrames(): void {
 
 function seekBy(sec: number): void {
   if (!selectedClip()) return;
+  watching = true;
   const v = el.video;
   v.currentTime = Math.max(0, Math.min(v.currentTime + sec, (v.duration || 0) - 0.001));
 }
@@ -485,6 +526,7 @@ function setFrameStep(n: number): void {
 }
 function stepFrame(dir: 1 | -1, single = false): void {
   if (!selectedClip()) return;
+  watching = true;
   const v = el.video;
   v.pause();
   const idx = Math.floor(v.currentTime / frameSec) + dir * (single ? 1 : frameStep);
@@ -606,6 +648,7 @@ function renderMatchStrip(): void {
   if (!selectedMatch || !matches.some((m) => m.key === selectedMatch)) {
     const live = list.find((m) => m.live);
     selectedMatch = (live ?? list[0])?.key ?? null;
+    pickSel = null; // 고르던 판이 없어졌다
   }
   if (!list.length) {
     el.matchStrip.replaceChildren(h('div', 'strip-empty', '아직 기록된 판이 없습니다 — 게임을 켜면 여기에 판이 생깁니다'));
@@ -924,7 +967,7 @@ const thumbs = new ClipThumbs();
 const editView = new EditView({
   api,
   nameOf: (c) => {
-    const m = matches.find((x) => x.clips.some((y) => y.id === c.id));
+    const m = matchOfClip(c.id);
     return { ...clipName(c, m?.recorded ? m.startAt : undefined), match: m ? matchTitle(m) : '클립' };
   },
   thumbs,
@@ -1052,7 +1095,13 @@ function toggleMatchPick(m: Match): void {
   if (!matchPick || m.live) return;
   if (matchPick.has(m.key)) matchPick.delete(m.key);
   else matchPick.add(m.key);
-  renderAll();
+  renderMatchPicking();
+}
+
+/** 판 고르기 표시만 다시 그린다 (판 줄과 선택 막대 — 판 목록·타임라인은 그대로) */
+function renderMatchPicking(): void {
+  renderMatchStrip();
+  renderMatchPick();
 }
 
 /** 고른 판들에서 지울 클립(★ 보관 제외)·남길 ★·크기 */
@@ -1142,36 +1191,43 @@ window.addEventListener('blur', hideCtxMenu);
 window.addEventListener('resize', hideCtxMenu);
 
 function openMatchMenu(m: Match, e: MouseEvent): void {
+  // 메뉴가 떠 있는 동안 클립이 더 들어올 수 있다 — 누르는 시점의 판을 다시 찾아서 쓴다
+  const now = (run: (cur: Match) => void) => () => {
+    const cur = matches.find((x) => x.key === m.key);
+    if (cur) run(cur);
+    else toast({ level: 'info', message: '그 사이 판 목록이 바뀌었습니다. 다시 골라 주세요' });
+  };
   showCtxMenu(e, [
-    { label: '편집…', disabled: !editable(m), run: () => pickForEdit(m) },
-    { label: m.live ? '진행 중인 판은 지울 수 없음' : '이 판 삭제…', danger: true, disabled: m.live, run: () => void deleteMatchesFlow([m]) },
-    { label: '여러 판 고르기', disabled: m.live, run: () => startMatchPick([m.key]) },
+    { label: '편집…', disabled: !editable(m), run: now((cur) => pickForEdit(cur)) },
+    { label: m.live ? '진행 중인 판은 지울 수 없음' : '이 판 삭제…', danger: true, disabled: m.live, run: now((cur) => void deleteMatchesFlow([cur])) },
+    { label: '여러 판 고르기', disabled: m.live, run: now((cur) => startMatchPick(cur.live ? [] : [cur.key])) },
   ]);
 }
 
 function openDayMenu(d: string, e: MouseEvent): void {
-  const list = matches.filter((m) => dayKey(m.startAt) === d);
-  const can = list.filter((m) => !m.live).length;
-  showCtxMenu(e, [{ label: can ? `이 날 ${can}판 모두 삭제…` : '진행 중인 판만 있음', danger: true, disabled: !can, run: () => void deleteMatchesFlow(list) }]);
+  const dayMatches = () => matches.filter((m) => dayKey(m.startAt) === d);
+  const can = dayMatches().filter((m) => !m.live).length;
+  // 누르는 시점의 그 날 판으로 (메뉴가 떠 있는 동안 바뀌었을 수 있다)
+  showCtxMenu(e, [{ label: can ? `이 날 ${can}판 모두 삭제…` : '진행 중인 판만 있음', danger: true, disabled: !can, run: () => void deleteMatchesFlow(dayMatches()) }]);
 }
 
 function startMatchPick(keys: string[] = []): void {
   matchPick = new Set(keys);
-  renderAll();
+  renderMatchPicking();
 }
 
 el.btnMatchPick.addEventListener('click', () => startMatchPick());
 el.matchPickAll.addEventListener('click', () => {
   matchPick = new Set(stripMatches().filter((m) => !m.live).map((m) => m.key));
-  renderAll();
+  renderMatchPicking();
 });
 el.matchPickNone.addEventListener('click', () => {
   matchPick = new Set();
-  renderAll();
+  renderMatchPicking();
 });
 el.matchPickCancel.addEventListener('click', () => {
   matchPick = null;
-  renderAll();
+  renderMatchPicking();
 });
 el.matchPickDelete.addEventListener('click', () => {
   if (!matchPick) return;
@@ -1180,6 +1236,7 @@ el.matchPickDelete.addEventListener('click', () => {
 
 function renderAll(): void {
   matches = buildMatches();
+  matchByClip = null;
   // 지워졌거나 진행 중이 된 판은 선택에서 뺀다
   if (matchPick) for (const k of [...matchPick]) if (!matches.some((m) => m.key === k && !m.live)) matchPick.delete(k);
   renderDays();
@@ -1381,7 +1438,14 @@ el.btnKeep.addEventListener('click', () => {
 el.btnDelete.addEventListener('click', () => {
   const c = selectedClip();
   if (!c) return;
-  const withFile = c.trimmed && !c.missing && confirm('클립 파일도 휴지통으로 보낼까요?\n(취소 = 목록에서만 제거)');
+  // 취소하면 아무것도 지우지 않는다. 원본 리플레이를 그대로 쓰는 클립(자르기 실패)은 파일을 건드리지 않고 목록에서만 뺀다
+  const withFile = c.trimmed && !c.missing;
+  const msg = withFile
+    ? '이 클립을 삭제할까요?\n클립 파일은 휴지통으로 갑니다.'
+    : c.missing
+      ? '이 클립을 목록에서 뺄까요?\n(파일은 이미 없습니다)'
+      : '이 클립을 목록에서 뺄까요?\n(파일은 그대로 남습니다)';
+  if (!confirm(msg)) return;
   unloadClip();
   void guard(() => api.deleteClip(c.id, withFile));
 });
@@ -1427,6 +1491,7 @@ const syncPlayBtn = () => {
   vcWake();
 };
 el.video.addEventListener('play', syncPlayBtn);
+el.video.addEventListener('play', () => (watching = true));
 el.video.addEventListener('pause', syncPlayBtn);
 el.video.addEventListener('timeupdate', updateFbButtons);
 el.video.addEventListener('seeked', updateFbButtons);
@@ -1530,6 +1595,7 @@ let seekDrag = false;
 el.vcSeek.addEventListener('pointerdown', (e) => {
   if (!selectedClip() || e.button !== 0) return;
   seekDrag = true;
+  watching = true;
   el.vcSeek.classList.add('drag');
   el.vcSeek.setPointerCapture(e.pointerId);
   el.video.currentTime = seekRatio(e.clientX) * vcDur();
@@ -1669,13 +1735,34 @@ el.btnDir.addEventListener('click', () =>
   guard(async () => {
     const dir = await api.chooseOutputDir();
     if (dir) {
+      // 폴더 칸만 바꾼다 — 폼 전체를 다시 채우면 저장 전에 고치던 다른 항목이 사라진다
       state.settings.outputDir = dir;
-      renderSettings();
+      el.setDir.textContent = dir;
+      el.setDir.title = dir;
     }
   }),
 );
+
+/** 저장공간 칸의 값을 메인이 저장할 값으로 (0 이상 정수) */
+const storageNum = (inp: HTMLInputElement) => Math.max(0, Math.round(Number(inp.value) || 0));
+/** 용량 한도·보관 일수를 바꿔 저장하면 메인이 바로 정리(영구 삭제)한다 — 저장 전에 묻는다. 계속하면 true */
+function confirmStorageCleanup(): boolean {
+  const s = state.settings;
+  const limit = storageNum(el.setLimitGB);
+  const days = storageNum(el.setClipDays);
+  const what = [
+    limit > 0 && limit !== s.storageLimitGB ? `용량 한도 ${limit}GB 를 넘는 클립` : '',
+    days > 0 && days !== s.clipKeepDays ? `${days}일 지난 클립` : '',
+  ].filter(Boolean);
+  if (!what.length) return true;
+  return confirm(
+    `저장하면 지금 바로 정리해서 ${what.join(', ')}을 영구 삭제합니다.\n휴지통에 남지 않아 되돌릴 수 없습니다. (★ 보관 · 판정 남긴 클립 · 최근 24시간 클립은 남깁니다)\n계속할까요?`,
+  );
+}
+
 el.btnSaveSettings.addEventListener('click', () =>
   guard(async () => {
+    if (!confirmStorageCleanup()) return;
     state = await api.updateSettings({
       captureMode: el.setCapture.value as CaptureMode,
       recorderAdmin: el.setRecAdmin.checked,
@@ -2561,6 +2648,15 @@ $('btnGetUpdate').addEventListener('click', () => void guard(() => api.openUpdat
 $('btnReleases').addEventListener('click', () => void guard(() => api.openAppLink('releases')));
 $('btnSite').addEventListener('click', () => void guard(() => api.openAppLink('site')));
 
+// 창에 파일을 끌어다 놓으면 그 파일로 화면이 넘어가 앱 화면이 사라진다 — 받지 않는다 (편집 카드 순서 바꾸기는 파일이 아니라 그대로 됨)
+for (const ev of ['dragover', 'drop'] as const) {
+  document.addEventListener(ev, (e) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  });
+}
+
 // 화면 쪽 처리 안 된 오류 → 메인의 오류 보고로 (동의했을 때만 실제로 나감)
 window.addEventListener('error', (e) => {
   void api.reportError({ message: e.message || String(e.error), stack: (e.error as Error | undefined)?.stack, kind: 'error' }).catch(() => undefined);
@@ -2597,7 +2693,8 @@ quitModal.addEventListener('keydown', (e) => {
   }
 });
 
-api.onRecorderStatus(renderRecorder);
+// 처음 상태(getState)를 받기 전에 온 알림은 버린다 — 곧 받을 상태에 이미 들어 있다
+api.onRecorderStatus((s) => state && renderRecorder(s));
 api.onDetector((s) => state && renderDetector(s));
 api.onAutoStatus((s) => state && renderAuto(s));
 api.onSettings((s) => {
@@ -2610,29 +2707,25 @@ api.onGames((g) => {
   const wasLive = state.games.find((x) => x.endAt === null)?.id;
   state.games = g;
   const live = g.find((x) => x.endAt === null);
-  if (live && live.id !== wasLive) selectedMatch = live.id; // 새 판이 시작되면 그 판을 보여 줌
+  // 새 판이 시작되면 그 판을 보여 줌. 단, 클립을 보고 있거나(멈춰 놓고 보는 중 포함) 지울 것을 고르는 중이면 그대로 둔다
+  const busy = !el.video.paused || (watching && !!selectedClip()) || !!pickSel || !!matchPick;
+  if (live && live.id !== wasLive && !busy) {
+    selectedMatch = live.id;
+    selectedDay = dayKey(live.startAt); // 판 줄도 그 판의 날짜로
+  }
   renderAll();
 });
-api.onPending(renderPending);
+api.onPending((p) => state && renderPending(p));
 api.onNotice(toast);
 api.onClips((clips) => {
+  if (!state) return;
   state.clips = clips;
   if (selectedId && !clips.some((c) => c.id === selectedId)) unloadClip();
   editView.sync(clips);
   renderAll();
 });
-api.onClipAdded((c) => {
-  // 재생 중이 아니면 새 클립이 들어온 판을 보여 줌 (재생은 하지 않음)
-  if (!el.video.paused) return;
-  matches = buildMatches();
-  const m = matches.find((x) => x.clips.some((y) => y.id === c.id));
-  if (m) {
-    selectedMatch = m.key;
-    const clip = m.clips.find((y) => y.id === c.id)!;
-    loadClip(clip, 0, false);
-  }
-  renderAll();
-});
+// 새 클립 알림(onClipAdded)은 쓰지 않는다: 바로 뒤에 오는 전체 목록(onClips)으로 판 줄·타임라인이 갱신된다.
+// 보던 영상은 바꾸지 않는다 (예전 처리기는 목록보다 먼저 와서 새 클립을 찾지 못했고, 판 묶기만 두 번 더 했다)
 
 // ---------- init ----------
 void (async () => {

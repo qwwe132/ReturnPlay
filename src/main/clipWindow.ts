@@ -13,3 +13,13 @@ export function engagementClipStart(tag: Pick<EngagementTag, 'start' | 'matchSta
   // 키프레임으로 당겨져도 대기실이 안 들어가게 1초 뒤에서 자르되, 본게임 교전의 시작은 넘지 않는다
   return Math.max(tag.matchStart, Math.min(tag.matchStart + KEYFRAME_MS, tag.start));
 }
+
+/**
+ * 다음 리플레이 저장을 보내기 전에 기다릴 시간 (ms). 리플레이 파일 이름이 초 단위라
+ * 앞 저장이 끝난 초와 같은 초에 또 저장하면 같은 파일을 덮어쓴다 → 다음 초가 될 때까지 기다린다.
+ */
+export function saveDelayMs(lastDoneAt: number | null, now: number): number {
+  if (lastDoneAt === null) return 0;
+  const nextSecond = (Math.floor(lastDoneAt / 1000) + 1) * 1000;
+  return Math.max(0, nextSecond - now);
+}

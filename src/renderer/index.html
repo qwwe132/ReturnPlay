@@ -376,14 +376,14 @@
             <label class="check" title="끄면 연습 모드는 판 기록과 자동 클립을 남기지 않습니다. F9 직접 저장은 그대로 됩니다"><input id="setSavePractice" type="checkbox" /> 연습 모드도 저장</label>
             <h3 class="sub" title="PvP 점수가 0이고 F9 마커도 없는 클립 (동물 사냥 등)">사냥/불확실 클립</h3>
             <label class="check" title="끄면 PvP 교전과 F9 마커만 저장합니다"><input id="setSaveUncertain" type="checkbox" /> 저장하기</label>
-            <label class="field" title="판이 끝날 때 정리합니다. 넘으면 오래된 것부터 휴지통으로"><span class="fl">최대 개수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepCount" class="inp tiny" type="number" min="0" /><span class="unit">개</span></span></label>
-            <label class="field" title="판이 끝날 때 정리합니다. 지나면 휴지통으로"><span class="fl">보관 일수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepDays" class="inp tiny" type="number" min="0" /><span class="unit">일</span></span></label>
+            <label class="field" title="값을 바꿔 저장할 때와 판이 끝날 때 정리합니다. 넘으면 오래된 것부터 휴지통으로"><span class="fl">최대 개수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepCount" class="inp tiny" type="number" min="0" /><span class="unit">개</span></span></label>
+            <label class="field" title="값을 바꿔 저장할 때와 판이 끝날 때 정리합니다. 지나면 휴지통으로"><span class="fl">보관 일수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepDays" class="inp tiny" type="number" min="0" /><span class="unit">일</span></span></label>
           </section>
           <section>
             <h3>저장공간</h3>
             <div id="storageInfo" class="storage-info muted small">사용량 확인 중…</div>
-            <label class="field" title="판이 끝날 때 정리합니다. 사냥/불확실 클립부터, 오래된 것부터 지웁니다"><span class="fl">클립 용량 한도<small>넘으면 오래된 클립부터 <b class="warn-text">영구 삭제</b> · 0 = 끔</small></span><span class="ctl"><input id="setLimitGB" class="inp tiny" type="number" min="0" /><span class="unit">GB</span></span></label>
-            <label class="field" title="판이 끝날 때 정리합니다"><span class="fl">클립 보관 일수<small>지나면 <b class="warn-text">영구 삭제</b> · 0 = 끔</small></span><span class="ctl"><input id="setClipDays" class="inp tiny" type="number" min="0" /><span class="unit">일</span></span></label>
+            <label class="field" title="값을 바꿔 저장하면 바로 정리하고(저장 전에 한 번 묻습니다), 그 뒤로는 판이 끝날 때마다 정리합니다. 사냥/불확실 클립부터, 오래된 것부터 지웁니다"><span class="fl">클립 용량 한도<small>넘으면 오래된 클립부터 <b class="warn-text">영구 삭제</b> · 0 = 끔</small></span><span class="ctl"><input id="setLimitGB" class="inp tiny" type="number" min="0" /><span class="unit">GB</span></span></label>
+            <label class="field" title="값을 바꿔 저장하면 바로 정리하고(저장 전에 한 번 묻습니다), 그 뒤로는 판이 끝날 때마다 정리합니다"><span class="fl">클립 보관 일수<small>지나면 <b class="warn-text">영구 삭제</b> · 0 = 끔</small></span><span class="ctl"><input id="setClipDays" class="inp tiny" type="number" min="0" /><span class="unit">일</span></span></label>
             <label class="field"><span class="fl">남은 공간 경고<small>판 끝에 알림만 · 0 = 끔</small></span><span class="ctl"><input id="setWarnGB" class="inp tiny" type="number" min="0" /><span class="unit">GB</span></span></label>
             <p class="note" title="영구 삭제한 클립은 휴지통에도 남지 않습니다">★ 보관 · 판정 남긴 클립 · 최근 24시간 클립은 자동으로 지우지 않습니다.</p>
           </section>

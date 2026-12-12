@@ -127,11 +127,17 @@ class SwordModel:
         path = data_dir / CALIB_FILE
         if not path.exists():
             return None
-        d = json.loads(path.read_text(encoding="utf-8"))
-        w = np.array(d["weights"], dtype=np.float32)
-        if d.get("kind") != "swords" or w.shape != (CANON_H, CANON_W):
+        try:
+            d = json.loads(path.read_text(encoding="utf-8"))
+            w = np.array(d["weights"], dtype=np.float32)
+            threshold = float(d["threshold"])
+            if d.get("kind") != "swords" or w.shape != (CANON_H, CANON_W):
+                return None
+            if not (np.isfinite(w).all() and np.isfinite(threshold)):
+                return None
+            return SwordModel(w, threshold, "calibrated", d.get("meta"))
+        except Exception:  # 깨진 보정 파일은 없는 것으로 → 기본 칼 모양 (config 가 매번 실패하지 않게)
             return None
-        return SwordModel(w, float(d["threshold"]), "calibrated", d.get("meta"))
 
 
 def shifted_best(pale: np.ndarray, w: np.ndarray, pad: int = PAD) -> float:

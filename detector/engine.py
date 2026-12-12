@@ -61,6 +61,12 @@ EXIT_SIZE = (EXIT_ROI_1080[2] - EXIT_ROI_1080[0], EXIT_ROI_1080[3] - EXIT_ROI_10
 # 구간이 닫힌 뒤 꼬리 킬·사망·팀원 사망이 확정될 때까지 기다리는 시간
 SETTLE_SEC = TRAILING_KILL_EXTEND_SEC + 1.5
 HISTORY_SEC = 600.0
+# 프레임이 이만큼 넘게 끊기면(게임 최소화·캡처 실패) 그 앞뒤는 다른 구간이다. 구간은 샘플 수로만 이어 붙이므로,
+# 시간으로 끊지 않으면 몇 분 떨어진 두 싸움이 하나로 붙고 최소화 중에는 끝난 교전이 나가지 못한다.
+# 화면 캡처 타임아웃 한 번(15초)으로는 끊기지 않게 그보다 길게
+FRAME_GAP_SEC = 20.0
+# 시각이 뒤로 갔을 때(시스템 시계 보정) 직전 프레임과 새 프레임 사이로 칠 간격
+REBASE_STEP_SEC = 0.5
 
 
 def real_deaths(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -180,6 +186,9 @@ class Engine:
         self.match_ka: MatchKA | None = None
         self.close_on_match_end = False
         self.samples: deque[Sample] = deque()
+        # 화면으로 확인한 판 시작 시각들 — 앞 판의 K·A·TK 판독을 새 판 교전 점수에 섞지 않는 경계 (_score)
+        self.match_starts: deque[float] = deque(maxlen=8)
+        self.last_t: float | None = None  # 마지막으로 받은 프레임·idle 시각
         self.closed_until = -math.inf
         self.swords_times: deque[float] = deque()
         self.set_templates(digit_templates)
@@ -198,6 +207,7 @@ class Engine:
 
     # ---------- 프레임 판독 (원본 match.analyze_frame 의 해당 부분) ----------
     def analyze(self, frame: np.ndarray, t: float) -> Sample:
+        self._keep_time_forward(t)
         p = self.profile
         combat = self.read_combat(frame)
         swords = bool(combat)
@@ -273,6 +283,7 @@ class Engine:
     def _apply_match_events(self, events: list[MatchEvent]) -> None:
         for ev in events:
             if ev.kind == "start":
+                self.match_starts.append(ev.t)
                 self.match_k, self.match_tk = [], []
                 self.match_ka = MatchKA(ev.t, TAG_TOLERANCE_SEC)
             else:
@@ -287,9 +298,50 @@ class Engine:
                 self.close_on_match_end = True
             self.match_events.append(ev)
 
-    def hold(self, t: float) -> None:
-        """게임 창이 최소화돼 화면을 못 보는 동안 (main.py 의 idle 메시지)."""
+    def hold(self, t: float) -> list[Engagement]:
+        """게임 창이 최소화돼 화면을 못 보는 동안 (main.py 의 idle 메시지).
+        프레임이 안 와도 시간은 가므로, 최소화 직전에 끝난 교전은 여기서 닫아 돌려준다
+        (돌아올 때까지 미루면 리플레이 버퍼에서 그 장면이 밀려난다)."""
+        self._keep_time_forward(t)
         self.match.hold(t)
+        return self._finalize_ready(now=t) if self.samples else []
+
+    def _keep_time_forward(self, t: float) -> None:
+        """시각이 뒤로 갔으면(시스템 시계 보정) 가진 기록을 통째로 같은 만큼 옮겨 새 시계에 맞춘다.
+        안 옮기면 시계가 따라잡을 때까지 샘플이 전부 버려지고, 그동안 시계·판 기록은 순서가 섞인 채 쌓인다.
+        옮긴 뒤 나가는 교전 시각은 앱의 지금 시각과 같은 기준이라 클립도 제자리에서 잘린다."""
+        if self.last_t is not None and t <= self.last_t:
+            self._shift_time(t - REBASE_STEP_SEC - self.last_t)
+        self.last_t = t
+
+    def _shift_time(self, d: float) -> None:
+        for s in self.samples:
+            s.t += d
+            if s.k_shape_event is not None:
+                s.k_shape_event += d
+            if s.a_shape_event is not None:
+                s.a_shape_event += d
+        self.closed_until += d  # -inf 는 그대로
+        self.swords_times = deque(x + d for x in self.swords_times)
+        self.match_starts = deque((x + d for x in self.match_starts), maxlen=self.match_starts.maxlen)
+        self.match_k = [(x + d, v) for x, v in self.match_k]
+        self.match_tk = [(x + d, v) for x, v in self.match_tk]
+        for ev in self.match_events:
+            ev.t += d
+        for part in (self.k_shape, self.a_shape, self.clock, self.match):
+            part.shift(d)
+        if self.match_ka is not None:
+            self.match_ka.shift(d)
+
+    def adopt_match(self, old: "Engine") -> None:
+        """설정(화면 크기·좌표)이 바뀌어 엔진을 새로 만들 때 진행 중인 판을 이어받는다 (main.py configure).
+        프레임 샘플은 넘기지 않는다 — 열린 교전은 옛 엔진이 flush 로 이미 내보냈다."""
+        self.match = old.match
+        self.match_events = old.match_events
+        self.match_k, self.match_tk = old.match_k, old.match_tk
+        self.match_ka = old.match_ka
+        self.match_starts = old.match_starts
+        self.last_t = old.last_t
 
     def end_match(self, reason: str) -> list[Engagement]:
         """화면 밖 신호로 판 끝 (게임 로그의 로비 복귀). 판 끝 이벤트를 match_events 에 넣고,
@@ -351,27 +403,40 @@ class Engine:
         if not window:
             return []
         out: list[Engagement] = []
-        for start, end in to_intervals(window):
-            after = sum(1 for t, _ in window if t > end)
-            # 뒤에 False 가 GAP_FILL 보다 많이 와야 더는 이어붙지 않는다 (to_intervals 규칙 2)
-            closed = after > GAP_FILL_SAMPLES or now == math.inf
-            if not closed or now < end + SETTLE_SEC:
+        # 프레임이 오래 끊긴 곳에서 나눠 따로 구간을 만든다 (끊긴 곳이 없으면 전체가 한 덩어리 = 예전과 같음)
+        chunks: list[list[tuple[float, bool | None]]] = [[window[0]]]
+        for prev, cur in zip(window, window[1:]):
+            if cur[0] - prev[0] > FRAME_GAP_SEC:
+                chunks.append([])
+            chunks[-1].append(cur)
+        for ci, chunk in enumerate(chunks):
+            # 뒤가 오래 끊겼으면(다음 덩어리가 있거나, 마지막 샘플 뒤로 프레임이 안 옴) 이 덩어리의 구간은 더 이어지지 않는다
+            cut = ci < len(chunks) - 1 or now - chunk[-1][0] > FRAME_GAP_SEC
+            waiting = False
+            for start, end in to_intervals(chunk):
+                after = sum(1 for t, _ in chunk if t > end)
+                # 뒤에 False 가 GAP_FILL 보다 많이 와야 더는 이어붙지 않는다 (to_intervals 규칙 2)
+                closed = after > GAP_FILL_SAMPLES or cut or now == math.inf
+                if not closed or now < end + SETTLE_SEC:
+                    waiting = True
+                    break
+                # 유지로 늘어난 꼬리는 잘라 '마지막으로 칼이 보인 시점'을 구간 끝으로 (원본 의미 유지)
+                seen = [s.t for s in samples if start <= s.t <= end and (s.swords or s.team_trigger)]
+                g = self._score(samples, start, seen[-1] if seen else end)
+                # 처리 완료 지점은 자르기 전 끝 (꼬리 샘플이 새 구간으로 다시 잡히지 않게)
+                self.closed_until = max(g.end, end)
+                if self._is_lobby(samples, start, end):
+                    self.lobby_skipped.append(g)  # 대기로비에서 손 푸는 싸움 — 본게임 아님
+                    self._note_interval(g, "lobby")
+                    continue
+                if "teammate_only" in g.signals and "enemy_visible" not in g.signals:
+                    self._note_interval(g, "teammate_no_enemy")
+                    continue  # 팀원 교전은 적이 충분히 보였을 때만 (한 프레임 잡음 방지)
+                self._note_interval(g, "emitted")
+                g.live_start = self._live_start(samples, g.start)
+                out.append(g)
+            if waiting:
                 break
-            # 유지로 늘어난 꼬리는 잘라 '마지막으로 칼이 보인 시점'을 구간 끝으로 (원본 의미 유지)
-            seen = [s.t for s in samples if start <= s.t <= end and (s.swords or s.team_trigger)]
-            g = self._score(samples, start, seen[-1] if seen else end)
-            # 처리 완료 지점은 자르기 전 끝 (꼬리 샘플이 새 구간으로 다시 잡히지 않게)
-            self.closed_until = max(g.end, end)
-            if self._is_lobby(samples, start, end):
-                self.lobby_skipped.append(g)  # 대기로비에서 손 푸는 싸움 — 본게임 아님
-                self._note_interval(g, "lobby")
-                continue
-            if "teammate_only" in g.signals and "enemy_visible" not in g.signals:
-                self._note_interval(g, "teammate_no_enemy")
-                continue  # 팀원 교전은 적이 충분히 보였을 때만 (한 프레임 잡음 방지)
-            self._note_interval(g, "emitted")
-            g.live_start = self._live_start(samples, g.start)
-            out.append(g)
         return out
 
     def _note_interval(self, g: Engagement, status: str) -> None:
@@ -398,9 +463,14 @@ class Engine:
         return min(live, start) if samples[last].t < start else live
 
     def _score(self, samples: list[Sample], start: float, end: float) -> Engagement:
-        k_events = to_events([(s.t, s.k) for s in samples], "K")
-        a_events = to_events([(s.t, s.a) for s in samples], "A")
-        tk_events = to_events([(s.t, s.tk) for s in samples], "TK")
+        # 숫자는 이 교전이 속한 판의 판독만 본다. 앞 판을 K 5 로 끝내면 그 샘플이 창에 남아 있는 동안
+        # 새 판의 0→1→2 가 '줄어든 값'으로 버려져 킬이 안 세어졌다. 경계는 화면으로 확인한 판 시작만 쓰고,
+        # 교전의 집계 범위(시작 - 여유) 안에 걸친 경계는 쓰지 않는다 (경계 앞에서 오른 킬을 잃지 않게)
+        bound = max((b for b in self.match_starts if b <= start - TAG_TOLERANCE_SEC), default=-math.inf)
+        counted = [s for s in samples if s.t >= bound]
+        k_events = to_events([(s.t, s.k) for s in counted], "K")
+        a_events = to_events([(s.t, s.a) for s in counted], "A")
+        tk_events = to_events([(s.t, s.tk) for s in counted], "TK")
         # 본보기가 없을 때: 글자 모양 변화 시각 (변화마다 +1)
         k_shape = [s.k_shape_event for s in samples if s.k_shape_event is not None]
         a_shape = [s.a_shape_event for s in samples if s.a_shape_event is not None]

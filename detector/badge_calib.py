@@ -25,6 +25,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 
 from swords import DEFAULT_THRESHOLD, PAD, SwordModel, fit, hold_flags, pale_map, shifted_best  # noqa: E402
+from utf8_io import use_utf8_stdio  # noqa: E402
 
 MARK_BEFORE_SEC = 20.0  # 표시보다 이만큼 앞에서 끝난 칼 구간까지 그 표시의 교전으로 본다
 MARK_AFTER_SEC = 10.0  # 표시 뒤로 이만큼까지 칼이 남아 있어도 같은 교전
@@ -230,6 +231,7 @@ def main() -> None:
     ap.add_argument("--save", action="store_true")
     ap.add_argument("--data-dir")
     a = ap.parse_args()
+    use_utf8_stdio()
     try:
         result, model = analyze(Path(a.scan), json.loads(a.marks))
         if a.save:

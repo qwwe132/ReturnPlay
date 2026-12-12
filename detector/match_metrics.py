@@ -68,6 +68,19 @@ class MatchKA:
     def add_interval(self, start: float, end: float, status: str) -> None:
         self.intervals.append((start, end, status))
 
+    def shift(self, d: float) -> None:
+        """가진 시각을 d 만큼 옮긴다 (시각이 뒤로 갔을 때 — engine._keep_time_forward)."""
+        self.start += d
+        self.k = [(t + d, v) for t, v in self.k]
+        self.a = [(t + d, v) for t, v in self.a]
+        self.k_shape = [t + d for t in self.k_shape]
+        self.a_shape = [t + d for t in self.a_shape]
+        for r in self.recs:
+            r.t += d
+        self.intervals = [(s + d, e + d, st) for s, e, st in self.intervals]
+        for inc in self.increments or []:
+            inc["t"] += d
+
     @property
     def source(self) -> str:
         if any(v is not None for _, v in self.k + self.a):

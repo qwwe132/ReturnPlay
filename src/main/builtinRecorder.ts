@@ -30,6 +30,7 @@ type HelperMsg = Record<string, unknown> & { id?: number; ok?: boolean; error?: 
 const CONNECT_TIMEOUT_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const SAVE_TIMEOUT_MS = 20_000;
+const STOP_WAIT_MS = 5_000;
 
 export const CAPTURE_LABEL: Record<string, string> = { game: '게임 캡처', window: '창 캡처', monitor: '모니터 캡처' };
 
@@ -267,8 +268,13 @@ export class BuiltinRecorder extends EventEmitter {
 
   async stopBuffer(): Promise<void> {
     if (!this.status.bufferActive) return;
-    await this.request('stop_buffer', {});
+    // 헬퍼는 정지를 시작만 하고 바로 답한다. 실제로 멈추기 전에 configure·start_buffer 를 보내면 거부되므로
+    // buffer_stopped 알림까지 기다린다 (안 오면 예전처럼 그냥 진행)
+    const stopped = this.waitEvent('buffer_stopped', STOP_WAIT_MS).catch(() => undefined);
+    const r = await this.request('stop_buffer', {});
+    if (r.stopping === true) await stopped;
     this.bufferStartedByApp = false;
+    if (!this.status.bufferActive) return; // buffer_stopped 처리에서 이미 상태·알림을 냈다
     this.setStatus({ ...this.status, bufferActive: false });
     this.emit('buffer-stopped');
   }

@@ -48,6 +48,8 @@ export class Detector extends EventEmitter {
     return this.status.feeding ? this.captureSize : null;
   }
   private inFlight = false;
+  /** 보낸 프레임 번호 — 타임아웃 타이머가 자기 프레임만 풀게 */
+  private frameSeq = 0;
   private lastSentAt = 0;
   private tickTimer: NodeJS.Timeout | null = null;
   private frameTimes: number[] = [];
@@ -140,6 +142,8 @@ export class Detector extends EventEmitter {
     this.proc = proc;
     this.configuredFor = null;
     this.inFlight = false;
+    // 감지기가 죽은 직후나 끄는 중에 쓰면 EPIPE 가 난다 — 리스너가 없으면 메인의 처리 안 된 예외가 된다 (종료는 'exit' 에서 처리)
+    proc.stdin.on('error', (e) => console.warn(`[detector] stdin: ${e.message}`));
     readline.createInterface({ input: proc.stdout }).on('line', (line) => this.onLine(line));
     readline.createInterface({ input: proc.stderr }).on('line', (line) => {
       console.error(`[detector] ${line}`);
@@ -296,7 +300,10 @@ export class Detector extends EventEmitter {
 
     this.inFlight = true;
     this.lastSentAt = now;
+    const seq = ++this.frameSeq;
     try {
+      // 캔버스 크기가 바뀌었으면(녹화 프로그램 재연결·해상도 변경) 설정을 다시 보낸다
+      if (this.configuredFor && this.configuredFor !== sizeKey(detectCaptureSize(await this.recorder.baseSize()))) this.configuredFor = null;
       if (!this.configuredFor) await this.configure();
       const t = Date.now();
       const { dataUrl, gameMinimized } = await this.recorder.captureProgram(DETECT_CAPTURE.format, DETECT_CAPTURE.quality, this.captureSize ?? undefined);
@@ -314,12 +321,13 @@ export class Detector extends EventEmitter {
       if (this.status.idle) this.setStatus({ ...this.status, idle: false });
       this.send({ type: 'frame', t, image: dataUrl });
       // frame_done 이 안 오면 막히지 않게
+      // 이 프레임의 답만 기다린다: 그 사이 다음 프레임이 나갔으면 건드리지 않는다 (한 번에 한 장 규칙이 깨지지 않게)
       setTimeout(() => {
-        if (this.inFlight && Date.now() - t >= FRAME_TIMEOUT_MS) this.inFlight = false;
-      }, FRAME_TIMEOUT_MS + 50);
+        if (this.inFlight && this.frameSeq === seq) this.inFlight = false;
+      }, FRAME_TIMEOUT_MS + 50).unref();
     } catch (e) {
+      // 화면 캡처가 한 번 실패했다고 설정을 다시 보내지 않는다 (설정 실패는 configure 가 스스로 되돌린다)
       this.inFlight = false;
-      this.configuredFor = null;
       this.setStatus({ ...this.status, error: `프레임 캡처 실패: ${(e as Error).message}` });
     }
   }
@@ -328,7 +336,7 @@ export class Detector extends EventEmitter {
     const base = await this.recorder.baseSize();
     const { width, height } = detectCaptureSize(base);
     const cfg = detectorConfig(width, height);
-    const key = `${width}x${height}`;
+    const key = sizeKey({ width, height });
     this.configuredFor = key; // request() 가 config 이후 메시지만 허용하므로 먼저 표시
     let reply: { logDir?: string | null; badgeMode?: 'calibrated' | 'default' };
     try {
@@ -367,6 +375,8 @@ export class Detector extends EventEmitter {
     this.emit('status', s);
   }
 }
+
+const sizeKey = (s: { width: number; height: number }) => `${s.width}x${s.height}`;
 
 /** 설정의 Python 경로 → 없으면 detector/.venv → 없으면 PATH 의 python */
 export function pythonExecutable(appRoot: string, configured: string): string {

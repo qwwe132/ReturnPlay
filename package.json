@@ -16,6 +16,7 @@
     "test:metrics": "node scripts/test-metrics.mjs",
     "test:update": "node scripts/test-update.mjs",
     "test:tray": "node scripts/test-tray.mjs",
+    "test:processwatch": "node scripts/test-processwatch.mjs",
     "test:detector": "detector\\.venv\\Scripts\\python -m unittest discover -s detector/tests",
     "test:e2e": "npm run build && node scripts/e2e-detect.mjs --canvas 1080 && node scripts/e2e-detect.mjs --canvas 4k && node scripts/e2e-calib.mjs && node scripts/e2e-delete.mjs && node scripts/e2e-check.mjs && node scripts/e2e-auto.mjs",
     "build:detector": "detector\\.venv\\Scripts\\python -m PyInstaller detector/detector.spec --noconfirm --distpath build/detector-dist --workpath build/pyi",
@@ -94,6 +95,7 @@
     "nsis": {
       "oneClick": false,
       "perMachine": false,
+      "include": "scripts/installer.nsh",
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,

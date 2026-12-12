@@ -470,6 +470,7 @@ export class EditView {
 
   private render(): void {
     if (!this.items.length) return;
+    this.names.clear(); // 판 제목이 바뀌었을 수 있으니 전체를 그릴 때마다 새로 찾는다
     this.applySounds();
     this.renderBar();
     this.renderTrack();
@@ -477,12 +478,27 @@ export class EditView {
     this.renderSide();
   }
 
+  /** 한 번 그리는 동안(그리고 끝을 끄는 동안) 클립 이름을 다시 찾지 않게 */
+  private names = new Map<string, ClipName & { match: string }>();
+  private nameOf(c: ClipView): ClipName & { match: string } {
+    let n = this.names.get(c.id);
+    if (!n) this.names.set(c.id, (n = this.d.nameOf(c)));
+    return n;
+  }
+
+  /** 마지막으로 화면에 쓴 재생 위치·시간 — 매 프레임 불려도 바뀐 것만 쓴다 */
+  private shownHead = '';
+  private shownTime = '';
+
   /** 재생 위치·시간·재생 버튼 */
   private renderBar(): void {
     const it = this.item;
     if (!it) return;
-    $('editHead').style.left = `${this.pct(this.origin + this.at)}%`;
-    $('editTime').textContent = `${fmt(this.at)} / ${fmt(this.seconds)}`;
+    const at = this.at;
+    const head = `${this.pct(this.origin + at)}%`;
+    if (head !== this.shownHead) $('editHead').style.left = this.shownHead = head;
+    const time = `${fmt(at)} / ${fmt(this.seconds)}`;
+    if (time !== this.shownTime) $('editTime').textContent = this.shownTime = time;
     const b = $('editPlay');
     const name = this.wantPlay ? 'vcPause' : 'vcPlay';
     if (b.dataset.icon !== name) {
@@ -511,7 +527,7 @@ export class EditView {
     let at = this.origin;
     this.items.forEach((it, i) => {
       const len = it.end - it.start;
-      const n = this.d.nameOf(it.clip);
+      const n = this.nameOf(it.clip);
       const cls = i === this.cur ? 'cur' : undefined;
       const seg = h('div', cls);
       const tag = h('div', cls);
@@ -584,15 +600,15 @@ export class EditView {
     const many = this.items.length > 1;
     $<HTMLButtonElement>('editRepick').disabled = !!this.saving;
     $('editListHead').textContent = many ? '이어 붙일 순서 — 끌거나 화살표로 바꾸고, ✕ 로 뺍니다 (원본 클립은 그대로)' : '클립 하나 — 자르기만 합니다 (원본 클립은 그대로)';
-    $('editList').replaceChildren(...this.items.map((it, i) => this.card(it, i, many)));
+    // 여러 판을 섞었을 때만 어느 판인지 보여 준다 (한 판이면 모두 같은 말)
+    const mixed = new Set(this.items.map((x) => this.nameOf(x.clip).match)).size > 1;
+    $('editList').replaceChildren(...this.items.map((it, i) => this.card(it, i, many, mixed)));
   }
 
-  private card(it: Item, i: number, many: boolean): HTMLElement {
+  private card(it: Item, i: number, many: boolean, mixed: boolean): HTMLElement {
     const card = h('div', `ed-card${i === this.cur ? ' sel' : ''}`);
     const cut = it.start > 0.001 || it.end < it.info.duration - 0.001;
-    const n = this.d.nameOf(it.clip);
-    // 여러 판을 섞었을 때만 어느 판인지 보여 준다 (한 판이면 모두 같은 말)
-    const mixed = new Set(this.items.map((x) => this.d.nameOf(x.clip).match)).size > 1;
+    const n = this.nameOf(it.clip);
     card.title = `${n.match} · ${n.tip}`;
     const body = h('div', 'ed-card-body');
     body.append(
@@ -806,7 +822,10 @@ export class EditView {
         it.end = Math.min(it.info.duration, Math.max(Math.round(t / f) * f, it.start + MIN_LEN));
         this.cue(it.end - f / 2);
       }
-      this.changed();
+      // 끄는 동안은 타임라인과 요약만 다시 그린다 (카드 목록·다음 클립 준비는 손을 뗄 때 한 번)
+      this.done = this.error = null;
+      this.renderTrack();
+      this.renderSide();
     };
     bar.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !this.item) return;
@@ -837,6 +856,7 @@ export class EditView {
         bar.classList.remove('trimming');
         this.zoom = Math.min(this.zoom, this.maxZoom);
         this.render();
+        this.prime();
       } else if (seeking && resume) void this.play();
       seeking = resume = false;
     };

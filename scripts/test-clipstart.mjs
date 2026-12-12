@@ -103,3 +103,41 @@ test('F9 와 합쳐진 클립은 F9 앞 여유를 지킨다', async () => {
   assert.equal(clips.length, 1);
   assert.ok(clips[0].duration >= 29.5, `길이 ${clips[0].duration}`);
 });
+
+// ---- 리플레이 저장 요청은 한 번에 하나씩 (녹화 프로그램은 겹친 저장을 한 번으로 합치거나 옛 요청을 버린다) ----
+const { saveDelayMs } = await load('src/main/clipWindow.ts', 'clipWindow2.mjs');
+
+test('앞 저장이 끝난 초와 같은 초에는 다음 초까지 기다린다 (리플레이 파일 이름이 초 단위)', () => {
+  assert.equal(saveDelayMs(null, 5_000), 0);
+  assert.equal(saveDelayMs(10_200, 10_700), 300); // 같은 초 → 11초 정각까지
+  assert.equal(saveDelayMs(10_999, 10_999), 1);
+  assert.equal(saveDelayMs(10_200, 11_000), 0); // 이미 다음 초
+  assert.equal(saveDelayMs(10_200, 25_000), 0);
+});
+
+test('동시에 요청해도 저장은 하나씩 나가고, 실패해도 다음 것은 진행한다', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const sentAt = [];
+  const recorder = {
+    status: { connected: true, bufferActive: true },
+    saveReplay: async () => {
+      const i = sentAt.push(Date.now());
+      maxActive = Math.max(maxActive, ++active);
+      await new Promise((r) => setTimeout(r, 50));
+      active--;
+      if (i === 2) throw new Error('저장 실패');
+      return `raw${i}.mp4`;
+    },
+  };
+  const m = new ClipManager({ settings: {} }, recorder);
+  const results = await Promise.allSettled([m.saveReplay(), m.saveReplay(), m.saveReplay()]);
+  assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled']);
+  assert.equal(maxActive, 1);
+  assert.equal(results[0].value.src, 'raw1.mp4');
+  assert.equal(results[2].value.src, 'raw3.mp4');
+  // at = 실제로 보낸 시각, 그리고 서로 다른 초
+  assert.ok(Math.abs(results[2].value.at - sentAt[2]) < 20);
+  const secs = sentAt.map((t) => Math.floor(t / 1000));
+  assert.equal(new Set(secs).size, 3, `같은 초에 두 번 보냄: ${secs}`);
+});

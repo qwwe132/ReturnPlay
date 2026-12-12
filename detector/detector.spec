@@ -16,5 +16,9 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 # u = 출력 버퍼링 끔 (앱이 JSON 줄을 바로 읽어야 함)
-exe = EXE(pyz, a.scripts, [("u", None, "OPTION")], exclude_binaries=True, name="detector", console=True, upx=False)
+# X utf8 = UTF-8 모드 (실행 파일은 PYTHONUTF8 환경변수를 안 따른다. 표준 입출력은 utf8_io.py 가 한 번 더 고정)
+exe = EXE(
+    pyz, a.scripts, [("u", None, "OPTION"), ("X utf8", None, "OPTION")],
+    exclude_binaries=True, name="detector", console=True, upx=False,
+)
 coll = COLLECT(exe, a.binaries, a.datas, name="detector", upx=False)
