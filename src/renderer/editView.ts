@@ -1,0 +1,684 @@
+import type { ClipView, Notice, RendererApi } from '../shared/types';
+import {
+  allSoundsOn,
+  comfortableSeconds,
+  EDIT_SIZES,
+  fightRange,
+  planOutput,
+  SOUND_KEYS,
+  SOUND_LABELS,
+  type EditClipInfo,
+  type EditProgress,
+  type EditSize,
+  type EditSounds,
+} from '../shared/clipEdit';
+import { ICONS } from './icons';
+import { SoundMixer } from './soundMixer';
+
+interface Item {
+  clip: ClipView;
+  info: EditClipInfo;
+  start: number;
+  end: number;
+  thumb: HTMLCanvasElement;
+}
+
+interface Deps {
+  api: RendererApi;
+  /** 클립이 속한 판 제목 (카드에 표시) */
+  titleOf: (c: ClipView) => string;
+  toast: (n: Notice) => void;
+  show: () => void;
+  back: () => void;
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const pad = (n: number) => String(n).padStart(2, '0');
+/** 0:07.3 — 자르는 지점은 0.1초까지 보여 준다 */
+const fmt = (s: number) => {
+  const t = Math.round(Math.max(0, s) * 10);
+  return `${Math.floor(t / 600)}:${pad(Math.floor((t % 600) / 10))}.${t % 10}`;
+};
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+const mb = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)}MB`;
+const errText = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** 이보다 짧게는 못 자름 (초) */
+const MIN_LEN = 0.2;
+
+/**
+ * 클립 편집 화면: 클립마다 시작·끝을 찍고, 순서를 바꾸거나 빼고, 소리를 골라 새 파일 하나로 저장.
+ * 하나만 있으면 자르기만 하는 같은 화면이다.
+ */
+export class EditView {
+  private items: Item[] = [];
+  private cur = 0;
+  private sounds: EditSounds = { game: true, other: true, mic: true };
+  private size: EditSize = 'original';
+  private saving: EditProgress | null = null;
+  private blocked: string | null = null;
+  private done: string | null = null;
+  private error: string | null = null;
+  private drag: 'start' | 'end' | 'seek' | null = null;
+  /** 보던 클립을 바꿀 때마다 올라감 — 늦게 끝난 예전 작업을 버리려고 */
+  private gen = 0;
+  private openGen = 0;
+  private wantPlay = false;
+  private active = false;
+  /** 끝 지점 앞에서 재생을 시작했으면 끝에서 다음 클립으로 넘어간다 (끝 뒤를 살펴보는 중이면 그대로 재생) */
+  private stopAtEnd = false;
+  private readonly video = $<HTMLVideoElement>('editVideo');
+  private readonly mixer: SoundMixer;
+
+  constructor(private readonly d: Deps) {
+    this.mixer = new SoundMixer(this.video, (id, from, sec) => d.api.editAudio(id, from, sec));
+    this.bind();
+  }
+
+  async open(clips: ClipView[]): Promise<void> {
+    // 저장 중에는 편집 내용을 바꾸지 않고 그 화면으로 돌아간다
+    if (this.saving) {
+      this.active = true;
+      this.d.show();
+      this.d.toast({ level: 'info', message: '저장이 끝난 뒤에 다른 클립을 편집할 수 있습니다' });
+      return;
+    }
+    const list = clips.filter((c) => !c.missing).sort((a, b) => a.startAt - b.startAt);
+    if (!list.length) {
+      this.d.toast({ level: 'info', message: '편집할 클립이 없습니다' });
+      return;
+    }
+    const gen = ++this.openGen;
+    const infos = new Map((await this.d.api.editProbe(list.map((c) => c.id))).map((i) => [i.id, i]));
+    if (gen !== this.openGen) return;
+    const ok = list.filter((c) => infos.has(c.id));
+    if (ok.length < list.length) this.d.toast({ level: 'error', message: `클립 ${list.length - ok.length}개는 파일을 읽지 못해 뺐습니다` });
+    if (!ok.length) return;
+    this.items = ok.map((clip) => {
+      const info = infos.get(clip.id)!;
+      const thumb = h('canvas', 'ed-thumb');
+      thumb.width = 128;
+      thumb.height = 72;
+      return { clip, info, start: 0, end: info.duration, thumb };
+    });
+    this.cur = 0;
+    this.sounds = { game: true, other: true, mic: true };
+    this.done = this.error = null;
+    this.mixer.clear();
+    this.active = true;
+    this.d.show();
+    void this.refreshBlocked();
+    this.select(0, 0);
+    void this.drawThumbs(gen);
+  }
+
+  /** 다른 화면으로 나갈 때 (저장은 계속된다) */
+  hide(): void {
+    this.active = false;
+    this.pause();
+  }
+
+  /** 목록에서 지워진 클립은 편집에서도 뺀다 */
+  sync(clips: ClipView[]): void {
+    const alive = new Set(clips.map((c) => c.id));
+    for (const it of [...this.items]) if (!alive.has(it.clip.id)) this.remove(this.items.indexOf(it));
+  }
+
+  // ---------- 재생 ----------
+
+  private get item(): Item | undefined {
+    return this.items[this.cur];
+  }
+
+  /** i 번째 클립을 화면에 올리고 at 초로. play 면 준비되는 대로 재생 */
+  private select(i: number, at?: number, play = false): void {
+    const it = this.items[i];
+    if (!it) return;
+    const gen = ++this.gen;
+    this.mixer.stop();
+    this.cur = i;
+    this.wantPlay = play;
+    const t = at ?? it.start;
+    const go = () => {
+      if (gen !== this.gen) return;
+      this.video.currentTime = Math.min(t, it.info.duration - 0.001);
+      if (play) void this.play();
+    };
+    if (this.video.dataset.clip !== it.clip.id) {
+      this.video.pause();
+      this.video.dataset.clip = it.clip.id;
+      this.video.src = it.clip.fileUrl;
+      this.video.addEventListener('loadedmetadata', go, { once: true });
+    } else {
+      if (!play) this.video.pause();
+      go();
+    }
+    this.mixer.prefetch(it.clip.id, t, it.info.duration, this.useMixer);
+    this.render();
+  }
+
+  private async play(): Promise<void> {
+    const it = this.item;
+    if (!it) return;
+    const gen = this.gen;
+    this.wantPlay = true;
+    // 맨 끝에서 다시 누르면 처음부터
+    if (this.video.currentTime >= it.info.duration - 0.05) this.video.currentTime = it.start;
+    this.stopAtEnd = this.video.currentTime < it.end - this.frame;
+    try {
+      // 소리를 일부만 켰으면 섞을 소리를 먼저 읽어 와서, 앞부분 소리가 비지 않게
+      if (this.useMixer) await this.mixer.ready(it.clip.id, this.video.currentTime, it.info.duration);
+    } catch (e) {
+      this.d.toast({ level: 'error', message: errText(e) });
+    }
+    if (gen !== this.gen || !this.wantPlay) return;
+    await this.video.play().catch(() => undefined);
+  }
+
+  private pause(): void {
+    this.wantPlay = false;
+    this.video.pause();
+    this.mixer.stop();
+  }
+
+  private toggle(): void {
+    if (this.wantPlay) this.pause();
+    else void this.play();
+    this.renderBar();
+  }
+
+  private get frame(): number {
+    return 1 / (this.item?.info.fps ?? 60);
+  }
+
+  /** 화면에 보이는 프레임의 번호 */
+  private frameIndex(t = this.video.currentTime): number {
+    return Math.floor(t / this.frame + 0.01);
+  }
+
+  private seek(t: number): void {
+    const it = this.item;
+    if (!it) return;
+    this.video.currentTime = Math.max(0, Math.min(t, it.info.duration - 0.001));
+    this.stopAtEnd = this.video.currentTime < it.end - this.frame;
+    this.renderBar();
+  }
+
+  private step(frames: number): void {
+    this.pause();
+    this.seek((this.frameIndex() + frames + 0.5) * this.frame);
+  }
+
+  private tick(): void {
+    const it = this.item;
+    if (!this.active || !it) return;
+    const v = this.video;
+    if (this.wantPlay && this.stopAtEnd && !v.paused && !v.seeking && v.dataset.clip === it.clip.id && v.currentTime >= it.end - this.frame / 2) {
+      if (this.cur + 1 < this.items.length) this.select(this.cur + 1, undefined, true);
+      else {
+        this.pause();
+        this.seek(it.end - this.frame / 2);
+      }
+    }
+    this.renderBar();
+  }
+
+  // ---------- 자르기 ----------
+
+  private setStart(t: number): void {
+    const it = this.item;
+    if (!it || this.saving) return;
+    it.start = Math.max(0, Math.min(this.frameIndex(t) * this.frame, it.info.duration - MIN_LEN));
+    if (it.end - it.start < MIN_LEN) it.end = it.info.duration;
+    this.changed();
+  }
+
+  /** 지금 보이는 프레임까지 담는다 */
+  private setEnd(t: number): void {
+    const it = this.item;
+    if (!it || this.saving) return;
+    it.end = Math.min(it.info.duration, Math.max(MIN_LEN, (this.frameIndex(t) + 1) * this.frame));
+    if (it.end - it.start < MIN_LEN) it.start = 0;
+    this.changed();
+  }
+
+  private fit(list: Item[]): void {
+    if (this.saving) return;
+    for (const it of list) {
+      const r = fightRange(it.clip, it.info.duration);
+      if (r) [it.start, it.end] = [r.start, r.end];
+    }
+    this.changed();
+    this.seek(this.item?.start ?? 0);
+  }
+
+  private move(i: number, to: number): void {
+    if (this.saving || to < 0 || to >= this.items.length || i === to) return;
+    const now = this.item;
+    const [it] = this.items.splice(i, 1);
+    this.items.splice(to, 0, it);
+    this.cur = this.items.indexOf(now!);
+    this.changed();
+  }
+
+  private remove(i: number): void {
+    if (!this.items[i]) return;
+    const wasCur = i === this.cur;
+    this.items.splice(i, 1);
+    if (!this.items.length) {
+      this.pause();
+      this.gen++;
+      delete this.video.dataset.clip;
+      this.video.removeAttribute('src');
+      this.video.load();
+      if (this.active) this.d.back();
+      return;
+    }
+    if (i < this.cur) this.cur--;
+    this.cur = Math.min(this.cur, this.items.length - 1);
+    this.changed();
+    if (wasCur) this.select(this.cur);
+  }
+
+  private changed(): void {
+    this.done = this.error = null;
+    this.render();
+  }
+
+  // ---------- 소리 ----------
+
+  /** 모든 클립의 소리 구성을 알 때만 따로 끌 수 있다 */
+  private get soundsKnown(): boolean {
+    return this.items.every((i) => i.info.soundsKnown);
+  }
+  private get effective(): EditSounds {
+    return this.soundsKnown ? this.sounds : { game: true, other: true, mic: true };
+  }
+  private get useMixer(): boolean {
+    return !allSoundsOn(this.effective);
+  }
+
+  private applySounds(): void {
+    this.mixer.set(this.effective, this.useMixer, Number($<HTMLInputElement>('editVolume').value));
+  }
+
+  // ---------- 저장 ----------
+
+  private get seconds(): number {
+    return this.items.reduce((a, i) => a + i.end - i.start, 0);
+  }
+
+  private async refreshBlocked(): Promise<void> {
+    const b = await this.d.api.editBlocked().catch(() => null);
+    if (b === this.blocked) return;
+    this.blocked = b;
+    this.renderSide();
+  }
+
+  private async save(): Promise<void> {
+    if (this.saving || !this.items.length) return;
+    const plan = this.plan();
+    if (plan.quality === 'bad' && !confirm(`${this.size}MB 에 담기에는 길어서 화면이 많이 뭉개집니다 (${plan.height}p).\n그래도 저장할까요?`)) return;
+    this.pause();
+    this.done = this.error = null;
+    this.saving = { ratio: 0, attempt: 1 };
+    this.render();
+    try {
+      const r = await this.d.api.editSave({
+        items: this.items.map((i) => ({ clipId: i.clip.id, start: i.start, end: i.end })),
+        sounds: this.effective,
+        size: this.size,
+      });
+      if (r) {
+        this.done = `저장했습니다 (${mb(r.bytes)})\n${r.path}`;
+        this.d.toast({ level: 'success', message: `편집한 영상 저장: ${r.path}` });
+      }
+    } catch (e) {
+      this.error = errText(e);
+      this.d.toast({ level: 'error', message: this.error });
+    } finally {
+      this.saving = null;
+      this.render();
+      void this.refreshBlocked();
+    }
+  }
+
+  private plan() {
+    return planOutput(
+      this.items.map((i) => i.info),
+      this.seconds,
+      this.size,
+      SOUND_KEYS.some((k) => this.effective[k]),
+    );
+  }
+
+  // ---------- 그리기 ----------
+
+  private render(): void {
+    if (!this.items.length) return;
+    this.applySounds();
+    this.renderBar();
+    this.renderTrim();
+    this.renderList();
+    this.renderSide();
+  }
+
+  /** 재생 위치·시간·재생 버튼 */
+  private renderBar(): void {
+    const it = this.item;
+    if (!it) return;
+    const t = this.video.dataset.clip === it.clip.id && this.video.readyState > 0 ? this.video.currentTime : it.start;
+    $('editHead').style.left = `${Math.min(100, (t / it.info.duration) * 100)}%`;
+    $('editTime').textContent = `${fmt(t)} / ${fmt(it.info.duration)}`;
+    const b = $('editPlay');
+    const name = this.wantPlay ? 'vcPause' : 'vcPlay';
+    if (b.dataset.icon !== name) {
+      b.dataset.icon = name;
+      b.innerHTML = ICONS[name];
+    }
+  }
+
+  /** 자르는 막대: 남길 구간, 손잡이, 교전 표시 */
+  private renderTrim(): void {
+    const it = this.item!;
+    const pct = (s: number) => (Math.min(it.info.duration, Math.max(0, s)) / it.info.duration) * 100;
+    $('editKeep').style.left = `${pct(it.start)}%`;
+    $('editKeep').style.width = `${pct(it.end) - pct(it.start)}%`;
+    $('editEngs').replaceChildren(
+      ...(it.clip.engagements ?? []).map((e) => {
+        const a = pct((e.start - it.clip.startAt) / 1000);
+        const d = h('div', e.score > 0 ? 'pvp' : undefined);
+        d.style.left = `${a}%`;
+        d.style.width = `${pct((e.end - it.clip.startAt) / 1000) - a}%`;
+        return d;
+      }),
+    );
+    $('editRange').textContent = `${fmt(it.start)} ~ ${fmt(it.end)} (${fmt(it.end - it.start)})`;
+    const canFit = !!fightRange(it.clip, it.info.duration);
+    $('editFit').title = canFit ? '감지된 교전의 3초 앞부터 2초 뒤까지로 자릅니다' : '이 클립에는 감지된 교전이 없습니다 (F9 직접 저장)';
+    $('editFitAll').hidden = this.items.length < 2;
+    for (const id of ['editIn', 'editOut', 'editWhole', 'editFitAll']) $<HTMLButtonElement>(id).disabled = !!this.saving;
+    $<HTMLButtonElement>('editFit').disabled = !canFit || !!this.saving;
+  }
+
+  private renderList(): void {
+    const many = this.items.length > 1;
+    $('editListHead').textContent = many ? '이어 붙일 순서 — 끌거나 화살표로 바꾸고, ✕ 로 뺍니다 (원본 클립은 그대로)' : '클립 하나 — 자르기만 합니다 (원본 클립은 그대로)';
+    $('editList').replaceChildren(...this.items.map((it, i) => this.card(it, i, many)));
+  }
+
+  private card(it: Item, i: number, many: boolean): HTMLElement {
+    const card = h('div', `ed-card${i === this.cur ? ' sel' : ''}`);
+    const cut = it.start > 0.001 || it.end < it.info.duration - 0.001;
+    const eng = (it.clip.engagements ?? []).filter((e) => e.score > 0).length;
+    const body = h('div', 'ed-card-body');
+    body.append(
+      h('b', undefined, `${many ? `${i + 1}. ` : ''}${this.d.titleOf(it.clip)}`),
+      h('span', 'muted', `${clock(it.clip.startAt)} · ${eng ? `교전 ${eng}` : it.clip.markers.some((m) => m.kind === 'manual') ? 'F9 마커' : '사냥/불확실'}`),
+      h('span', cut ? 'cut' : 'muted', cut ? `${fmt(it.end - it.start)} (원본 ${fmt(it.info.duration)})` : fmt(it.info.duration)),
+    );
+    card.append(it.thumb, body);
+    card.addEventListener('click', () => this.select(i));
+    if (!many) return card;
+
+    const btns = h('div', 'ed-card-btns');
+    const btn = (text: string, title: string, off: boolean, run: () => void) => {
+      const b = h('button', undefined, text);
+      b.title = title;
+      b.disabled = off || !!this.saving;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        run();
+      });
+      btns.append(b);
+    };
+    btn('◀', '앞으로', i === 0, () => this.move(i, i - 1));
+    btn('▶', '뒤로', i === this.items.length - 1, () => this.move(i, i + 1));
+    btn('✕', '편집에서 빼기 (클립은 지워지지 않음)', false, () => this.remove(i));
+    card.append(btns);
+
+    const TYPE = 'text/x-edit-item';
+    card.draggable = !this.saving;
+    card.addEventListener('dragstart', (e) => e.dataTransfer?.setData(TYPE, String(i)));
+    card.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types.includes(TYPE)) return;
+      e.preventDefault();
+      card.classList.add('over');
+    });
+    card.addEventListener('dragleave', () => card.classList.remove('over'));
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      card.classList.remove('over');
+      const from = e.dataTransfer?.getData(TYPE);
+      if (from) this.move(Number(from), i);
+    });
+    return card;
+  }
+
+  private renderSide(): void {
+    if (!this.items.length) return;
+    const saving = !!this.saving;
+    const known = this.soundsKnown;
+    $('editSounds').hidden = !known;
+    $('editSoundsNote').textContent = known
+      ? '끈 소리는 저장한 영상에 전혀 들어가지 않습니다. 디스코드와 음악은 둘 다 게임 외 소리입니다.'
+      : `소리 구성을 알 수 없는 예전 클립${this.items.length > 1 ? '이 섞여 있어' : '이라'} 소리를 따로 끌 수 없습니다. 녹음된 소리가 모두 들어갑니다.`;
+    $('editSoundsNote').classList.toggle('warn', !known);
+    for (const k of SOUND_KEYS) {
+      const c = $<HTMLInputElement>(`editSound-${k}`);
+      c.checked = this.sounds[k];
+      c.disabled = saving;
+    }
+    const size = $<HTMLSelectElement>('editSize');
+    size.value = String(this.size);
+    size.disabled = saving;
+
+    const plan = this.plan();
+    // 다시 인코딩하면 화질을 지키려고 원본보다 조금 커진다 (상한 1.3배, clipEditor renderArgs). 안 자른 클립 하나는 그대로 복사
+    const asIs = this.items.length === 1 && this.seconds >= this.items[0].info.duration - 0.02;
+    const est = this.items.reduce((a, i) => a + ((i.end - i.start) * (i.info.videoKbps * (asIs ? 1 : 1.3) + plan.audioKbps) * 1000) / 8, 0);
+    $('editSummary').textContent = [
+      this.items.length > 1 ? `클립 ${this.items.length}개` : '',
+      `길이 ${fmt(this.seconds)}`,
+      `${plan.height}p ${Math.round(plan.fps)}프레임`,
+      this.size === 'original' ? `약 ${mb(est)}` : `${this.size}MB 이하`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const max = comfortableSeconds(this.items.map((i) => i.info), this.size, plan.audioKbps > 0);
+    const maxText = max >= 60 ? `${Math.floor(max / 60)}분${max % 60 ? ` ${max % 60}초` : ''}` : `${max}초`;
+    const why = { good: '', soft: '길이에 비해 용량이 작아 화면이 흐릿해집니다.', bad: '길이에 비해 용량이 작아 화면이 많이 뭉개집니다.', impossible: `너무 길어서 ${this.size}MB 에 담을 수 없습니다.` }[plan.quality];
+    $('editWarn').textContent = why && `${why} ${this.size}MB 에는 ${maxText} 정도까지가 알맞습니다.`;
+    $('editWarn').classList.toggle('bad', plan.quality === 'bad' || plan.quality === 'impossible');
+
+    const btn = $<HTMLButtonElement>('editSave');
+    btn.hidden = saving;
+    btn.disabled = plan.quality === 'impossible' || !!this.blocked;
+    $('editBlocked').textContent = saving ? '' : (this.blocked ?? '');
+    $('editProgress').hidden = !saving;
+    this.renderProgress();
+    const msg = $('editResult');
+    msg.textContent = this.error ?? this.done ?? '';
+    msg.classList.toggle('err', !!this.error);
+    $('editReveal').hidden = !this.done;
+  }
+
+  private renderProgress(): void {
+    const p = this.saving;
+    if (!p) return;
+    const pct = Math.floor(p.ratio * 100);
+    $('editFill').style.width = `${pct}%`;
+    $('editPct').textContent = p.attempt > 1 ? `크기를 맞추려고 다시 만드는 중 (${p.attempt}번째) ${pct}%` : `저장하는 중 ${pct}%`;
+  }
+
+  /** 카드 그림: 교전 시작 무렵(없으면 가운데) 한 장면 */
+  private async drawThumbs(gen: number): Promise<void> {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.preload = 'auto';
+    for (const it of [...this.items]) {
+      if (gen !== this.openGen) break;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 5000);
+        const end = () => (clearTimeout(timer), resolve());
+        v.onerror = end;
+        v.onloadedmetadata = () => {
+          const r = fightRange(it.clip, it.info.duration, 0, 0);
+          v.currentTime = r ? Math.min(r.start + 1, r.end) : it.info.duration / 2;
+        };
+        v.onseeked = () => {
+          const s = Math.min(128 / v.videoWidth, 72 / v.videoHeight);
+          const [w, hh] = [v.videoWidth * s, v.videoHeight * s];
+          it.thumb.getContext('2d')?.drawImage(v, (128 - w) / 2, (72 - hh) / 2, w, hh);
+          end();
+        };
+        v.src = it.clip.fileUrl;
+      });
+    }
+    v.onerror = null;
+    v.removeAttribute('src');
+    v.load();
+  }
+
+  // ---------- 조작 ----------
+
+  private bind(): void {
+    const on = (id: string, run: () => void) =>
+      $(id).addEventListener('click', () => {
+        run();
+        (document.activeElement as HTMLElement | null)?.blur(); // 단축키가 다시 영상에 가도록
+      });
+    on('editBack', () => this.d.back());
+    on('editPlay', () => this.toggle());
+    this.video.addEventListener('click', () => this.toggle());
+    on('editFromStart', () => this.select(0, undefined, true));
+    on('editBack5', () => this.seek(this.video.currentTime - 5));
+    on('editFwd5', () => this.seek(this.video.currentTime + 5));
+    on('editBackF', () => this.step(-1));
+    on('editFwdF', () => this.step(1));
+    on('editIn', () => this.setStart(this.video.currentTime));
+    on('editOut', () => this.setEnd(this.video.currentTime));
+    on('editFit', () => this.item && this.fit([this.item]));
+    on('editFitAll', () => this.fit(this.items));
+    on('editWhole', () => {
+      const it = this.item;
+      if (!it || this.saving) return;
+      [it.start, it.end] = [0, it.info.duration];
+      this.changed();
+    });
+    on('editSave', () => void this.save());
+    on('editCancel', () => void this.d.api.editCancel());
+    on('editReveal', () => void this.d.api.editReveal());
+    for (const k of SOUND_KEYS) {
+      const c = $<HTMLInputElement>(`editSound-${k}`);
+      c.parentElement!.append(SOUND_LABELS[k]);
+      c.addEventListener('change', () => {
+        // 재생 중이면 끈 소리를 바로 멈추고, 새로 섞을 소리가 준비되면 이어 간다
+        const resume = this.wantPlay;
+        if (resume) this.pause();
+        this.sounds[k] = c.checked;
+        c.blur();
+        this.changed();
+        if (resume) void this.play();
+      });
+    }
+    const size = $<HTMLSelectElement>('editSize');
+    size.replaceChildren(
+      ...EDIT_SIZES.map((s) => {
+        const o = h('option', undefined, s === 'original' ? '원본 화질' : `${s}MB 이하`);
+        o.value = String(s);
+        return o;
+      }),
+    );
+    size.addEventListener('change', () => {
+      this.size = EDIT_SIZES.find((s) => String(s) === size.value) ?? 'original';
+      size.blur();
+      this.changed();
+    });
+    const vol = $<HTMLInputElement>('editVolume');
+    vol.value = String(Number(localStorage.getItem('playbackVolume') ?? 1) || 1);
+    vol.addEventListener('input', () => this.applySounds());
+    vol.addEventListener('change', () => vol.blur());
+    this.bindTrimBar();
+
+    // 끝 지점은 timeupdate(0.25초 간격)보다 촘촘히 봐야 정확히 멈춘다
+    const loop = () => {
+      if (this.active) this.tick();
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    this.video.addEventListener('ended', () => {
+      if (!this.active) return;
+      if (this.wantPlay && this.stopAtEnd && this.cur + 1 < this.items.length) this.select(this.cur + 1, undefined, true);
+      else this.pause();
+      this.renderBar();
+    });
+    this.video.addEventListener('error', () => {
+      if (this.active && this.video.dataset.clip) this.d.toast({ level: 'error', message: '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)' });
+    });
+    setInterval(() => this.active && void this.refreshBlocked(), 2000);
+    this.d.api.onEditProgress((p) => {
+      if (!this.saving) return;
+      this.saving = p;
+      this.renderProgress();
+    });
+    document.addEventListener('keydown', (e) => this.key(e), true);
+  }
+
+  /** 자르는 막대: 손잡이를 끌면 그 지점 화면을 보여 준다. 다른 곳을 누르면 이동 */
+  private bindTrimBar(): void {
+    const bar = $('editBar');
+    const apply = (e: PointerEvent) => {
+      const it = this.item;
+      if (!it || !this.drag) return;
+      const r = bar.getBoundingClientRect();
+      const t = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * it.info.duration;
+      if (this.drag === 'seek') return this.seek(t);
+      if (this.drag === 'start') {
+        it.start = Math.max(0, Math.min(this.frameIndex(t) * this.frame, it.end - MIN_LEN));
+        this.seek(it.start + this.frame / 2);
+      } else {
+        it.end = Math.min(it.info.duration, Math.max((this.frameIndex(t) + 1) * this.frame, it.start + MIN_LEN));
+        this.seek(it.end - this.frame / 2);
+      }
+      this.changed();
+    };
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !this.item) return;
+      const edge = (e.target as HTMLElement).dataset.edge as 'start' | 'end' | undefined;
+      this.drag = edge && !this.saving ? edge : 'seek';
+      if (edge) this.pause();
+      bar.setPointerCapture(e.pointerId);
+      if (!edge) apply(e);
+    });
+    bar.addEventListener('pointermove', apply);
+    for (const ev of ['pointerup', 'pointercancel'] as const) bar.addEventListener(ev, () => (this.drag = null));
+  }
+
+  private key(e: KeyboardEvent): void {
+    if (!this.active || document.querySelector('.modal:not([hidden])') || e.ctrlKey || e.altKey || e.metaKey) return;
+    if ((e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLSelectElement) return;
+    const run = {
+      Space: () => this.toggle(),
+      KeyI: () => this.setStart(this.video.currentTime),
+      KeyO: () => this.setEnd(this.video.currentTime),
+      ArrowLeft: () => this.seek(this.video.currentTime - 5),
+      ArrowRight: () => this.seek(this.video.currentTime + 5),
+      Comma: () => this.step(-1),
+      Period: () => this.step(1),
+    }[e.code];
+    if (!run) return;
+    e.preventDefault();
+    e.stopPropagation();
+    run();
+  }
+}

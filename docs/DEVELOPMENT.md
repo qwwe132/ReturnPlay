@@ -96,6 +96,7 @@ npm start
 ```
 npm run test:detector   # 감지 엔진 단위 테스트 (합성 프레임)
 npm run test:storage    # 저장공간 자동 정리 규칙 (storagePolicy.ts) + 판정 리포트 (feedbackReport.ts) 단위 테스트
+npm run test:edit       # 클립 편집 (clipEditor.ts): ffmpeg 로 만든 작은 영상을 실제로 자르고 붙여 시작 프레임·순서·끈 소리·용량·취소 뒤 정리·원본 그대로를 확인
 npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 제목 (characters.ts) 단위 테스트
 npm run test:portrait   # 판 카드 실험체 얼굴 자르기 (portrait.ts)
 npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 (updateCheck.ts). 개발판에서 배너를 보려면 CLIP_ASSIST_FAKE_VERSION=0.3.0 으로 실행 (공개 릴리스가 없으면 CLIP_ASSIST_RELEASES_URL 로 가짜 목록 주소를 줌, 둘 다 개발판에서만)
@@ -121,6 +122,8 @@ node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 re
 | `detector/entry.py`, `detector/detector.spec` | 설치본용 감지기 단일 실행 파일 (`detector.exe main/scan/calib`) |
 | `src/main/clipManager.ts` | 마커 → 대기 → 저장 → 트림 → 클립 등록 |
 | `src/main/ffmpeg.ts` | 길이 측정, 끝 N초 자르기 (ffmpeg-static) |
+| `src/main/clipEditor.ts`, `src/shared/clipEdit.ts` | 클립 편집 저장: 자르기·이어 붙이기·소리별 끄기·용량 맞춤 (electron 을 안 써서 테스트가 그대로 불러 씀) |
+| `src/renderer/editView.ts`, `src/renderer/soundMixer.ts` | 클립 편집 화면, 켠 소리만 섞어 미리 듣기 |
 | `src/main/feedbackReport.ts` | 감지 판정 리포트(md·json) 만들기 |
 | `src/main/telemetry.ts` | 오류 보고(Sentry) — 동의했을 때만 전송, 경로·사용자 이름 지우기, 피드백 폼 주소 |
 | `src/main/matchMetrics.ts`, `detector/match_metrics.py` | 판 끝 놓친 교전 지표 (K·A 증가가 교전에 덮였는지) |

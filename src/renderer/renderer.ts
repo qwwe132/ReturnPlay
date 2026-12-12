@@ -31,6 +31,7 @@ import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from
 import { fillIcons, ICONS } from './icons';
 import { MicTest } from './micTest';
 import { RecordCheck } from './recordCheck';
+import { EditView } from './editView';
 
 declare global {
   interface Window {
@@ -504,15 +505,17 @@ const dayText = (d: string) => {
   return `${mo}월 ${da}일 (${WEEKDAY[new Date(y, mo - 1, da).getDay()]})`;
 };
 
-/** 화면: 영상(판·교전 타임라인) / 일자별 목록 */
-let view: 'player' | 'days' = 'player';
-function setView(v: 'player' | 'days'): void {
+/** 화면: 영상(판·교전 타임라인) / 일자별 목록 / 클립 편집 */
+let view: 'player' | 'days' | 'edit' = 'player';
+function setView(v: 'player' | 'days' | 'edit'): void {
   view = v;
   el.playerView.hidden = v !== 'player';
   el.daysView.hidden = v !== 'days';
+  $('editView').hidden = v !== 'edit';
+  if (v !== 'edit') editView.hide();
   el.navPlayer.classList.toggle('active', v === 'player');
   el.navDays.classList.toggle('active', v === 'days');
-  if (v === 'days') el.video.pause();
+  if (v !== 'player') el.video.pause();
   renderDays();
   if (v === 'player') renderTimeline(); // 숨겨져 있던 동안 폭을 못 쟀다
 }
@@ -520,9 +523,9 @@ function setView(v: 'player' | 'days'): void {
 function renderDays(): void {
   const days = [...new Set(matches.map((m) => dayKey(m.startAt)))].sort().reverse();
   if (!selectedDay || !days.includes(selectedDay)) selectedDay = days[0] ?? null;
-  el.crumbView.textContent = view === 'days' ? '일자별' : '하이라이트';
+  el.crumbView.textContent = view === 'days' ? '일자별' : view === 'edit' ? '클립 편집' : '하이라이트';
   el.dayLabel.textContent = selectedDay ? dayText(selectedDay) : '';
-  el.dayLabel.hidden = el.crumbSep2.hidden = view === 'days' || !selectedDay;
+  el.dayLabel.hidden = el.crumbSep2.hidden = view !== 'player' || !selectedDay;
   if (view !== 'days') return;
   if (!days.length) {
     el.daysList.replaceChildren(h('div', 'days-empty', '아직 기록된 판이 없습니다 — 게임을 켜면 날짜별로 정리됩니다'));
@@ -664,6 +667,7 @@ function renderPlayerHead(): void {
   el.emptyPlayer.style.display = clip ? 'none' : '';
   el.video.style.visibility = clip ? 'visible' : 'hidden';
   el.btnReveal.disabled = el.btnDelete.disabled = el.btnKeep.disabled = el.btnExport.disabled = !clip;
+  $<HTMLButtonElement>('btnEdit').disabled = !clip || clip.missing;
   setIcon(el.btnKeep, clip?.kept ? 'starOn' : 'star');
   el.btnKeep.classList.toggle('on', !!clip?.kept);
   el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨)' : '보관 (자동 정리에서 제외)';
@@ -714,6 +718,7 @@ function renderTimeline(): void {
   if (!m) {
     el.tlInfo.textContent = '';
     el.tlUncertain.hidden = true;
+    $('btnEditMatch').hidden = $('btnEditPick').hidden = $('editPickPanel').hidden = true;
     el.tlPlayhead.style.display = 'none';
     return;
   }
@@ -721,8 +726,9 @@ function renderTimeline(): void {
   el.tlUncertain.hidden = unc === 0;
   el.tlUncertainChk.checked = showUncertain;
   el.tlUncertainText.textContent = `사냥/불확실 ${unc}개 보기`;
-  el.btnPickDelete.hidden = !showUncertain || unc === 0 || !!pickSel;
+  el.btnPickDelete.hidden = !showUncertain || unc === 0 || !!pickSel || !!editPick;
   renderPick();
+  renderEditPick(m);
   const clips = shownClips(m);
   const engs = shownEngs(m);
   const [t0, t1] = tlRange(m);
@@ -732,12 +738,14 @@ function renderTimeline(): void {
 
   for (const c of clips) {
     const picking = !!pickSel && isUncertainClip(c);
-    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}${c.kept ? ' kept' : ''}${picking ? (pickSel!.has(c.id) ? ' pick-on' : ' pick-off') : ''}`);
+    const editing = editPick ? (editPick.has(c.id) ? ' edit-on' : ' pick-off') : '';
+    const b = h('div', `tl-clip${c.id === selectedId ? ' sel' : ''}${c.kept ? ' kept' : ''}${picking ? (pickSel!.has(c.id) ? ' pick-on' : ' pick-off') : ''}${editing}`);
     b.style.left = `${x(c.startAt)}%`;
     b.style.width = `${Math.max(0.3, x(c.endAt) - x(c.startAt))}%`;
     b.title = `저장된 클립 ${fmtClock(c.startAt)} – ${fmtClock(c.endAt)}${c.kept ? ' (★ 보관)' : ''}`;
     if (picking) b.title = `${pickSel!.has(c.id) ? '삭제 선택됨' : '삭제 안 함'} — 누르면 선택/해제 · ${b.title}`;
     b.addEventListener('click', (e) => {
+      if (editPick) return toggleEditPick(c.id);
       if (pickSel && isUncertainClip(c)) return togglePick(c.id);
       const r = b.getBoundingClientRect();
       loadClip(c, ((e.clientX - r.left) / r.width) * c.duration);
@@ -907,6 +915,84 @@ el.btnFbReport.addEventListener('click', () =>
     toast({ level: 'success', message: `판정 ${r.entries}개로 리포트를 만들었습니다: ${r.mdPath}` });
   }),
 );
+
+// ---------- 클립 편집 ----------
+const editView = new EditView({
+  api,
+  titleOf: (c) => {
+    const m = matches.find((x) => x.clips.some((y) => y.id === c.id));
+    return m ? matchTitle(m) : '클립';
+  },
+  toast,
+  show: () => setView('edit'),
+  back: () => setView('player'),
+});
+const openEdit = (list: ClipView[]) => void guard(() => editView.open(list));
+/** 판에서 열 때: PvP 점수가 있는 교전 클립만 (사냥/불확실·F9 만 있는 클립 제외) */
+const fightClips = (m: Match) => m.clips.filter((c) => !c.missing && (c.engagements ?? []).some((e) => e.score > 0));
+/** 편집할 클립 고르는 중이면 고른 클립 id (null = 아님). 다른 판으로 옮겨 가도 유지 */
+let editPick: Set<string> | null = null;
+
+function toggleEditPick(id: string): void {
+  if (!editPick) return;
+  if (!editPick.delete(id)) editPick.add(id);
+  renderTimeline();
+}
+
+function renderEditPick(m: Match): void {
+  $('btnEditMatch').hidden = !!editPick || !fightClips(m).length;
+  $('btnEditPick').hidden = !!editPick || !!pickSel || !state.clips.length;
+  $('editPickPanel').hidden = !editPick;
+  if (!editPick) return;
+  const chosen = state.clips.filter((c) => editPick!.has(c.id));
+  const here = m.clips.filter((c) => editPick!.has(c.id)).length;
+  $('editPickInfo').textContent = chosen.length
+    ? `클립 ${chosen.length}개 선택${chosen.length > here ? ` (다른 판 ${chosen.length - here}개 포함)` : ''} · ${fmtSec(chosen.reduce((a, c) => a + c.duration, 0))} — 순서는 편집 화면에서 바꿀 수 있습니다`
+    : '이어 붙일 클립을 고르세요 — 다른 판의 클립도 같이 고를 수 있습니다';
+  $<HTMLButtonElement>('editPickGo').disabled = !chosen.length;
+  $('editPickList').replaceChildren(
+    ...shownClips(m)
+      .filter((c) => !c.missing)
+      .map((c) => {
+        const row = h('label', `pick-row${c.id === selectedId ? ' cur' : ''}`);
+        const chk = h('input');
+        chk.type = 'checkbox';
+        chk.checked = editPick!.has(c.id);
+        chk.addEventListener('change', () => toggleEditPick(c.id));
+        const play = h('button', 'play', '▶');
+        play.title = '미리 보기';
+        play.addEventListener('click', (e) => {
+          e.preventDefault();
+          loadClip(c, 0);
+        });
+        const eng = (c.engagements ?? []).filter((e) => e.score > 0).length;
+        row.append(chk, h('span', undefined, fmtClock(c.startAt)), h('span', 'muted', fmtSec(c.duration)), h('span', 'muted', eng ? `교전 ${eng}` : isUncertainClip(c) ? '사냥/불확실' : 'F9 마커'), h('span', 'grow'), play);
+        return row;
+      }),
+  );
+}
+
+$('btnEdit').addEventListener('click', () => {
+  const c = selectedClip();
+  if (c) openEdit([c]);
+});
+$('btnEditMatch').addEventListener('click', () => {
+  const m = currentMatch();
+  if (m) openEdit(fightClips(m));
+});
+$('btnEditPick').addEventListener('click', () => {
+  editPick = new Set();
+  renderTimeline();
+});
+$('editPickCancel').addEventListener('click', () => {
+  editPick = null;
+  renderTimeline();
+});
+$('editPickGo').addEventListener('click', () => {
+  const list = state.clips.filter((c) => editPick?.has(c.id));
+  editPick = null;
+  openEdit(list);
+});
 
 // ---------- 사냥/불확실 골라서 삭제 ----------
 /** 삭제할 클립 고르는 중이면 선택된 클립 id (null = 고르는 중 아님) */
@@ -1086,6 +1172,7 @@ window.addEventListener('resize', hideCtxMenu);
 
 function openMatchMenu(m: Match, e: MouseEvent): void {
   showCtxMenu(e, [
+    { label: `이 판 편집 (교전 클립 ${fightClips(m).length}개)`, disabled: !fightClips(m).length, run: () => openEdit(fightClips(m)) },
     { label: m.live ? '진행 중인 판은 지울 수 없음' : '이 판 삭제…', danger: true, disabled: m.live, run: () => void deleteMatchesFlow([m]) },
     { label: '여러 판 고르기', disabled: m.live, run: () => startMatchPick([m.key]) },
   ]);
@@ -2537,6 +2624,7 @@ api.onNotice(toast);
 api.onClips((clips) => {
   state.clips = clips;
   if (selectedId && !clips.some((c) => c.id === selectedId)) unloadClip();
+  editView.sync(clips);
   renderAll();
 });
 api.onClipAdded((c) => {

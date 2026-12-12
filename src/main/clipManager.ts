@@ -190,6 +190,7 @@ export class ClipManager extends EventEmitter {
         endAt: saveCalledAt,
         duration,
         trimmed,
+        soundTracks: 'mix-game-other-mic',
         markers: [...p.markers]
           .sort((a, b) => a.at - b.at)
           .map((m) => ({
