@@ -93,9 +93,11 @@ const seg = async (file, start, end, known = true) => {
   const info = await probeMedia(file);
   return { file, start, end: end ?? info.duration, info, soundsKnown: known };
 };
+/** CLIPEDIT_TEST_GENTLE=1: 다른 일을 하는 동안 돌릴 때 저장을 가장 낮은 우선순위로 */
+const GENTLE = process.env.CLIPEDIT_TEST_GENTLE === '1';
 let n = 0;
 const save = (segments, o = {}) =>
-  renderEdit({ segments, sounds: ON, size: 'original', dest: path.join(dir, `out${++n}.mp4`), overwrite: false, protect: [...originals.keys()], signal: new AbortController().signal, onProgress: () => undefined, ...o });
+  renderEdit({ segments, sounds: ON, size: 'original', dest: path.join(dir, `out${++n}.mp4`), overwrite: false, protect: [...originals.keys()], signal: new AbortController().signal, onProgress: () => undefined, gentle: GENTLE, ...o });
 const leftovers = () => fs.readdirSync(dir).filter((f) => f.includes('.part'));
 
 const encoders = (await nvencAvailable()) ? ['x264', 'nvenc'] : ['x264'];
