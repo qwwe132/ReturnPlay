@@ -236,6 +236,50 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(e.lobby_skipped, [])
         self.assertAlmostEqual(out[0].start, 1033.0, delta=0.5)
+        # 앱이 클립 앞을 자를 본게임 시작 시각이 교전과 함께 나간다
+        self.assertEqual(out[0].live_start, 1030.0)
+        self.assertEqual(out[0].to_json()["live_start"], 1030.0)
+
+    def test_live_start_known_before_match_event(self):
+        """본게임 시작 직후 교전 중에 게임이 꺼지면 판 시작 이벤트(15초 뒤)보다 교전이 먼저 나가지만, 본게임 시작 시각은 이미 안다"""
+        e = Engine(PROFILE)
+        frames = [frame(clock="00:00") for _ in range(60)]
+        frames += [frame(clock=f"02:{19 - i // 2:02d}", combat=i >= 6) for i in range(16)]
+        out, _ = run(e, frames)
+        self.assertEqual((out, e.match_events), ([], []))
+        out = e.flush()
+        self.assertEqual([g.live_start for g in out], [1030.0])
+        self.assertEqual(e.match_events, [])
+
+    def test_live_start_is_of_this_match(self):
+        """두 판을 이어서 하면 둘째 판 교전에는 둘째 판의 시작 시각이 붙는다. 대기로비를 못 본 교전은 None"""
+        e = Engine(PROFILE)
+        fight = lambda n: [frame(clock=f"0{2 - i // 120}:{59 - (i // 2) % 60:02d}", combat=6 <= i < 16) for i in range(n)]  # noqa: E731
+        lobby = [frame(clock="00:00") for _ in range(60)]
+        out, _ = run(e, fight(60) + lobby + fight(60) + lobby + fight(60))
+        self.assertEqual([g.live_start for g in out], [None, 1060.0, 1120.0])
+
+    def test_fade_before_match_start_is_still_lobby(self):
+        """본게임 시작 6초 전 화면이 잠깐 어두워져 시계가 반쯤 지워져도 본게임 시작은 시계가 실제로 움직인 때
+        (2026-12-12 14:55 실제 클립: 글자 435픽셀 → 10 → 0 → 397)"""
+        e = Engine(PROFILE)
+        dim = (frame(clock="00:00") * 0.76).astype(np.uint8)  # 255 → 193: 글자 심만 남음
+        black = np.zeros_like(dim)
+        lobby = [frame(clock="00:00")]
+        frames = lobby * 60 + [dim, black, dim] + lobby * 11
+        frames += [frame(clock=f"02:{19 - (i // 2) % 20:02d}", combat=8 <= i < 16) for i in range(38)]
+        frames += [frame(clock=f"01:{59 - i // 2:02d}") for i in range(20)]
+        out, _ = run(e, frames)
+        self.assertEqual([g.live_start for g in out], [1037.0])
+        self.assertEqual([(m.kind, m.t) for m in e.match_events], [("start", 1037.0)])
+
+    def test_live_start_when_fight_spans_lobby_end(self):
+        """대기로비에서 시작해 본게임까지 이어진 싸움: 본게임 시작 시각은 교전 시작보다 뒤 (앱이 로비 부분만 자른다)"""
+        e = Engine(PROFILE)
+        frames = [frame(clock="00:00", combat=i >= 56) for i in range(60)]
+        frames += [frame(clock=f"02:{59 - i // 2:02d}", combat=i < 16) for i in range(60)]
+        out, _ = run(e, frames)
+        self.assertEqual([(g.start, g.live_start) for g in out], [(1028.0, 1030.0)])
 
     def test_running_clock_is_not_lobby(self):
         e = Engine(PROFILE)
