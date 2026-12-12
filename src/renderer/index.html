@@ -421,6 +421,19 @@
             <label class="field"><span class="fl">Python 경로</span><span class="ctl"><input id="setPython" class="inp narrow" placeholder="detector/.venv" /></span></label>
             <label class="check"><input id="setLog" type="checkbox" /> 감지 기록 (배지 조각·화면 축소본 저장)</label>
           </section>
+          <section>
+            <h3>앱 정보</h3>
+            <div class="row"><b id="appVersion"></b></div>
+            <div class="row">
+              <button id="btnCheckUpdate" class="btn small" title="GitHub 릴리스 목록을 지금 확인합니다. 앱 이름과 버전 외에는 아무것도 보내지 않습니다">새 버전 확인</button>
+              <span id="checkUpdateResult" class="muted" role="status"></span>
+              <button id="btnGetUpdate" class="btn small accent" hidden title="GitHub 릴리스 페이지를 브라우저로 엽니다">받기</button>
+            </div>
+            <div class="row">
+              <button id="btnReleases" class="btn small" title="GitHub 릴리스 페이지를 브라우저로 엽니다">업데이트 내역</button>
+              <button id="btnSite" class="btn small" title="ReturnPlay 소개 페이지를 브라우저로 엽니다">소개 페이지</button>
+            </div>
+          </section>
           <p class="credit">녹화 엔진: OBS Studio (libobs, GPL-2.0)</p>
         </div>
       </div>

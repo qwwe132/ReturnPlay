@@ -11,7 +11,11 @@ ReturnPlay = Electron 앱(`src/`) + Python 교전 감지기(`detector/`) + 내�
 npm install
 detector\.venv\Scripts\python -m pip install -r detector\requirements.txt -r detector\requirements-build.txt
 npm run dist            # 감지기 detector.exe(PyInstaller) + 녹화 프로그램 + electron-builder NSIS → release\
+npm run dist:release    # 공개용 (위는 시험용)
 ```
+- **공개용(GitHub 에 올릴 설치본)은 꼭 `npm run dist:release`** 로 만듭니다. 파일 이름은 `ReturnPlay-Setup-<버전>.exe` 이고, 커밋하지 않은 수정이 있으면 만들지 않고 멈춥니다
+- `npm run dist` 는 시험용입니다. 파일 이름이 `ReturnPlay-Setup-<버전>-test-<커밋>.exe` 이고 설정 → 앱 정보에도 "시험용"과 커밋이 나옵니다
+  (커밋 안 한 수정이 섞였으면 이름에 `-dirty`, 앱 정보에 "+ 수정")
 - 녹화 프로그램 빌드(`npm run build:recorder`)는 Visual Studio 2019 Build Tools 와 OBS Studio 공식 배포판·소스가 필요합니다 — [recorder/README.md](../recorder/README.md)
 
 ## 개발 실행
@@ -142,3 +146,4 @@ node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 re
 | `src/preload/preload.ts` | `window.api` 브리지 |
 | `src/renderer/*` | UI (판 카드, 큰 플레이어, 판 타임라인, 설정 창, 개발용 창), `icons.ts` 선 아이콘 |
 | `src/shared/brand.ts` | 앱 이름 |
+| `src/shared/appInfo.ts` | 설정 → 앱 정보의 버전 표시 (공개용 / 시험용 / 개발판, 값은 `scripts/build.mjs` 가 빌드할 때 넣음) |

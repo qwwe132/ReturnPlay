@@ -441,6 +441,9 @@ export interface RecordCheckResult {
 }
 
 /** 새 버전 알림 배너 */
+/** 설정 → 앱 정보의 링크: 업데이트 내역(GitHub 릴리스) / 소개 페이지 */
+export type AppLink = 'releases' | 'site';
+
 export interface UpdateNotice {
   version: string;
   url: string;
@@ -599,6 +602,11 @@ export interface RendererApi {
   onUpdate(cb: (u: UpdateNotice | null) => void): () => void;
   /** [받기]: 그 릴리스 페이지를 기본 브라우저로 */
   openUpdate(): Promise<void>;
+  /** 설정 → 앱 정보: "ReturnPlay 0.4.1", 공개용이 아니면 뒤에 "(시험용 1a2b3c4)" */
+  appVersion(): Promise<string>;
+  /** 새 버전을 지금 확인. 새 버전이 없으면 null, 확인하지 못하면 예외 */
+  checkUpdateNow(): Promise<UpdateNotice | null>;
+  openAppLink(link: AppLink): Promise<void>;
   /** [나중에]: 이 버전은 다시 안 띄움 */
   dismissUpdate(): Promise<void>;
   onDetector(cb: (s: DetectorStatus) => void): () => void;
@@ -632,6 +640,9 @@ export const Invoke = {
   reportError: 'app:report-error',
   openFeedback: 'app:open-feedback',
   openUpdate: 'update:open',
+  appVersion: 'app:version',
+  checkUpdateNow: 'update:check-now',
+  openAppLink: 'app:open-link',
   dismissUpdate: 'update:dismiss',
   connectRecorder: 'recorder:connect',
   disconnectRecorder: 'recorder:disconnect',
