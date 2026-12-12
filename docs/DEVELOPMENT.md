@@ -106,6 +106,8 @@ npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 
 npm run test:e2e        # 가짜 녹화 프로그램 + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
 node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
+- 화면에 안 띄우고 돌리기: 환경 변수 `CLIP_ASSIST_TEST_HIDDEN=1` 을 주고 e2e 를 돌리면 앱 창·윈도우 알림이 안 뜨고 전역 단축키도 안 잡음 (테스트일 때만 먹힘).
+  창이 실제로 보이는지는 확인하지 못하므로 배포 직전 한 번은 보통으로 돌리거나 직접 켜 본다
 - 가짜 녹화 프로그램: `scripts/fake-recorder.mjs` 가 내장 녹화 프로그램과 같은 파이프 통신을 하고, csc 로 컴파일한 `fake-recorder.exe`(`scripts/fake-launcher.cs`)가 그것을 띄움.
   앱은 테스트(`CLIP_ASSIST_USER_DATA`)일 때만 `CLIP_ASSIST_RECORDER_EXE` 로 녹화 프로그램 경로를 바꿀 수 있음
 - `e2e-auto.mjs`: node.exe 복사본(`FakeGame.exe`)을 게임으로 써서 녹화 프로그램 실행·종료·비정상 종료 뒤 재시작·시작 프로그램 미등록,

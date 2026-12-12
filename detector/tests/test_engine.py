@@ -264,14 +264,16 @@ class EngineTest(unittest.TestCase):
         (2026-12-12 14:55 실제 클립: 글자 435픽셀 → 10 → 0 → 397)"""
         x0, y0, x1, y1 = CLOCK1080
         full = frame(clock="00:00")
-        for keep in (0.05, 0.5, 0.86):  # 남은 글자 비율. 실제 녹화 37판에서 3% ~ 94% 까지 나옴
+        bleed = full.copy()  # 대기로비에서도 시계 칸 배경에 비친 흰 점으로 조금씩 달라진다
+        bleed[y0:y0 + 1, x0 + 2:x0 + 22] = 255
+        for keep in (0.05, 0.5, 0.86, 0.89):  # 남은 글자 비율 (실제 녹화에서 나온 범위)
             with self.subTest(keep=keep):
                 e = Engine(PROFILE)
                 dim = full.copy()
                 ys, xs = np.nonzero(dim[y0:y1, x0:x1].min(axis=2) >= 190)
                 gone = np.random.default_rng(0).permutation(len(ys))[int(len(ys) * keep):]
                 dim[y0 + ys[gone], x0 + xs[gone]] = 40
-                frames = [full] * 60 + [dim, np.zeros_like(full), dim] + [full] * 11
+                frames = [bleed, full] * 30 + [dim, np.zeros_like(full), dim] + [full] * 11
                 frames += [frame(clock=f"02:{19 - (i // 2) % 20:02d}", combat=8 <= i < 16) for i in range(38)]
                 frames += [frame(clock=f"01:{59 - i // 2:02d}") for i in range(20)]
                 out, _ = run(e, frames)
