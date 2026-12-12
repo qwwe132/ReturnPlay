@@ -101,6 +101,7 @@
   /* 두 번째 사진 */
   .split{display:grid;grid-template-columns:1fr 1.4fr;gap:40px;align-items:center}
   .split .shot{margin-top:0}
+  .split.rev{grid-template-columns:1.4fr 1fr}
 
   /* 안심 */
   .safe{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:32px}
@@ -127,7 +128,8 @@
     .hero h1{font-size:36px}
     .hero p{font-size:17px}
     h2{font-size:25px}
-    .steps,.feats,.split,.safe{grid-template-columns:1fr}
+    .steps,.feats,.split,.split.rev,.safe{grid-template-columns:1fr}
+    .split.rev .shot{order:2}
     .safe{grid-template-columns:1fr 1fr}
     .beta{grid-template-columns:1fr}
     header nav a:not(.dl){display:none}
@@ -255,9 +257,32 @@
         <div class="feat">
           <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>
           <h3>OBS 없이, 소리는 나눠서</h3>
-          <p>녹화 엔진이 앱 안에 들어 있어요. 소리는 트랙으로 나눠 녹음해서 편집할 때 편해요.</p>
+          <p>녹화 엔진이 앱 안에 들어 있어요. 소리는 트랙으로 나눠 녹음해서, 나중에 마이크나 디스코드 소리만 뺄 수 있어요.</p>
           <div class="chips"><span class="chip t">게임</span><span class="chip t">디스코드 등</span><span class="chip t">마이크</span></div>
         </div>
+        <div class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#d64550" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg>
+          <h3>자르고 이어 붙여서 바로 올리기</h3>
+          <p>클립 끝을 끌어 자르고, 여러 클립을 한 영상으로 이어 붙여요. 디스코드에 올리기 좋은 크기로 맞춰 저장합니다. 원본은 그대로 남아요.</p>
+          <div class="chips"><span class="chip">10MB</span><span class="chip">25MB</span><span class="chip">50MB</span><span class="chip">원본 화질</span></div>
+        </div>
+        <div class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#2a9d92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>
+          <h3>잘 찍히는지 미리 확인</h3>
+          <p>설정의 녹화 점검으로 5초 찍어 화면과 소리를 바로 봐요. 게임 중에는 트레이 아이콘의 빨간 점이 녹화 중이라는 뜻이에요.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 클립 편집 -->
+  <section style="padding-top:0">
+    <div class="wrap split rev">
+      <div class="shot"><img src="screenshots/edit.png" alt="클립 편집 화면: 클립 세 개를 이어 붙인 타임라인과 넣을 소리, 크기 선택" width="1253" height="773" loading="lazy"></div>
+      <div>
+        <div class="eyebrow">클립 편집</div>
+        <h2>잘라서 붙이고<br>바로 올리기</h2>
+        <p class="lead">교전 클립을 골라 끝을 끌어 자르면 한 영상으로 이어져요. 마이크나 디스코드 소리는 빼고, 디스코드에 올리기 좋게 10 · 25 · 50MB 이하로 맞춰 저장합니다. 원본 클립은 그대로 남아요.</p>
       </div>
     </div>
   </section>
@@ -313,6 +338,7 @@
           <li>혼자 만드는 개인 프로젝트예요. 업데이트는 시간 날 때 하고, 의견은 앱의 설정 → 일반 → 피드백 보내기로 받아요 (하나하나 답장은 못 드려요).</li>
           <li>교전 감지를 다듬는 중이라 짧게 스치고 끝난 교전은 놓칠 수 있어요.</li>
           <li>일반 모드만 지원해요. 코발트 프로토콜은 화면 배치가 달라 감지하지 않아요.</li>
+          <li>연습 모드는 기본으로 저장하지 않아요 (F9 직접 저장은 돼요). 설정 → 클립에서 켤 수 있어요.</li>
           <li>게임 체력바 색을 바꿨다면(색약 설정 포함) 앱 설정 → 교전 감지 → 게임 체력바 색을 게임과 똑같이 맞춰 주세요.</li>
           <li>새 버전이 나오면 앱에서 알려 줘요. 덮어 설치하면 클립과 설정은 그대로예요.</li>
         </ul>
