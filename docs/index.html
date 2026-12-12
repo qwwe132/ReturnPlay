@@ -101,6 +101,7 @@
   /* 두 번째 사진 */
   .split{display:grid;grid-template-columns:1fr 1.4fr;gap:40px;align-items:center}
   .split .shot{margin-top:0}
+  .split.rev{grid-template-columns:1.4fr 1fr}
 
   /* 안심 */
   .safe{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:32px}
@@ -127,7 +128,8 @@
     .hero h1{font-size:36px}
     .hero p{font-size:17px}
     h2{font-size:25px}
-    .steps,.feats,.split,.safe{grid-template-columns:1fr}
+    .steps,.feats,.split,.split.rev,.safe{grid-template-columns:1fr}
+    .split.rev .shot{order:2}
     .safe{grid-template-columns:1fr 1fr}
     .beta{grid-template-columns:1fr}
     header nav a:not(.dl){display:none}
@@ -269,6 +271,18 @@
           <h3>잘 찍히는지 미리 확인</h3>
           <p>설정의 녹화 점검으로 5초 찍어 화면과 소리를 바로 봐요. 게임 중에는 트레이 아이콘의 빨간 점이 녹화 중이라는 뜻이에요.</p>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 클립 편집 -->
+  <section style="padding-top:0">
+    <div class="wrap split rev">
+      <div class="shot"><img src="screenshots/edit.png" alt="클립 편집 화면: 클립 세 개를 이어 붙인 타임라인과 넣을 소리, 크기 선택" width="1253" height="773" loading="lazy"></div>
+      <div>
+        <div class="eyebrow">클립 편집</div>
+        <h2>잘라서 붙이고<br>바로 올리기</h2>
+        <p class="lead">교전 클립을 골라 끝을 끌어 자르면 한 영상으로 이어져요. 마이크나 디스코드 소리는 빼고, 디스코드에 올리기 좋게 10 · 25 · 50MB 이하로 맞춰 저장합니다. 원본 클립은 그대로 남아요.</p>
       </div>
     </div>
   </section>
