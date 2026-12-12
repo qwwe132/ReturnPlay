@@ -39,10 +39,10 @@ interface Deps {
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const pad = (n: number) => String(n).padStart(2, '0');
-/** 0:07.3 — 자르는 지점은 0.1초까지 보여 준다 */
+/** 0:07 — 보여 줄 때만 초 아래를 버린다 (자르는 지점은 프레임 단위 그대로). 끝 프레임(8.99초)이 8초로 보이지 않게 반 프레임쯤 더한다 */
 const fmt = (s: number) => {
-  const t = Math.round(Math.max(0, s) * 10);
-  return `${Math.floor(t / 600)}:${pad(Math.floor((t % 600) / 10))}.${t % 10}`;
+  const t = Math.floor(Math.max(0, s) + 0.02);
+  return `${Math.floor(t / 60)}:${pad(t % 60)}`;
 };
 const clock = (ms: number) => {
   const d = new Date(ms);
@@ -535,7 +535,7 @@ export class EditView {
           const grip = h('b', cut > 0.05 ? 'cut' : undefined);
           grip.dataset.edge = edge;
           grip.dataset.i = String(i);
-          grip.title = `끌어서 ${edge === 'start' ? '앞' : '뒤'}을 자릅니다${cut > 0.05 ? `. 잘린 ${fmt(cut)} 은 바깥으로 끌면 되살아납니다` : ''}`;
+          grip.title = `끌어서 ${edge === 'start' ? '앞' : '뒤'}을 자릅니다${cut > 0.05 ? `. 잘린 ${cut >= 1 ? `${fmt(cut)} 은` : '부분은'} 바깥으로 끌면 되살아납니다` : ''}`;
           seg.append(grip);
         }
       tag.append(h('em', undefined, String(i + 1)), `${n.time} ${n.what}`);
