@@ -76,6 +76,8 @@ public:
 	bool configure(const RecorderConfig &cfg, std::string &err); // 버퍼가 꺼져 있을 때만
 	bool start_buffer(std::string &err);
 	void stop_buffer();
+	// stop_buffer 는 정지를 시작만 한다 — 출력이 실제로 꺼질 때까지 기다린다 (그 전에는 configure 가 거부됨). 시간 안에 꺼지면 true
+	bool wait_buffer_stopped(int timeout_ms);
 	bool save(std::string &err); // 저장 요청 — 끝나면 on_saved 로 경로가 온다
 	void set_volumes(int game, int other, int mic); // 소리 크기 (%) — 녹화 중에도 바로 반영
 
@@ -196,6 +198,7 @@ private:
 	std::string active_encoder_;
 	std::atomic<bool> hooked_{false};
 	std::string hooked_exe_;
+	mutable std::mutex hooked_mutex_; // hooked_exe_: 그래픽 스레드(후킹 신호)가 쓰고 메인 스레드가 읽는다
 
 	// 감지기용 프레임
 	std::mutex frame_mutex_;

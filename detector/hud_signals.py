@@ -86,6 +86,10 @@ class ShapeChange:
         self.cand = []
         return None if first else first_t  # 처음 본 모양은 기준일 뿐 변화가 아님
 
+    def shift(self, d: float) -> None:
+        """가진 시각을 d 만큼 옮긴다 (시각이 뒤로 갔을 때 — engine._keep_time_forward)."""
+        self.cand = [(t + d, m) for t, m in self.cand]
+
 
 def _is_fading(m: np.ndarray, prev: np.ndarray, gap: float) -> bool:
     if gap > FADE_MAX_GAP_SEC or int(prev.sum()) > CLOCK_MAX_INK:
@@ -127,6 +131,12 @@ class ClockStill:
             return None
         self.still_since = self.hist[0][0]
         return True
+
+    def shift(self, d: float) -> None:
+        """가진 시각을 d 만큼 옮긴다 (시각이 뒤로 갔을 때 — engine._keep_time_forward)."""
+        self.hist = deque((t + d, m) for t, m in self.hist)
+        if self.still_since is not None:
+            self.still_since += d
 
 
 @lru_cache(maxsize=1)

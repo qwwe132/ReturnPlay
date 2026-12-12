@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Clip, EngagementTag, MarkerKind, Notice, PendingCapture } from '../shared/types';
 import type { BuiltinRecorder } from './builtinRecorder';
 import type { Store } from './store';
-import { engagementClipStart } from './clipWindow';
+import { engagementClipStart, saveDelayMs } from './clipWindow';
 import { deleteFileWithRetry } from './deleteWithRetry';
 import { probeDuration, trimTail } from './ffmpeg';
 
@@ -40,6 +40,11 @@ export class ClipManager extends EventEmitter {
   private pending: Pending[] = [];
   /** 저장·트림이 진행 중인 캡처 (게임 종료 알림 전에 끝나길 기다림) */
   private inflight = new Set<Promise<void>>();
+  /** 클립 등록 뒤 백그라운드로 도는 원본 삭제 (앱을 끌 때 끝나길 기다림) */
+  private cleanups = new Set<Promise<void>>();
+  /** 리플레이 저장 요청 줄 — 한 번에 하나만 보낸다 */
+  private saveQueue: Promise<unknown> = Promise.resolve();
+  private lastSaveDoneAt: number | null = null;
 
   constructor(
     private readonly store: Store,
@@ -133,6 +138,39 @@ export class ClipManager extends EventEmitter {
     await Promise.all([...all.map((p) => this.finalize(p)), ...this.inflight]);
   }
 
+  /** 대기 중·저장 중인 클립이나 끝나지 않은 원본 삭제가 있는지 (앱 종료 전에 확인) */
+  get busy(): boolean {
+    return this.pending.length > 0 || this.inflight.size > 0 || this.cleanups.size > 0;
+  }
+
+  /** 앱 종료 전: 대기 중인 클립을 지금까지 분량으로 저장하고, 원본 삭제까지 끝낸다 */
+  async settle(): Promise<void> {
+    await this.flushAll();
+    await Promise.all([...this.cleanups]);
+  }
+
+  /**
+   * 리플레이 저장을 한 번에 하나씩 보낸다 (앞 요청이 실패해도 다음은 진행).
+   * 녹화 프로그램은 겹친 저장 요청을 한 번으로 합쳐 응답이 밀릴 수 있다 (2026-12-13 검수).
+   * at = 실제로 저장 요청을 보낸 시각 — 파일 끝 시각으로 쓴다.
+   * 앱의 모든 저장 요청(녹화 점검 포함)은 이 함수로 보낸다: 녹화 프로그램은 새 저장이 오면 대기 중이던 옛 요청을 오류로 끝낸다
+   */
+  saveReplay(): Promise<{ src: string; at: number }> {
+    const run = async () => {
+      const wait = saveDelayMs(this.lastSaveDoneAt, Date.now());
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      const at = Date.now();
+      try {
+        return { src: await this.recorder.saveReplay(), at };
+      } finally {
+        this.lastSaveDoneAt = Date.now();
+      }
+    };
+    const job = this.saveQueue.then(run, run);
+    this.saveQueue = job.catch(() => undefined);
+    return job;
+  }
+
   dispose(): void {
     for (const p of this.pending) clearTimeout(p.timer);
     this.pending = [];
@@ -156,12 +194,11 @@ export class ClipManager extends EventEmitter {
 
   private async save(p: Pending): Promise<void> {
     const { outputDir } = this.store.settings;
-    const saveCalledAt = Date.now();
-    const wantLen = (saveCalledAt - p.windowStart) / 1000;
     const firstAt = Math.min(...p.markers.map((m) => m.at));
 
     try {
-      const src = await this.recorder.saveReplay();
+      const { src, at: saveCalledAt } = await this.saveReplay();
+      const wantLen = (saveCalledAt - p.windowStart) / 1000;
       const srcDuration = await probeDuration(src).catch(() => null);
 
       let filePath = src;
@@ -213,7 +250,10 @@ export class ClipManager extends EventEmitter {
 
       if (trimmed && !this.store.settings.keepSourceReplay) {
         // 재시도 대기가 버퍼 정지 등을 막지 않도록 백그라운드로 진행
-        void this.deleteSource(clip.id, src, filePath);
+        const cleanup = this.deleteSource(clip.id, src, filePath)
+          .catch((e) => console.error('[clip] 원본 삭제 중 오류', e))
+          .finally(() => this.cleanups.delete(cleanup));
+        this.cleanups.add(cleanup);
       }
     } catch (e) {
       this.notice('error', `클립 저장 실패: ${(e as Error).message}`);

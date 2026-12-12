@@ -197,11 +197,21 @@ static void handle(obs_data_t *req)
 		g_rec.set_volumes(pct("game_volume", c.game_volume), pct("other_volume", c.other_volume), pct("mic_volume", c.mic_volume));
 		respond(id, cli, cmd.c_str());
 	} else if (cmd == "stop_buffer") {
+		// 정지는 시작만 하고 바로 답한다. 실제로 멈추면 buffer_stopped 알림이 간다 (stopping = 그 알림이 올지)
+		bool was_active = g_rec.buffer_active();
 		g_rec.stop_buffer();
-		respond(id, cli, cmd.c_str());
+		obs_data_t *d = obs_data_create();
+		obs_data_set_bool(d, "stopping", was_active);
+		respond(id, cli, cmd.c_str(), d);
+		obs_data_release(d);
 	} else if (cmd == "save") {
 		if (!g_rec.save(err))
 			return ipc::reply_error(id, err);
+		// 앱은 저장을 한 번에 하나씩 보낸다. 남아 있는 것은 저장 실패로 saved 가 안 와서 응답을 못 받은 옛 요청이다 —
+		// 그대로 두면 이번 저장의 응답을 옛 요청이 가져가 그 뒤 응답이 계속 한 칸씩 밀린다
+		for (auto &[old_id, old_cli] : g_pending_saves)
+			ipc::reply_error(old_id, "저장이 끝났다는 알림을 받지 못했습니다");
+		g_pending_saves.clear();
 		g_pending_saves.emplace_back(id, cli); // 응답은 저장이 끝난 뒤 (경로 포함)
 	} else if (cmd == "screenshot") {
 		PendingShot s;
@@ -210,6 +220,8 @@ static void handle(obs_data_t *req)
 		s.w = obs_data_has_user_value(req, "width") ? (uint32_t)obs_data_get_int(req, "width") : 1920;
 		s.h = obs_data_has_user_value(req, "height") ? (uint32_t)obs_data_get_int(req, "height") : 1080;
 		s.quality = obs_data_has_user_value(req, "quality") ? (int)obs_data_get_int(req, "quality") : 80;
+		if (s.w == 0 || s.h == 0 || s.w > 16384 || s.h > 16384)
+			return ipc::reply_error(id, "스크린샷 크기가 잘못됐습니다");
 		s.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 		g_pending_shots.push_back(s);
 	} else if (cmd == "stop_frames") {
@@ -250,11 +262,21 @@ static void handle(obs_data_t *req)
 static void service_shots()
 {
 	auto now = std::chrono::steady_clock::now();
+	// 한 번에 한 크기만 처리한다 (맨 앞 요청의 크기). 크기가 다른 요청을 번갈아 처리하면 프레임 받기를
+	// 서로 다시 켜서 둘 다 프레임을 못 받는다 — 다른 크기는 앞 요청이 끝난 다음 차례에
+	const uint32_t cur_w = g_pending_shots.front().w, cur_h = g_pending_shots.front().h;
 	for (size_t i = 0; i < g_pending_shots.size();) {
 		PendingShot &s = g_pending_shots[i];
 		std::vector<uint8_t> bgra;
 		uint32_t stride = 0;
-		if (g_rec.latest_frame(s.w, s.h, bgra, stride)) {
+		if (s.w != cur_w || s.h != cur_h) {
+			if (now > s.deadline) {
+				ipc::reply_error(s.id, "프레임을 받지 못했습니다 (시간 초과)");
+				g_pending_shots.erase(g_pending_shots.begin() + i);
+			} else {
+				i++;
+			}
+		} else if (g_rec.latest_frame(s.w, s.h, bgra, stride)) {
 			std::vector<uint8_t> jpg = encode_jpeg_bgra(bgra.data(), s.w, s.h, stride, s.quality);
 			if (jpg.empty()) {
 				ipc::reply_error(s.id, "JPEG 인코딩 실패");
@@ -300,7 +322,11 @@ static void on_saved(void *, const std::string &path)
 		if (!g_pending_saves.empty()) {
 			auto [id, cli] = g_pending_saves.front();
 			g_pending_saves.pop_front();
-			respond(id, cli, "save", d);
+			// 바로 다음 저장이 먹싱을 시작했으면 OBS 가 경로를 주지 않는다 — 빈 경로를 성공으로 답하지 않는다
+			if (path.empty())
+				ipc::reply_error(id, "저장된 파일 경로를 받지 못했습니다");
+			else
+				respond(id, cli, "save", d);
 		}
 		ipc::event("saved", d);
 		obs_data_release(d);
@@ -310,6 +336,9 @@ static void on_saved(void *, const std::string &path)
 static void on_stopped(void *, int code, const std::string &error)
 {
 	post([code, error]() {
+		// OBS 는 인코더 정리가 끝나기 전에 stop 신호를 낸다. 출력이 실제로 꺼진 뒤에 알려야
+		// 앱이 이어 보내는 configure 가 거부되지 않고, 아래 status 에도 꺼진 상태가 실린다
+		g_rec.wait_buffer_stopped(3000);
 		obs_data_t *d = obs_data_create();
 		obs_data_set_int(d, "code", code);
 		obs_data_set_string(d, "error", error.c_str());

@@ -369,13 +369,27 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(out, [])  # 아직 SETTLE 대기 중
         self.assertEqual([m.kind for m in e.match_events], ["start"])
         e.match_events.clear()
-        for i in range(400):  # 200초 최소화 — HUD 사라짐(90초)으로 끝나면 안 됨
-            e.hold(t + i * 0.5)
+        for i in range(20):  # 10초 최소화 — 아직 SETTLE 대기 중
+            self.assertEqual(e.hold(t + i * 0.5), [])
         self.assertTrue(e.match.in_match)
         engs = e.end_match("game_log")
         self.assertEqual(len(engs), 1)
         self.assertEqual([(m.kind, m.reason) for m in e.match_events], [("end", "game_log")])
         self.assertEqual(e.end_match("game_log"), [])  # 두 번째는 아무것도 안 함
+
+    def test_long_minimize_keeps_match_and_emits_engagement_once(self):
+        """200초 최소화: HUD 사라짐(90초)으로 판이 끝나면 안 되고, 직전 교전은 최소화 중에 한 번만 나간다"""
+        e = Engine(PROFILE)
+        clock = lambda i: f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"  # noqa: E731
+        frames = [frame(clock=clock(i)) for i in range(60)]
+        frames += [frame(clock=clock(60 + i), combat=True) for i in range(8)]
+        out, t = run(e, frames)
+        e.match_events.clear()
+        engs = [g for i in range(400) for g in e.hold(t + i * 0.5)]
+        self.assertEqual(len(engs), 1)
+        self.assertTrue(e.match.in_match)
+        self.assertEqual(e.end_match("game_log"), [])  # 이미 나간 교전을 또 내보내지 않는다
+        self.assertEqual([(m.kind, m.reason) for m in e.match_events], [("end", "game_log")])
 
     def test_short_dark_flash_is_not_death(self):
         """화면 전환·스킬 연출로 2~3초 어두워지는 건 사망이 아니다 (실제 녹화본 오탐 3건)"""

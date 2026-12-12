@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from lumia_detect.badge import classify_badge, read_badge  # noqa: E402
 from swords import CANON_H, CANON_W, PAD, SwordModel, pale_map  # noqa: E402
+from utf8_io import use_utf8_stdio  # noqa: E402
 
 REF_BADGE = (52, 45)  # 원본 규칙(2560 기준 ROI 크기)으로 '배지 있음'을 볼 때의 크기
 FRAME_W, FRAME_H = 1920, 1080
@@ -116,6 +117,7 @@ def main() -> None:
     ap.add_argument("--fps", type=float, default=2.0)
     ap.add_argument("--duration", type=float, default=None)
     a = ap.parse_args()
+    use_utf8_stdio()
     try:
         roi = [int(v) for v in a.roi.split(",")]
         meta = scan(Path(a.video), a.ffmpeg, Path(a.out), roi, a.fps, a.duration)

@@ -70,3 +70,48 @@ test('클립 이름: 판 안의 시각과 무슨 일이 있었는지', () => {
   assert.equal(name([eng(start - 5_000)]), '0:00 교전');
   assert.equal(clipName({ startAt: start, engagements: [eng(start + 1_000)], markers: [] }).time, '20:00:01');
 });
+
+// ---- 저장 도중 앱이 꺼져 남은 임시 파일 정리: 이름 형식이 정확히 맞고 오래된 것만 ----
+test('남은 임시 파일·조각 폴더만 지우고 사용자 파일은 건드리지 않는다', async () => {
+  const { mkdirSync, writeFileSync, existsSync, utimesSync } = await import('node:fs');
+  const { removeStaleParts } = await load('src/main/clipEditor.ts', 'editor2.mjs');
+  const d = path.join(dir, 'export');
+  mkdirSync(d);
+  const old = new Date(Date.now() - 3 * 86_400_000);
+  const make = (name, { fresh = false } = {}) => {
+    const p = path.join(d, name);
+    writeFileSync(p, 'x');
+    if (!fresh) utimesSync(p, old, old);
+    return p;
+  };
+  const makeDir = (name, files, { fresh = false } = {}) => {
+    const p = path.join(d, name);
+    mkdirSync(p);
+    for (const f of files) {
+      writeFileSync(path.join(p, f), 'x');
+      if (!fresh) utimesSync(path.join(p, f), old, old);
+    }
+    if (!fresh) utimesSync(p, old, old);
+    return p;
+  };
+  const gone = [make('.쇼이치 TK 3 편집.1a2b3c4d.part.mp4'), makeDir('.쇼이치 TK 3 편집.0f0f0f0f.part', ['list.txt', '0.mov', '1.mov'])];
+  const kept = [
+    make('내 영상.mp4'),
+    make('.숨김.mp4'),
+    make('.새것.1a2b3c4d.part.mp4', { fresh: true }), // 지금 저장 중일 수 있음
+    make('점없음.1a2b3c4d.part.mp4'), // 점으로 시작하지 않음
+    make('.대문자.1A2B3C4D.part.mp4'), // 대문자 — 앱이 만든 이름이 아님
+    make('.이름.1a2b3c4.part.mp4'), // 7자리
+    make('.이름.1a2b3c4d.part.mov'),
+    makeDir('.이름.1a2b3c4d.part.mp4.d', ['0.mov']),
+    makeDir('.이름.aaaaaaaa.part', ['list.txt', '내 파일.txt']), // 조각이 아닌 파일이 섞임
+    makeDir('.이름.bbbbbbbb.part', ['list.txt', '0.mov'], { fresh: true }),
+    makeDir('보통 폴더', ['0.mov']),
+  ];
+  const removed = await removeStaleParts(d, 86_400_000);
+  assert.deepEqual(removed.sort(), [...gone].sort());
+  for (const p of gone) assert.equal(existsSync(p), false, p);
+  for (const p of kept) assert.equal(existsSync(p), true, p);
+  assert.equal(existsSync(path.join(d, '.이름.aaaaaaaa.part', '내 파일.txt')), true);
+  assert.deepEqual(await removeStaleParts(path.join(d, '없는 폴더'), 0), []);
+});

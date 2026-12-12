@@ -131,10 +131,26 @@ export class TaskElevation {
     if (r.code !== 0) throw new Error(`작업 실행 실패 (코드 ${r.code}) ${r.out.trim()}`);
   }
 
-  /** 작업 삭제 (관리자 확인 창) — 설정에서 관리자 실행을 끌 때 */
-  async unregister(): Promise<void> {
-    const script = `try { $p = Start-Process -FilePath schtasks.exe -ArgumentList @('/Delete','/TN','"${taskName()}"','/F') -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode } catch { exit 1223 }`;
-    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  /** 이 앱이 작업을 등록한 적이 있는지 (등록 기록 파일) */
+  hasRecord(): boolean {
+    return fs.existsSync(this.recordFile);
+  }
+
+  /**
+   * 작업 삭제 — 설정에서 관리자 실행을 끌 때와 앱을 제거할 때. 지워졌으면(또는 이미 없으면) true.
+   * 확인 창 없이 먼저 해 보고, 권한이 없다고 하면 관리자 확인 창을 띄운다. 사용자가 거절하면 기록을 남겨 다음에 다시 지울 수 있게 한다
+   */
+  async unregister(): Promise<boolean> {
+    const exists = async () => (await run('schtasks.exe', ['/Query', '/TN', taskName()])).code === 0;
+    if (await exists()) {
+      await run('schtasks.exe', ['/Delete', '/TN', taskName(), '/F']);
+      if (await exists()) {
+        const script = `try { $p = Start-Process -FilePath schtasks.exe -ArgumentList @('/Delete','/TN','"${taskName()}"','/F') -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode } catch { exit 1223 }`;
+        await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+        if (await exists()) return false;
+      }
+    }
     fs.rmSync(this.recordFile, { force: true });
+    return true;
   }
 }

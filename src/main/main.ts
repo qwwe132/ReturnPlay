@@ -11,7 +11,8 @@ import { ClipManager } from './clipManager';
 import { Detector } from './detector';
 import { BuiltinRecorder, CAPTURE_LABEL } from './builtinRecorder';
 import { trimTail } from './ffmpeg';
-import { EditCancelled, freePath, previewAudio, probeMedia, renderEdit } from './clipEditor';
+import { EditCancelled, freePath, previewAudio, probeMedia, removeStaleParts, renderEdit } from './clipEditor';
+import { TaskElevation } from './elevation';
 import { EDIT_SIZES, saveBlockedBy, SOUND_KEYS, soundsKnown, type EditClipInfo, type EditRequest, type EditResult } from '../shared/clipEdit';
 import { roisFor } from './rois';
 import { Store } from './store';
@@ -44,9 +45,22 @@ const TEST_HIDDEN = IS_TEST && process.env.CLIP_ASSIST_TEST_HIDDEN === '1';
 /** 개발용 메뉴(배지 보정·숫자 본보기·ROI 확인·Python 경로 등)는 개발 실행이나 --dev 일 때만 */
 const DEV = !app.isPackaged || process.argv.includes('--dev');
 
+/** 관리자 권한 녹화용 작업 스케줄러 등록 기록 */
+const taskRecordFile = () => path.join(app.getPath('userData'), 'recorder-task.json');
+/**
+ * 제거 프로그램이 부른다(scripts/installer.nsh): 관리자 권한 녹화용 작업을 지우고 바로 끝낸다. 창·녹화는 띄우지 않는다.
+ * 작업이 남으면 제거 뒤에도 "확인 창 없이 관리자 권한으로 실행"되는 항목이 빈 경로를 가리킨 채 남는다
+ */
+const REMOVE_TASK = process.argv.includes('--remove-admin-task');
+if (REMOVE_TASK) {
+  const task = new TaskElevation(taskRecordFile());
+  setTimeout(() => app.exit(0), 150_000);
+  void (task.hasRecord() ? task.unregister() : Promise.resolve(true)).catch(() => false).finally(() => app.exit(0));
+}
+
 /** 이미 켜져 있으면 그쪽 창을 띄우고(second-instance) 이 프로세스는 바로 끝낸다 */
-const GOT_LOCK = app.requestSingleInstanceLock();
-if (!GOT_LOCK) app.exit(0);
+const GOT_LOCK = !REMOVE_TASK && app.requestSingleInstanceLock();
+if (!GOT_LOCK && !REMOVE_TASK) app.exit(0);
 
 // 베타 오류 보고 — 설치본에서만, 사용자가 동의했을 때만 실제로 보냄 (app ready 전에 켜야 함)
 // 곧 끝날 두 번째 실행은 켜지 않는다: 켜면 실행 중인 앱의 세션 기록(sentry/session.json)을 덮어씀
@@ -73,12 +87,33 @@ function send(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+/**
+ * 화면에 보낼 클립의 파일 크기·있는지 여부. 클립이 하나 바뀔 때마다 전체 목록을 다시 보내므로,
+ * 방금 본 파일은 잠깐(STAT_KEEP_MS) 다시 읽지 않는다. 앱이 파일을 지우면 비운다. 삭제 판정(저장공간 정리)은 이 값을 쓰지 않는다
+ */
+const STAT_KEEP_MS = 120_000;
+const statCache = new Map<string, { size: number; missing: boolean; at: number }>();
+function clipFileStat(file: string): { size: number; missing: boolean } {
+  const now = Date.now();
+  const hit = statCache.get(file);
+  if (hit && now - hit.at < STAT_KEEP_MS) return hit;
+  let st: { size: number; missing: boolean };
+  try {
+    st = { size: fs.statSync(file).size, missing: false };
+  } catch {
+    st = { size: 0, missing: true };
+  }
+  statCache.set(file, { ...st, at: now });
+  return st;
+}
+
 function toView(c: Clip): ClipView {
-  const size = fileSize(c.filePath);
-  return { ...c, fileUrl: pathToFileURL(c.filePath).href, missing: !fs.existsSync(c.filePath), size };
+  const { size, missing } = clipFileStat(c.filePath);
+  return { ...c, fileUrl: pathToFileURL(c.filePath).href, missing, size };
 }
 
 function state(): AppState {
+  statCache.clear(); // 화면을 새로 그릴 때는 지금 상태로
   return {
     settings: store.settings,
     recorder: recorder.status,
@@ -555,10 +590,11 @@ async function cleanupUncertain(): Promise<void> {
   const cutoff = days ? Date.now() - days * 86_400_000 : -Infinity;
   const victims = list.filter((c, i) => (keep && i >= keep) || c.endAt < cutoff);
   if (!victims.length) return;
+  store.removeClips(victims.map((c) => c.id));
   for (const c of victims) {
-    store.removeClip(c.id);
     if (c.trimmed && fs.existsSync(c.filePath)) await shell.trashItem(c.filePath).catch(() => undefined);
   }
+  statCache.clear();
   send(Events.clips, store.clips.map(toView));
   send(Events.notice, { level: 'info', message: `사냥/불확실 클립 ${victims.length}개를 휴지통으로 보냈습니다 (설정 → 클립 정리)` });
 }
@@ -641,28 +677,35 @@ async function removeClipsPermanently(list: Clip[], opts: { withSource?: boolean
   let freedBytes = 0;
   let removed = 0;
   const failed: string[] = [];
-  for (const clip of list) {
-    // 같은 파일을 쓰는 다른 클립이 남아 있으면 기록만 지운다 (목록 안의 클립끼리면 마지막 차례에 파일까지)
-    const others = store.clips.filter((c) => c.id !== clip.id);
-    const lastUser = !others.some((c) => samePath(c.filePath, clip.filePath));
-    if (lastUser) {
-      const size = fileSize(clip.filePath);
-      const r = await deleteFileWithRetry(clip.filePath);
-      if (!r.deleted && !r.alreadyGone) {
-        failed.push(`${path.basename(clip.filePath)}: ${r.error?.message ?? '알 수 없는 오류'}`);
-        continue;
+  // 기록은 끝에 한꺼번에 지운다 (하나씩 지우면 그때마다 store.json 전체를 다시 쓴다). 그동안은 이 목록으로 "이미 지운 클립"을 가린다
+  const gone = new Set<string>();
+  try {
+    for (const clip of list) {
+      // 같은 파일을 쓰는 다른 클립이 남아 있으면 기록만 지운다 (목록 안의 클립끼리면 마지막 차례에 파일까지)
+      const others = store.clips.filter((c) => c.id !== clip.id && !gone.has(c.id));
+      const lastUser = !others.some((c) => samePath(c.filePath, clip.filePath));
+      if (lastUser) {
+        const size = fileSize(clip.filePath);
+        const r = await deleteFileWithRetry(clip.filePath);
+        if (!r.deleted && !r.alreadyGone) {
+          failed.push(`${path.basename(clip.filePath)}: ${r.error?.message ?? '알 수 없는 오류'}`);
+          continue;
+        }
+        if (r.deleted) freedBytes += size;
       }
-      if (r.deleted) freedBytes += size;
-    }
-    const src = clip.sourcePath;
-    if (opts.withSource && src && !clip.sourceDeleted && !samePath(src, clip.filePath) && !others.some((c) => samePath(c.filePath, src) || samePath(c.sourcePath ?? '', src))) {
-      const size = fileSize(src);
-      const r = await deleteFileWithRetry(src);
-      if (r.deleted) freedBytes += size;
-      else if (!r.alreadyGone) console.error('[storage] 원본 리플레이 삭제 실패', src, r.error?.message);
-    }
-    store.removeClip(clip.id);
-    removed++;
+      const src = clip.sourcePath;
+      if (opts.withSource && src && !clip.sourceDeleted && !samePath(src, clip.filePath) && !others.some((c) => samePath(c.filePath, src) || samePath(c.sourcePath ?? '', src))) {
+        const size = fileSize(src);
+        const r = await deleteFileWithRetry(src);
+        if (r.deleted) freedBytes += size;
+        else if (!r.alreadyGone) console.error('[storage] 원본 리플레이 삭제 실패', src, r.error?.message);
+      }
+      gone.add(clip.id);
+      removed++;
+      }
+  } finally {
+    store.removeClips([...gone]);
+    statCache.clear();
   }
   for (const f of failed) console.error('[storage] 삭제 실패', f);
   send(Events.clips, store.clips.map(toView));
@@ -690,13 +733,16 @@ async function deleteMatches(reqs: DeleteMatchRequest[]): Promise<DeleteMatchesR
   );
   let matchesRemoved = 0;
   const portraitDir = path.join(app.getPath('userData'), 'portraits');
+  const left = new Set(store.clips.map((c) => c.id));
+  const gameIds: string[] = [];
   for (const g of groups) {
-    const allGone = g.victims.every((v) => !store.clips.some((c) => c.id === v.id));
+    const allGone = g.victims.every((v) => !left.has(v.id));
     if (g.kept || g.blocked || !allGone) continue;
     matchesRemoved++;
-    if (!g.gameId) continue;
-    const game = store.removeGame(g.gameId);
-    if (game?.portrait && samePath(path.dirname(game.portrait), portraitDir)) await deleteFileWithRetry(game.portrait).catch(() => undefined);
+    if (g.gameId) gameIds.push(g.gameId);
+  }
+  for (const game of store.removeGames(gameIds)) {
+    if (game.portrait && samePath(path.dirname(game.portrait), portraitDir)) await deleteFileWithRetry(game.portrait).catch(() => undefined);
   }
   send(Events.games, store.games);
   return { ...r, matchesRemoved, keptLeft: groups.reduce((a, g) => a + g.kept, 0) };
@@ -704,6 +750,8 @@ async function deleteMatches(reqs: DeleteMatchRequest[]): Promise<DeleteMatchesR
 
 // ---------- 클립 편집: 자르고 이어 붙여 새 파일로 저장 (원본은 읽기만) ----------
 let editJob: AbortController | null = null;
+/** 편집 저장이 인코딩 단계에 들어갔는지 (그 전은 클립 읽기·저장 위치 고르는 창 — 앱을 끌 때 기다리지 않는다) */
+let editEncoding = false;
 let lastEdit: string | null = null;
 
 /** 판 진행 중이면 편집 저장을 막는다 — 같은 그래픽카드 인코더·디스크를 나눠 써서 녹화가 끊길 수 있다 */
@@ -730,14 +778,25 @@ async function editSave(req: EditRequest): Promise<EditResult | null> {
   let stopped: string | null = null;
   let watch: NodeJS.Timeout | undefined;
   try {
-    const segments = [];
-    for (const it of req.items) {
+    const items = Array.isArray(req.items) ? req.items : [];
+    const picked = items.map((it) => {
       const c = store.clips.find((x) => x.id === it.clipId);
       if (!c) throw new Error('목록에서 지워진 클립이 있습니다 — 빼고 다시 저장해 주세요');
-      const info = await probeMedia(c.filePath);
-      segments.push({ file: c.filePath, start: Math.max(0, Number(it.start)), end: Math.min(info.duration, Number(it.end)), info, soundsKnown: soundsKnown(c, info.audioStreams) });
+      return { it, c };
+    });
+    const segments = [];
+    // 클립마다 ffmpeg 를 띄워 읽는다 — 하나씩 하면 클립이 많을 때 오래 걸리므로 몇 개씩 (순서는 그대로)
+    for (let i = 0; i < picked.length; i += 4) {
+      const some = await Promise.all(
+        picked.slice(i, i + 4).map(async ({ it, c }) => {
+          const info = await probeMedia(c.filePath);
+          return { file: c.filePath, start: Math.max(0, Number(it.start)), end: Math.min(info.duration, Number(it.end)), info, soundsKnown: soundsKnown(c, info.audioStreams) };
+        }),
+      );
+      segments.push(...some);
     }
     if (!segments.length) throw new Error('저장할 클립이 없습니다');
+    if (quitting) return null;
     // E2E 는 저장 대화 상자를 조작할 수 없어 저장 경로를 환경 변수로 넘긴다
     let dest = process.env.CLIP_ASSIST_TEST_EXPORT || null;
     let overwrite = false;
@@ -750,6 +809,11 @@ async function editSave(req: EditRequest): Promise<EditResult | null> {
         defaultPath: freePath(path.join(dir, exportName(first, ' 편집.mp4'))),
         filters: [{ name: '영상', extensions: ['mp4'] }],
       });
+      // 저장 위치를 고르는 동안 앱 종료를 눌렀으면 저장하지 않고 종료를 이어 간다
+      if (quitting) {
+        setImmediate(() => app.quit());
+        return null;
+      }
       if (r.canceled || !r.filePath) return null;
       // 확장자를 앱이 붙였으면 그 이름은 저장 창이 "바꾸기"를 묻지 않은 것
       const typed = r.filePath;
@@ -764,6 +828,7 @@ async function editSave(req: EditRequest): Promise<EditResult | null> {
     };
     check();
     watch = setInterval(check, 1000);
+    editEncoding = true;
     const r = await renderEdit({
       segments,
       sounds: Object.fromEntries(SOUND_KEYS.map((k) => [k, req.sounds?.[k] === true])) as EditRequest['sounds'],
@@ -787,6 +852,7 @@ async function editSave(req: EditRequest): Promise<EditResult | null> {
   } finally {
     clearInterval(watch);
     editJob = null;
+    editEncoding = false;
   }
 }
 
@@ -852,7 +918,8 @@ async function recordCheck(): Promise<RecordCheckResult> {
     const dir = path.join(app.getPath('userData'), 'record-check');
     let src: string | null = null;
     try {
-      src = await recorder.saveReplay();
+      // 클립 저장과 같은 줄에 세운다 (녹화 프로그램에는 저장 요청이 한 번에 하나만 가야 한다)
+      src = (await clips.saveReplay()).src;
       await fs.promises.mkdir(dir, { recursive: true });
       // 지난 점검 영상은 지운다 (이 폴더에는 앱이 만든 점검 영상만 있음)
       for (const f of await fs.promises.readdir(dir)) if (/^check-\d+\.mp4$/.test(f)) await deleteFileWithRetry(path.join(dir, f), [300]);
@@ -1014,6 +1081,12 @@ function createWindow(): void {
     },
   });
   win.setMenuBarVisibility(false);
+  // 앱 화면은 다른 주소로 옮겨 가지 않는다: 창에 파일을 끌어다 놓으면 그 파일로 바뀌고, 그 페이지가 앱 기능(window.api)을 쓸 수 있게 된다
+  const wc = win.webContents;
+  wc.on('will-navigate', (e, url) => {
+    if (url !== wc.getURL()) e.preventDefault();
+  });
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   void win.loadFile(path.join(__dirname, '../renderer/index.html'));
   win.once('ready-to-show', () => {
     if (!TEST_HIDDEN && (!START_HIDDEN || shownOnce)) win?.show();
@@ -1041,6 +1114,7 @@ function applySettings(patch: Partial<Settings>): void {
   if (s.detectLog !== prev.detectLog) detector.reconfigure();
   if (s.barColors !== prev.barColors || JSON.stringify(s.barCustomColors) !== JSON.stringify(prev.barCustomColors)) detector.updateBarColors();
   if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
+  if (prev.recorderAdmin && !s.recorderAdmin) void removeAdminTask();
   if (s.checkUpdates !== prev.checkUpdates) {
     send(Events.update, updateNotice()); // 끄면 배너도 숨김
     if (s.checkUpdates) void runUpdateCheck();
@@ -1079,12 +1153,27 @@ function applySettings(patch: Partial<Settings>): void {
   send(Events.settings, s);
 }
 
+/** "관리자 권한으로 녹화"를 껐을 때: 등록해 둔 작업을 지운다 (남겨 두면 확인 창 없이 관리자 권한으로 실행되는 항목이 계속 남는다) */
+async function removeAdminTask(): Promise<void> {
+  if (IS_TEST) return;
+  const task = new TaskElevation(taskRecordFile());
+  if (!task.hasRecord()) return;
+  const ok = await task.unregister().catch(() => false);
+  // 그 사이 다시 켰으면 다음 녹화 시작 때 새로 등록된다
+  if (!ok) send(Events.notice, { level: 'error', message: '관리자 권한 녹화용 작업을 지우지 못했습니다 (확인 창에서 취소). 설정을 켰다가 다시 끄면 다시 시도합니다.' });
+}
+
 /** 게임 감시 모드에서는 게임이 떠 있을 때만 감지 */
 function shouldDetect(): boolean {
   return store.settings.detectEnabled && (!auto.controlsDetector || auto.gameRunning);
 }
 
 function setupIpc(): void {
+  /** 개발용 메뉴(배지 보정·숫자 본보기·ROI 확인)의 기능 — 화면이 준 경로·데이터를 그대로 쓰므로 개발판에서만 받는다 */
+  const devOnly = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
+    if (!DEV) throw new Error('개발판에서만 쓸 수 있는 기능입니다');
+    return fn(...args);
+  };
   ipcMain.handle(Invoke.getState, () => state());
   ipcMain.handle(Invoke.quitApp, () => quitApp());
   ipcMain.handle(Invoke.hideToTray, () => win?.hide());
@@ -1135,6 +1224,7 @@ function setupIpc(): void {
     if (removed && deleteFile && removed.trimmed && fs.existsSync(removed.filePath)) {
       await shell.trashItem(removed.filePath).catch(() => undefined);
     }
+    statCache.clear();
     send(Events.clips, store.clips.map(toView));
   });
   ipcMain.handle(Invoke.setClipKept, (_e, id: string, kept: boolean) => {
@@ -1149,7 +1239,8 @@ function setupIpc(): void {
     send(Events.clips, store.clips.map(toView));
   });
   ipcMain.handle(Invoke.deleteClipsPermanently, async (_e, ids: string[]) => {
-    const list = store.clips.filter((c) => ids.includes(c.id));
+    const want = new Set(Array.isArray(ids) ? ids : []);
+    const list = store.clips.filter((c) => want.has(c.id));
     const r = await removeClipsPermanently(list);
     if (r.failed.length) send(Events.notice, { level: 'error', message: `${r.failed.length}개는 지우지 못했습니다 (${r.failed[0]})` });
     return r;
@@ -1237,11 +1328,11 @@ function setupIpc(): void {
   };
 
   // ---- ROI 확인 ----
-  ipcMain.handle(Invoke.captureFrame, async (): Promise<FrameImage> => {
+  ipcMain.handle(Invoke.captureFrame, devOnly(async (): Promise<FrameImage> => {
     const { dataUrl, sceneName } = await recorder.captureProgram('png');
     return { dataUrl, label: sceneName };
-  });
-  ipcMain.handle(Invoke.openImageFile, async (): Promise<FrameImage | null> => {
+  }));
+  ipcMain.handle(Invoke.openImageFile, devOnly(async (): Promise<FrameImage | null> => {
     const r = await dialog.showOpenDialog(win!, {
       defaultPath: pickStartDir(),
       properties: ['openFile'],
@@ -1252,16 +1343,16 @@ function setupIpc(): void {
     rememberPicked(file);
     const mime = /\.png$/i.test(file) ? 'image/png' : 'image/jpeg';
     return { dataUrl: `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`, label: path.basename(file) };
-  });
+  }));
   ipcMain.handle(Invoke.getRois, (_e, w: number, h: number) => roisFor(w, h));
 
   // ---- K/A 숫자 본보기 ----
   ipcMain.handle(Invoke.digitCollection, () => detector.digitCollection());
-  ipcMain.handle(Invoke.buildDigitTemplates, (_e, labels: Record<number, number | null>) => detector.buildTemplates(labels));
-  ipcMain.handle(Invoke.resetDigitCollection, () => detector.resetCollection());
+  ipcMain.handle(Invoke.buildDigitTemplates, devOnly((_e: unknown, labels: Record<number, number | null>) => detector.buildTemplates(labels)));
+  ipcMain.handle(Invoke.resetDigitCollection, devOnly(() => detector.resetCollection()));
   // ---- 배지 보정 (녹화본) ----
   ipcMain.handle(Invoke.calibStatus, () => calib.status());
-  ipcMain.handle(Invoke.calibOpenVideo, async () => {
+  ipcMain.handle(Invoke.calibOpenVideo, devOnly(async () => {
     // E2E(scripts/e2e-calib.mjs)는 파일 선택 창을 조작할 수 없어 경로를 환경 변수로 넘긴다
     if (process.env.CLIP_ASSIST_TEST_VIDEO) return calib.openVideo(process.env.CLIP_ASSIST_TEST_VIDEO);
     const r = await dialog.showOpenDialog(win!, {
@@ -1277,21 +1368,21 @@ function setupIpc(): void {
     if (r.canceled || !file) return null;
     rememberPicked(file);
     return calib.openVideo(file);
-  });
-  ipcMain.handle(Invoke.calibSaveMarks, (_e, file: string, marks: number[]) => calib.saveMarks(file, marks));
-  ipcMain.handle(Invoke.calibAnalyze, (_e, file: string, marks: number[]) => calib.analyze(file, marks));
-  ipcMain.handle(Invoke.calibApply, async (_e, file: string, marks: number[]) => {
+  }));
+  ipcMain.handle(Invoke.calibSaveMarks, devOnly((_e: unknown, file: string, marks: number[]) => calib.saveMarks(file, marks)));
+  ipcMain.handle(Invoke.calibAnalyze, devOnly((_e: unknown, file: string, marks: number[]) => calib.analyze(file, marks)));
+  ipcMain.handle(Invoke.calibApply, devOnly(async (_e: unknown, file: string, marks: number[]) => {
     await calib.analyze(file, marks, true);
     detector.reconfigure(); // 다음 프레임 전에 새 기준을 읽는다
     return calib.status();
-  });
-  ipcMain.handle(Invoke.calibReset, () => {
+  }));
+  ipcMain.handle(Invoke.calibReset, devOnly(() => {
     const s = calib.reset();
     detector.reconfigure();
     return s;
-  });
+  }));
   ipcMain.handle(Invoke.calibCancel, () => calib.cancel());
-  ipcMain.handle(Invoke.saveRoiCheck, (_e, overlayPng: string, rawPng: string) => {
+  ipcMain.handle(Invoke.saveRoiCheck, devOnly((_e: unknown, overlayPng: string, rawPng: string) => {
     const dir = path.join(app.getPath('userData'), 'roi-check');
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '_');
@@ -1300,7 +1391,7 @@ function setupIpc(): void {
     fs.writeFileSync(overlayPath, decode(overlayPng));
     fs.writeFileSync(path.join(dir, `raw_${stamp}.png`), decode(rawPng));
     return overlayPath;
-  });
+  }));
 }
 
 /** 맞춤 체력바 색: 아는 칸만, 0~255 정수 RGB 만 남긴다 */
@@ -1316,9 +1407,20 @@ function sanitizeBarColors(v: unknown): Settings['barCustomColors'] {
   return out;
 }
 
+/** 화면(설정 창)이 바꿀 수 있는 켜고 끄는 설정. 여기와 아래 sanitize 에 없는 키는 받지 않는다 */
+const BOOL_SETTINGS = ['recorderAdmin', 'recordGame', 'recordOther', 'recordMic', 'micMono', 'autoStartBuffer', 'detectEnabled', 'saveUncertain', 'savePractice', 'launchAtLogin', 'autoGame', 'checkUpdates', 'notifyMatchEnd', 'barHintDismissed'] as const;
+/** 개발용 설정 — 개발판에서만 받는다 (pythonPath 는 그 경로의 프로그램을 실행한다) */
+const DEV_BOOL_SETTINGS = ['keepSourceReplay', 'detectLog', 'stopBufferOnGameExit'] as const;
+
+/**
+ * 화면에서 온 설정 변경을 아는 키만, 맞는 모양으로 고쳐서 받는다.
+ * 저장 폴더(outputDir)·내보내기 폴더·실험체 이름·새 버전 알림 기록처럼 메인이 정하는 값은 여기로 못 바꾼다
+ */
 function sanitize(patch: Partial<Settings>): Partial<Settings> {
-  const out: Partial<Settings> = { ...patch };
+  const out: Partial<Settings> = {};
+  if (!patch || typeof patch !== 'object') return out;
   const num = (v: unknown, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number(v) || lo)));
+  for (const k of BOOL_SETTINGS) if (patch[k] !== undefined) out[k] = !!patch[k];
   if (patch.preSeconds !== undefined) out.preSeconds = num(patch.preSeconds, 1, 600);
   if (patch.postSeconds !== undefined) out.postSeconds = num(patch.postSeconds, 1, 600);
   if (patch.manualPreSeconds !== undefined) out.manualPreSeconds = num(patch.manualPreSeconds, 1, 600);
@@ -1327,37 +1429,35 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   if (patch.recordFps !== undefined) out.recordFps = Number(patch.recordFps) === 30 ? 30 : 60;
   if (patch.recordQuality !== undefined) out.recordQuality = (['normal', 'high', 'custom'] as const).includes(patch.recordQuality) ? patch.recordQuality : 'normal';
   if (patch.maxClipSeconds !== undefined) out.maxClipSeconds = num(patch.maxClipSeconds, 10, 3600);
-  if (patch.detectFps !== undefined) out.detectFps = Math.min(5, Math.max(0.5, Number(patch.detectFps) || 2));
-  if (patch.minPvpScore !== undefined) out.minPvpScore = Math.min(1, Math.max(0, Number(patch.minPvpScore) || 0));
   if (patch.uncertainKeepCount !== undefined) out.uncertainKeepCount = num(patch.uncertainKeepCount, 0, 100_000);
   if (patch.uncertainKeepDays !== undefined) out.uncertainKeepDays = num(patch.uncertainKeepDays, 0, 3650);
   if (patch.storageLimitGB !== undefined) out.storageLimitGB = num(patch.storageLimitGB, 0, 100_000);
   if (patch.clipKeepDays !== undefined) out.clipKeepDays = num(patch.clipKeepDays, 0, 3650);
   if (patch.lowSpaceWarnGB !== undefined) out.lowSpaceWarnGB = num(patch.lowSpaceWarnGB, 0, 100_000);
-  if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
   if (patch.captureMode !== undefined) out.captureMode = (['auto', 'game', 'window', 'monitor'] as const).includes(patch.captureMode) ? patch.captureMode : 'auto';
   if (patch.videoBitrateKbps !== undefined) out.videoBitrateKbps = num(patch.videoBitrateKbps, 2000, 100_000);
   if (patch.micDevice !== undefined) out.micDevice = String(patch.micDevice).trim() || 'default';
+  if (patch.hotkey !== undefined) out.hotkey = String(patch.hotkey).trim().slice(0, 60) || 'F9';
   for (const k of ['gameVolume', 'otherVolume', 'micVolume'] as const) {
     if (patch[k] !== undefined) out[k] = Number.isFinite(Number(patch[k])) ? Math.round(Math.min(300, Math.max(0, Number(patch[k])))) : 100;
   }
-  if (patch.checkUpdates !== undefined) out.checkUpdates = !!patch.checkUpdates;
   if (patch.barColors !== undefined) out.barColors = (['default', 'protan', 'deutan', 'tritan', 'custom'] as const).includes(patch.barColors) ? patch.barColors : 'default';
   if (patch.barCustomColors !== undefined) out.barCustomColors = sanitizeBarColors(patch.barCustomColors);
-  if (patch.barHintDismissed !== undefined) out.barHintDismissed = !!patch.barHintDismissed;
-  delete out.barHintAt; // 메인만 정한다 (감지기 안내)
-  if (patch.savePractice !== undefined) out.savePractice = !!patch.savePractice;
-  if (patch.notifyMatchEnd !== undefined) out.notifyMatchEnd = !!patch.notifyMatchEnd;
-  // 아래 둘은 메인만 정한다 (배너 [나중에]·윈도우 알림)
-  delete out.dismissedUpdate;
-  delete out.notifiedUpdate;
   if (patch.telemetry !== undefined) out.telemetry = (['unset', 'on', 'off'] as const).includes(patch.telemetry) ? patch.telemetry : 'off';
+  if (DEV) {
+    for (const k of DEV_BOOL_SETTINGS) if (patch[k] !== undefined) out[k] = !!patch[k];
+    if (patch.detectFps !== undefined) out.detectFps = Math.min(5, Math.max(0.5, Number(patch.detectFps) || 2));
+    if (patch.minPvpScore !== undefined) out.minPvpScore = Math.min(1, Math.max(0, Number(patch.minPvpScore) || 0));
+    if (patch.gameProcess !== undefined) out.gameProcess = String(patch.gameProcess).trim() || 'EternalReturn.exe';
+    if (patch.pythonPath !== undefined) out.pythonPath = String(patch.pythonPath).trim();
+  }
   return out;
 }
 
 app.on('second-instance', () => showWindow());
 
 app.whenReady().then(() => {
+  if (REMOVE_TASK) return;
   app.setAppUserModelId(APP_ID);
   store = new Store();
   // 동의 여부를 이제 알 수 있으므로, 지난 실행이 남긴 세션(강제 종료·Windows 종료)을 보냄
@@ -1369,7 +1469,7 @@ app.whenReady().then(() => {
     settings: () => store.settings,
     // 클립으로 잘라 낸 뒤 지우는 원본 리플레이 — 클립과 같은 드라이브에
     rawDir: () => path.join(store.settings.outputDir, '.replay-buffer'),
-    taskRecordFile: path.join(app.getPath('userData'), 'recorder-task.json'),
+    taskRecordFile: taskRecordFile(),
   });
   recorder.on('notice', (n) => send(Events.notice, n));
   recorder.on('admin-needed', (what: string) => {
@@ -1483,20 +1583,42 @@ app.whenReady().then(() => {
   win?.webContents.once('did-finish-load', () => {
     if (!store.settings.autoGame) void connectRecorder();
     void auto.apply();
+    const lost = store.loadProblem;
+    if (lost) {
+      const kept = lost.backup ? `원래 파일은 ${path.basename(lost.backup)} 로 남겨 두었습니다 (설정 폴더).` : '원래 파일은 따로 남기지 못했습니다.';
+      send(Events.notice, { level: 'error', message: `설정·클립 목록 파일을 읽지 못해 처음 상태로 시작했습니다. ${kept} 클립 영상 파일은 저장 폴더에 그대로 있습니다.` });
+    }
   });
+  // 편집 저장 도중 앱이 강제로 꺼져 남은 임시 파일 (마지막 내보내기 폴더에서, 하루 넘은 것만)
+  const exportDir = store.settings.lastExportDir;
+  if (exportDir && !IS_TEST) void removeStaleParts(exportDir, STALE_PART_MS).then((r) => r.length && console.info(`[edit] 남은 임시 파일 ${r.length}개 정리`));
 });
+
+const STALE_PART_MS = 86_400_000;
+/** 앱을 끌 때 대기 중·저장 중인 클립을 마무리하려고 기다리는 최대 시간 */
+const QUIT_WAIT_MS = 15_000;
+let quitReady = false;
+let quitWaiting = false;
 
 app.on('before-quit', (e) => {
   quitting = true;
-  if (!editJob) return;
-  // 편집 저장 중이면 멈추고 만들다 만 파일을 지운 뒤 끝낸다
+  if (quitReady) return;
+  // 편집 저장은 인코딩 중일 때만 기다린다 (저장 위치를 고르는 창이 떠 있는 동안은 기다리지 않는다 — 창을 닫을 때까지 안 꺼졌다)
+  const editing = !!editJob && editEncoding;
+  if (!editing && !clips?.busy) return;
   e.preventDefault();
-  editJob.abort();
-  const wait = setInterval(() => {
-    if (editJob) return;
-    clearInterval(wait);
+  if (quitWaiting) return;
+  quitWaiting = true;
+  // 편집 저장은 멈추고 만들다 만 파일을 지운다. 클립은 지금까지 분량으로 저장을 마친다 (안 그러면 방금 교전·F9 클립이 사라진다)
+  editJob?.abort();
+  const work = (async () => {
+    await clips.settle().catch(() => undefined);
+    while (editJob && editEncoding) await new Promise((r) => setTimeout(r, 100));
+  })();
+  void Promise.race([work, new Promise((r) => setTimeout(r, QUIT_WAIT_MS))]).finally(() => {
+    quitReady = true;
     app.quit();
-  }, 100);
+  });
 });
 
 app.on('will-quit', () => {

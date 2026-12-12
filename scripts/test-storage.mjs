@@ -129,3 +129,41 @@ test('판정 리포트: 종류별 개수·오탐 신호·놓친 교전 근처 �
   assert.equal(rej.clip.file, 'fight_a.mp4');
   assert.doesNotMatch(md + JSON.stringify(report), /Users|someone/);
 });
+
+// ---- store.json 읽기: 파일 없음과 읽기·해석 실패를 구분하고, 못 읽은 파일은 사본을 남긴다 (src/main/store.ts) ----
+{
+  const { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } = await import('node:fs');
+  const noElectron = { name: 'electron', setup: (b) => (b.onResolve({ filter: /^electron$/ }, () => ({ path: 'e', namespace: 'e' })), b.onLoad({ filter: /.*/, namespace: 'e' }, () => ({ contents: "export const app = { getPath: () => '' }" }))) };
+  const outS = path.join(dir, 'store.mjs');
+  await build({ entryPoints: ['src/main/store.ts'], outfile: outS, bundle: true, format: 'esm', platform: 'node', logLevel: 'silent', plugins: [noElectron] });
+  const { readStoreFile } = await import(pathToFileURL(outS).href);
+  const sdir = path.join(dir, 'userdata');
+  mkdirSync(sdir);
+  const file = path.join(sdir, 'store.json');
+
+  test('store.json 이 없으면 첫 실행 — 사본을 만들지 않는다', () => {
+    assert.deepEqual(readStoreFile(file), { state: 'missing' });
+    assert.deepEqual(readdirSync(sdir), []);
+  });
+
+  test('정상 파일은 그대로 읽는다', () => {
+    writeFileSync(file, JSON.stringify({ settings: { hotkey: 'F8' }, clips: [{ id: 'a' }], games: [] }));
+    const r = readStoreFile(file);
+    assert.equal(r.state, 'ok');
+    assert.equal(r.raw.settings.hotkey, 'F8');
+    assert.equal(r.raw.clips.length, 1);
+    assert.deepEqual(readdirSync(sdir), ['store.json']);
+  });
+
+  for (const [name, text] of [['잘린 파일', '{"settings": {"hotkey": "F8"}, "clips": [{"id"'], ['빈 파일', ''], ['모양이 다른 내용', 'null'], ['배열', '[]']]) {
+    test(`${name}: 못 읽음으로 알리고 원래 내용을 다른 이름으로 남긴다`, () => {
+      writeFileSync(file, text);
+      const r = readStoreFile(file, new Date(2026, 11, 13, 9, 5, 7));
+      assert.equal(r.state, 'broken');
+      assert.ok(r.reason);
+      assert.equal(path.basename(r.backup), 'store.broken-20261213-090507.json');
+      assert.equal(readFileSync(r.backup, 'utf8'), text);
+      assert.equal(existsSync(file), true);
+    });
+  }
+}

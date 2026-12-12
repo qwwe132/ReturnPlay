@@ -97,6 +97,13 @@ class MatchTracker:
         self.exit_run = 0
         self.recent.clear()
 
+    def shift(self, d: float) -> None:
+        """가진 시각을 d 만큼 옮긴다 (시각이 뒤로 갔을 때 — engine._keep_time_forward)."""
+        self.start_t = None if self.start_t is None else self.start_t + d
+        self.last_live = None if self.last_live is None else self.last_live + d
+        self.last_hud = None if self.last_hud is None else self.last_hud + d
+        self.recent = deque((t + d, live) for t, live in self.recent)
+
     def end_now(self, reason: str) -> list[MatchEvent]:
         """화면 밖 신호(게임 로그의 로비 복귀)로 열린 판을 닫는다. 열린 판이 없으면 빈 목록."""
         return [self._end(reason)] if self.in_match else []
