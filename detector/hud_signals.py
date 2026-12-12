@@ -33,6 +33,10 @@ CLOCK_STILL_MAX_PIXELS = 60
 # 대기로비에서 시작 위치로 옮길 때(본게임 시작 6초 전) 이런 프레임이 하나 끼면 시계가 움직인 것으로 보여 시작이 6초 일러졌다
 # (2026-12-12 14:55, fight_20261212_145605.mp4). 본게임에서 숫자가 바뀌면 새 글자가 옛 글자 밖으로 나와 여기 걸리지 않는다
 FADE_INSIDE = 0.95
+# 비교할 직전 글자가 시계다울 때만: 3초 안의 것이고 글자 픽셀이 시계만큼(실측 최대 약 480). 시계 칸이 통째로 하얘진 조각(1672)이
+# 기준으로 남으면 뒤의 정상 시계가 모두 그 안쪽이라 계속 건너뛰게 된다
+FADE_MAX_GAP_SEC = 3.0
+CLOCK_MAX_INK = 700
 # "나가기" 버튼: 결과 화면은 글자 위쪽이 y=968, 순위표는 987 → 둘 다 들어가게 넉넉히 (1080 기준)
 EXIT_ROI_1080 = (880, 930, 1040, 1040)
 EXIT_MIN_INK = 120  # 글자 픽셀이 이보다 적으면 버튼 없음
@@ -81,7 +85,9 @@ class ShapeChange:
         return None if first else first_t  # 처음 본 모양은 기준일 뿐 변화가 아님
 
 
-def _is_fading(m: np.ndarray, prev: np.ndarray) -> bool:
+def _is_fading(m: np.ndarray, prev: np.ndarray, gap: float) -> bool:
+    if gap > FADE_MAX_GAP_SEC or int(prev.sum()) > CLOCK_MAX_INK:
+        return False
     if int((m ^ prev).sum()) <= CLOCK_STILL_MAX_PIXELS:
         return False  # 그대로인 시계
     return int((m & prev).sum()) >= FADE_INSIDE * int(m.sum())
@@ -107,7 +113,7 @@ class ClockStill:
         m = ink_mask(crop)
         if m.sum() < MIN_INK:
             return None  # 페이드 등으로 잠깐 안 보임 — 기록은 유지
-        if self.hist and _is_fading(m, self.hist[-1][1]):
+        if self.hist and _is_fading(m, self.hist[-1][1], t - self.hist[-1][0]):
             return None  # 반쯤 어두워진 같은 시계 — 움직임으로 세지 않는다
         self.hist.append((t, m))
         while self.hist and self.hist[0][0] < t - self.still_sec:

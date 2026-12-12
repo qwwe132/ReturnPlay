@@ -278,6 +278,32 @@ class EngineTest(unittest.TestCase):
                 self.assertEqual([g.live_start for g in out], [1037.0])
                 self.assertEqual([(m.kind, m.t) for m in e.match_events], [("start", 1037.0)])
 
+    def test_clock_is_read_again_after_white_screen(self):
+        """시계 칸이 통째로 하얘졌다가(로딩 화면·번쩍임) 돌아오면 시계를 다시 읽는다: 본게임이면 판 시작, 대기로비면 로비"""
+        x0, y0, x1, y1 = CLOCK1080
+        white = frame(hud=False)
+        white[y0:y1, x0:x1] = 255
+        e = Engine(PROFILE)
+        run(e, [white] * 4 + [frame(clock=CLOCK(i)) for i in range(60)])
+        self.assertEqual([(m.kind, m.t) for m in e.match_events], [("start", 1002.0)])
+        e = Engine(PROFILE)
+        run(e, [white] * 4 + [frame(clock="00:00") for _ in range(60)])
+        self.assertTrue(all(s.lobby for s in e.samples if s.t >= 1002.0))
+        self.assertEqual(e.match_events, [])
+
+    def test_clock_stuck_inside_old_shape_recovers(self):
+        """직전 글자 안쪽에만 있는 모양이 3초 넘게 이어지면 흐려지는 중이 아니라 새 시계로 본다"""
+        from hud_signals import ClockStill
+        big = np.zeros((22, 76, 3), np.uint8)
+        big[4:18, 8:48] = 255  # 560픽셀 — 시계만큼의 양이지만 다른 무늬
+        small = np.zeros_like(big)
+        small[6:16, 12:40] = 255
+        cs = ClockStill()
+        cs.update(0.0, big)
+        got = [cs.update(0.5 * i, small) for i in range(1, 60)]
+        self.assertIsNone(got[0])
+        self.assertIs(got[-1], True)
+
     def test_live_start_when_fight_spans_lobby_end(self):
         """대기로비에서 시작해 본게임까지 이어진 싸움: 본게임 시작 시각은 교전 시작보다 뒤 (앱이 로비 부분만 자른다)"""
         e = Engine(PROFILE)
