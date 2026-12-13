@@ -187,6 +187,8 @@ let state: AppState;
 let selectedId: string | null = null;
 let selectedMatch: string | null = null;
 let selectedDay: string | null = null;
+/** 최신 날짜를 보던 중에 날짜가 바뀐 새 판이 시작됐는데, 클립을 보는 중이라 못 옮긴 날짜. 앱 창으로 돌아오면 그 날짜로 옮긴다 */
+let followDay: string | null = null;
 /** 사냥/불확실(0점) 클립·교전도 보여 줄지 (기본: 접음) */
 let showUncertain = localStorage.getItem('showUncertain') === '1';
 
@@ -450,6 +452,7 @@ function loadClip(clip: ClipView, seekTo?: number, play = true): void {
 }
 
 function selectMatch(key: string, opts: { autoload?: boolean } = {}): void {
+  followDay = null; // 사용자가 판을 직접 골랐으면 따라가지 않는다
   if (key !== selectedMatch) pickSel = null;
   selectedMatch = key;
   const m = currentMatch();
@@ -612,6 +615,7 @@ function renderDays(): void {
 
 /** 일자 카드 → 그 날 가장 최근 판을 영상 화면으로 */
 function openDay(d: string): void {
+  followDay = null;
   if (d !== selectedDay) matchPick = null;
   selectedDay = d;
   const list = matches.filter((m) => dayKey(m.startAt) === d);
@@ -2751,12 +2755,32 @@ api.onGames((g) => {
   const live = g.find((x) => x.endAt === null);
   // 새 판이 시작되면 그 판을 보여 줌. 단, 클립을 보고 있거나(멈춰 놓고 보는 중 포함) 지울 것을 고르는 중이면 그대로 둔다
   const busy = !el.video.paused || (watching && !!selectedClip()) || !!pickSel || !!matchPick;
-  if (live && live.id !== wasLive && !busy) {
-    selectedMatch = live.id;
-    selectedDay = dayKey(live.startAt); // 판 줄도 그 판의 날짜로
+  if (live && live.id !== wasLive) {
+    const day = dayKey(live.startAt);
+    if (!busy) {
+      followDay = null;
+      selectedMatch = live.id;
+      selectedDay = day; // 판 줄도 그 판의 날짜로
+    } else if (day !== selectedDay) {
+      // 날짜가 바뀌면 새 판이 지금 보는 날짜의 판 줄에 안 나타난다. 최신 날짜를 보던 중이었으면 돌아왔을 때 옮긴다
+      const prevLatest = matches.map((m) => dayKey(m.startAt)).sort().pop();
+      if (!prevLatest || selectedDay === prevLatest) followDay = day;
+    }
   }
   renderAll();
 });
+
+/** 앱 창으로 돌아왔을 때: 못 옮겼던 새 날짜의 가장 최근 판으로 (영상이 재생 중이거나 고르는·편집하는 중이면 다음 기회에) */
+function followNewDay(): void {
+  if (!followDay || document.hidden) return;
+  if (!el.video.paused || pickSel || matchPick || view === 'pick' || view === 'edit') return;
+  const list = matches.filter((m) => dayKey(m.startAt) === followDay);
+  const last = list[list.length - 1];
+  followDay = null;
+  if (last) selectMatch(last.key);
+}
+window.addEventListener('focus', followNewDay);
+document.addEventListener('visibilitychange', followNewDay);
 api.onPending((p) => state && renderPending(p));
 api.onNotice(toast);
 api.onClips((clips) => {
