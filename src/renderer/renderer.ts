@@ -2618,12 +2618,54 @@ $('barHintNo').addEventListener('click', () =>
 );
 
 // ---------- 새 버전 알림 ----------
+const updateModal = $('updateModal');
+let updateShown: UpdateNotice | null = null;
+/** 팝업을 이미 띄운 버전 (앱을 켠 동안 버전마다 한 번만) */
+let updatePopupVersion = '';
+
 function renderUpdate(u: UpdateNotice | null): void {
+  updateShown = u;
   $('updateBanner').hidden = !u;
   $('updateText').textContent = u ? `새 버전 ${u.version} 가 나왔어요` : '';
+  if (!u) updateModal.hidden = true;
+  else maybeShowUpdatePopup();
+}
+
+/** 새 버전 팝업. 다른 창(설정·동의·확인)이 떠 있으면 가리지 않고, 창에 다시 들어올 때 띄운다 */
+function maybeShowUpdatePopup(): void {
+  const u = updateShown;
+  if (!u || updatePopupVersion === u.version) return;
+  if (document.hidden || document.querySelector('.modal:not([hidden])')) return;
+  updatePopupVersion = u.version;
+  $('updateModalTitle').textContent = `새 버전 ${u.version} 가 나왔어요`;
+  updateModal.hidden = false;
+  $('updateModalGet').focus();
+}
+function closeUpdatePopup(): void {
+  updateModal.hidden = true;
 }
 $('updateGet').addEventListener('click', () => void guard(() => api.openUpdate()));
 $('updateLater').addEventListener('click', () => void guard(() => api.dismissUpdate()));
+$('updateModalGet').addEventListener('click', () => {
+  closeUpdatePopup();
+  void guard(() => api.openUpdate());
+});
+$('updateModalLater').addEventListener('click', closeUpdatePopup);
+$('updateModalSkip').addEventListener('click', () => {
+  closeUpdatePopup();
+  void guard(() => api.dismissUpdate());
+});
+updateModal.addEventListener('click', (e) => {
+  if (e.target === updateModal) closeUpdatePopup(); // 바깥 누르면 나중에
+});
+updateModal.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    closeUpdatePopup();
+  }
+});
+window.addEventListener('focus', maybeShowUpdatePopup);
+document.addEventListener('visibilitychange', maybeShowUpdatePopup);
 api.onUpdate(renderUpdate);
 
 // 설정 → 앱 정보
