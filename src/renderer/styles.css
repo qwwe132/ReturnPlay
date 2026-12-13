@@ -288,6 +288,7 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 /* 작은 확인 창 (종료 확인 등) — 가운데 */
 .modal.confirm { align-items: center; justify-content: center; z-index: 40; }
 .confirm-box { flex: 0 0 auto; width: 360px; max-width: 100%; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+.confirm-box.wide { width: 460px; }
 .confirm-body { padding: 20px 20px 6px; display: flex; flex-direction: column; gap: 8px; }
 .confirm-body b { font-size: 15px; }
 .confirm-body p { margin: 0; font-size: 13px; }

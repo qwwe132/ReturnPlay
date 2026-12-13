@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage,
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppLink, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type RecordCheckResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
@@ -419,6 +420,30 @@ function notifySession(list: Clip[], g?: GameRecord): void {
   lastNotification = n; // 가비지 컬렉션되면 클릭 이벤트가 사라짐
 }
 let lastNotification: Notification | null = null;
+
+/** 윈도우 10 은 창 캡처(WGC)로 찍히는 창에 노란 테두리를 그리고 끌 수 없다 (윈도우 11 = 빌드 22000 부터는 안 그림). 개발판은 CLIP_ASSIST_FAKE_WIN10=1 로 흉내 */
+function windowCaptureHasBorder(): boolean {
+  if (!app.isPackaged && process.env.CLIP_ASSIST_FAKE_WIN10 === '1') return true;
+  const build = Number(os.release().split('.')[2]);
+  return Number.isFinite(build) && build < 22000;
+}
+
+/**
+ * 자동이 창 캡처로 내려갔을 때 (OBS 가 게임 캡처 중·게임 캡처 실패) 윈도우 10 이면 한 번 묻는다:
+ * 노란 테두리를 두고 창 캡처로 찍을지, 모니터 캡처로 바꿀지. 답은 앱 화면의 알림창에서 고르고 설정에 남는다
+ */
+function askAboutBorder(): void {
+  const s = store.settings;
+  if (s.captureMode !== 'auto' || s.autoSkipWindow || s.borderAskDone || s.borderAskAt || recorder.captureOverride) return;
+  if (!windowCaptureHasBorder()) return;
+  store.updateSettings({ borderAskAt: Date.now() });
+  send(Events.settings, store.settings);
+  if (win?.isVisible() || !Notification.isSupported()) return;
+  const n = new Notification({ title: '게임 창에 노란 테두리가 보이나요?', body: '윈도우가 화면을 찍는 중이라고 표시하는 것입니다. 눌러서 ReturnPlay 를 열면 없애는 방법을 고를 수 있어요.', icon: iconPath('icon.png') });
+  n.on('click', showWindow);
+  if (!TEST_HIDDEN) n.show();
+  lastNotification = n;
+}
 
 /** 게임이 관리자 권한이라 녹화가 안 될 때 (내장 녹화가 판 하나에 한 번 알림) — 앱 안 알림 + 윈도우 알림 */
 function notifyAdminNeeded(what: string): void {
@@ -1126,6 +1151,7 @@ function applySettings(patch: Partial<Settings>): void {
   }
   if (
     s.captureMode !== prev.captureMode ||
+    s.autoSkipWindow !== prev.autoSkipWindow ||
     s.recordMic !== prev.recordMic ||
     s.micMono !== prev.micMono ||
     s.micDevice !== prev.micDevice ||
@@ -1408,7 +1434,7 @@ function sanitizeBarColors(v: unknown): Settings['barCustomColors'] {
 }
 
 /** 화면(설정 창)이 바꿀 수 있는 켜고 끄는 설정. 여기와 아래 sanitize 에 없는 키는 받지 않는다 */
-const BOOL_SETTINGS = ['recorderAdmin', 'recordGame', 'recordOther', 'recordMic', 'micMono', 'autoStartBuffer', 'detectEnabled', 'saveUncertain', 'savePractice', 'launchAtLogin', 'autoGame', 'checkUpdates', 'notifyMatchEnd', 'barHintDismissed'] as const;
+const BOOL_SETTINGS = ['recorderAdmin', 'recordGame', 'recordOther', 'recordMic', 'micMono', 'autoStartBuffer', 'detectEnabled', 'saveUncertain', 'savePractice', 'launchAtLogin', 'autoGame', 'checkUpdates', 'notifyMatchEnd', 'barHintDismissed', 'autoSkipWindow', 'borderAskDone'] as const;
 /** 개발용 설정 — 개발판에서만 받는다 (pythonPath 는 그 경로의 프로그램을 실행한다) */
 const DEV_BOOL_SETTINGS = ['keepSourceReplay', 'detectLog', 'stopBufferOnGameExit'] as const;
 
@@ -1472,6 +1498,9 @@ app.whenReady().then(() => {
     taskRecordFile: taskRecordFile(),
   });
   recorder.on('notice', (n) => send(Events.notice, n));
+  recorder.on('capture-changed', (active: string) => {
+    if (active === 'window') askAboutBorder();
+  });
   recorder.on('admin-needed', (what: string) => {
     notifyAdminNeeded(what);
     reportProblem(`관리자 권한 녹화 필요: ${what}`, { source: 'recorder', level: 'warning', extra: { captureMode: store.settings.captureMode, helperLog: helperLogTail() } });

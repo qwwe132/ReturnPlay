@@ -16,6 +16,7 @@ const REMOVED_SETTINGS = ['recorder', 'obsUrl', 'obsPassword', 'obsPath', 'recor
 function defaultSettings(): Settings {
   return {
     captureMode: 'auto',
+    autoSkipWindow: false,
     recorderAdmin: false,
     videoBitrateKbps: 20000,
     recordMic: true,

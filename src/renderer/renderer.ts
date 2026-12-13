@@ -47,6 +47,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 const el = {
   setCapture: $<HTMLSelectElement>('setCapture'),
+  setSkipWindow: $<HTMLInputElement>('setSkipWindow'),
   setRecAdmin: $<HTMLInputElement>('setRecAdmin'),
   setBitrate: $<HTMLInputElement>('setBitrate'),
   setRecRes: $<HTMLSelectElement>('setRecRes'),
@@ -1310,6 +1311,7 @@ for (const [range, on] of volRows) {
 function renderSettings(): void {
   const s = state.settings;
   el.setCapture.value = s.captureMode;
+  el.setSkipWindow.checked = s.autoSkipWindow;
   el.setRecAdmin.checked = s.recorderAdmin;
   el.setBitrate.value = String(s.videoBitrateKbps);
   el.setRecMic.checked = s.recordMic;
@@ -1359,6 +1361,7 @@ function renderSettings(): void {
   el.setBarColors.value = s.barColors;
   renderBarColors();
   renderBarHint();
+  maybeShowBorderAsk();
   el.setNotifyMatch.checked = s.notifyMatchEnd;
   $('telemetryRow').hidden = !state.telemetry.available;
   $('feedbackRow').hidden = !state.telemetry.feedback;
@@ -1769,6 +1772,7 @@ el.btnSaveSettings.addEventListener('click', () =>
     if (!confirmStorageCleanup()) return;
     state = await api.updateSettings({
       captureMode: el.setCapture.value as CaptureMode,
+      autoSkipWindow: el.setSkipWindow.checked,
       recorderAdmin: el.setRecAdmin.checked,
       videoBitrateKbps: Number(el.setBitrate.value),
       recordMic: el.setRecMic.checked,
@@ -2601,6 +2605,33 @@ function readBarCustom(): Partial<Record<BarColorKey, Rgb>> {
   return out;
 }
 el.setBarColors.addEventListener('change', renderBarColors);
+
+// ---------- 노란 테두리 알림창 (윈도우 10 에서 자동이 창 캡처로 내려갔을 때 한 번, 메인이 borderAskAt 을 찍음) ----------
+const borderModal = $('borderModal');
+/** 답을 기다리는 중. 다른 창(설정·동의·확인)이 떠 있으면 가리지 않고, 앱 창으로 돌아올 때 띄운다 */
+function maybeShowBorderAsk(): void {
+  const s = state?.settings;
+  const want = !!s && s.captureMode === 'auto' && !!s.borderAskAt && !s.borderAskDone && !s.autoSkipWindow;
+  if (!want) {
+    borderModal.hidden = true;
+    return;
+  }
+  if (!borderModal.hidden || document.hidden || document.querySelector('.modal:not([hidden])')) return;
+  borderModal.hidden = false;
+  $('borderMonitor').focus();
+}
+function answerBorderAsk(monitor: boolean): void {
+  borderModal.hidden = true;
+  void guard(async () => {
+    state = await api.updateSettings(monitor ? { autoSkipWindow: true, borderAskDone: true } : { borderAskDone: true });
+    renderSettings();
+    if (monitor) toast({ level: 'info', message: '다음에 게임을 켤 때부터 창 캡처 대신 모니터 캡처로 찍습니다 (설정 → 녹화에서 되돌릴 수 있어요)' });
+  });
+}
+$('borderMonitor').addEventListener('click', () => answerBorderAsk(true));
+$('borderKeep').addEventListener('click', () => answerBorderAsk(false));
+window.addEventListener('focus', maybeShowBorderAsk);
+document.addEventListener('visibilitychange', maybeShowBorderAsk);
 
 /** 색약 설정 안내 배너: 설정은 기본값인데 감지기가 색약 프리셋 체력바를 자주 봤을 때 */
 function renderBarHint(): void {
