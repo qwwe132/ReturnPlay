@@ -108,7 +108,8 @@ npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 
 npm run test:clipstart  # 교전 클립 시작점: 본게임 시작보다 앞으로 가지 않음 (clipWindow.ts·clipManager.ts, 만든 영상을 실제로 자름)
 npm run test:portrait   # 판 카드 실험체 얼굴 자르기 (portrait.ts)
 npm run test:processwatch  # 게임 감시: tasklist 출력 읽기와 PID 로 살아 있는지 확인 (processWatch.ts)
-npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 (updateCheck.ts). 개발판에서 배너를 보려면 CLIP_ASSIST_FAKE_VERSION=0.3.0 으로 실행 (공개 릴리스가 없으면 CLIP_ASSIST_RELEASES_URL 로 가짜 목록 주소를 줌, 둘 다 개발판에서만)
+npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 (updateCheck.ts). 개발판에서 팝업·배너를 보려면 CLIP_ASSIST_FAKE_VERSION=0.3.0 으로 실행 (공개 릴리스가 없으면 CLIP_ASSIST_RELEASES_URL 로 가짜 목록 주소를 줌, 둘 다 개발판에서만)
+                        # 윈도우 10 노란 테두리 알림창은 개발판에서 CLIP_ASSIST_FAKE_WIN10=1 로 실행하고 자동이 창 캡처로 내려가면 뜸 (윈도우 11 에서는 원래 안 뜸)
 npm run test:e2e        # 가짜 녹화 프로그램 + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
 node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 release\win-unpacked 설치본(묶인 detector.exe)으로 검사
 ```
