@@ -23,7 +23,7 @@ import { buildFeedbackReport } from './feedbackReport';
 import { characterFor, GameLogTail, inPracticeAt, lobbyReturnAfter, readGameLog, type LogEvent } from './gameLog';
 import { makePortrait, portraitCandidates } from './portrait';
 import { characterName, countsFromEngagements, gameTitle } from '../shared/characters';
-import { feedbackUrl, flushTelemetry, initTelemetry, reportMatchMetrics, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
+import { feedbackUrl, flushTelemetry, initTelemetry, reportError, reportMatchMetrics, reportProblem, reportRendererError, sendPreviousSession, telemetryAvailable } from './telemetry';
 import { buildMatchMetrics, metricsSummary, sampleRateFor, type DetectorMatchKA } from './matchMetrics';
 import { trayState, type TrayLevel } from './trayState';
 import { checkForUpdate, compareVersions, isReleasePage, parseVersion, RELEASE_PAGE_PREFIX, type UpdateInfo } from './updateCheck';
@@ -1019,6 +1019,31 @@ function warnLowSpace(): void {
 }
 let lowSpaceNotification: Notification | null = null;
 
+/**
+ * 설정·클립 목록 파일(store.json) 저장 실패 — 주로 앱 데이터가 있는 드라이브가 가득 찬 경우.
+ * 저장 폴더와 다른 드라이브일 수 있어 warnLowSpace 로는 안 잡힌다. 실패가 시작될 때와 풀릴 때 한 번씩만 알린다
+ */
+function onStoreSaveState(err: NodeJS.ErrnoException | null): void {
+  if (!err) {
+    send(Events.notice, { level: 'info', message: '설정·클립 목록을 다시 저장했습니다.' });
+    return;
+  }
+  const drive = path.parse(app.getPath('userData')).root;
+  const full = err.code === 'ENOSPC';
+  // 디스크가 가득 찬 것은 사용자 PC 사정이라 오류로 보내지 않는다. 그 밖의 실패(권한·잠김)는 원인을 알아야 한다
+  if (!full) reportError(err, { source: 'store-save' });
+  const message = full
+    ? `${drive} 드라이브에 빈 공간이 없어 설정·클립 목록을 저장하지 못했습니다. 공간을 비우면 자동으로 다시 저장합니다. 그 전에 앱을 끄면 방금 판·클립이 목록에서 빠질 수 있습니다 (영상 파일은 남습니다).`
+    : `설정·클립 목록을 저장하지 못했습니다 (${err.code ?? err.message}). 자동으로 다시 시도합니다. 그 전에 앱을 끄면 방금 판·클립이 목록에서 빠질 수 있습니다 (영상 파일은 남습니다).`;
+  send(Events.notice, { level: 'error', message });
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: full ? '저장 공간이 없습니다' : '설정 저장 실패', body: message, icon: iconPath('icon.png') });
+  n.on('click', showWindow);
+  if (!TEST_HIDDEN) n.show();
+  storeSaveNotification = n;
+}
+let storeSaveNotification: Notification | null = null;
+
 // ---------- 새 버전 알림 (자동 업데이트 아님: 알려 주고 릴리스 페이지만 엶, docs/decisions.md 2026-12-11) ----------
 const UPDATE_FIRST_CHECK_MS = 30_000;
 const UPDATE_INTERVAL_MS = 6 * 3600_000;
@@ -1486,6 +1511,7 @@ app.whenReady().then(() => {
   if (REMOVE_TASK) return;
   app.setAppUserModelId(APP_ID);
   store = new Store();
+  store.onSaveState = onStoreSaveState;
   // 동의 여부를 이제 알 수 있으므로, 지난 실행이 남긴 세션(강제 종료·Windows 종료)을 보냄
   sendPreviousSession();
   // 원본 리플레이 유지는 개발용(화면에서 숨김) — 설치본에서 켜져 있으면 보이지 않는 곳에 원본이 쌓이므로 끈다
@@ -1651,6 +1677,8 @@ app.on('before-quit', (e) => {
 });
 
 app.on('will-quit', () => {
+  // 저장이 밀려 있으면 끄기 전에 한 번 더 써 본다
+  store?.flush();
   globalShortcut.unregisterAll();
   auto?.dispose();
   void recorder?.disconnect().catch(() => undefined);

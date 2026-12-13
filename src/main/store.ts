@@ -102,14 +102,49 @@ export function readStoreFile(file: string, now = new Date()): StoreFile {
   return { state: 'broken', reason, backup };
 }
 
+/**
+ * store.json 쓰기. 임시 파일에 디스크까지 쓴 뒤에 이름을 바꾼다 — 안 그러면 저장 직후 전원이 꺼졌을 때 빈 store.json 이 남을 수 있다.
+ * 실패하면(디스크 가득 참 등) 쓰다 만 임시 파일을 지우고 던진다. 원래 store.json 은 그대로 남는다
+ */
+export function writeStoreFile(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try {
+      fs.writeFileSync(fd, text, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // 못 지워도 다음 저장이 덮어쓴다
+    }
+    throw e;
+  }
+}
+
+/** 저장에 실패한 뒤 다시 해 보는 간격 */
+const SAVE_RETRY_MS = 15_000;
+
 /** userData/store.json 에 설정과 클립 목록을 보관하는 단순 JSON 저장소 */
 export class Store {
-  private readonly file = path.join(app.getPath('userData'), 'store.json');
+  private readonly file: string;
   private data: StoreData;
+  /** 마지막 저장이 실패했으면 그 오류 — 내용은 메모리에 있고 다음 저장·재시도 때 다시 쓴다 */
+  private saveError: NodeJS.ErrnoException | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  /** 저장 실패가 시작될 때(성공하다 처음 실패) 한 번, 다시 저장되면 null 로 한 번 부른다 */
+  onSaveState: ((err: NodeJS.ErrnoException | null) => void) | null = null;
   /** store.json 이 있는데 읽지 못해 기본값으로 시작했으면 그 사정 (화면에 알린다) */
   readonly loadProblem: { reason: string; backup: string | null } | null = null;
 
-  constructor() {
+  constructor(file = path.join(app.getPath('userData'), 'store.json')) {
+    this.file = file;
     this.data = { settings: defaultSettings(), clips: [], games: [] };
     const loaded = readStoreFile(this.file);
     if (loaded.state === 'broken') {
@@ -241,17 +276,39 @@ export class Store {
     return removed;
   }
 
+  /** 저장이 밀려 있는지 (디스크 가득 참 등으로 마지막 저장이 실패한 상태) */
+  get savePending(): boolean {
+    return this.saveError !== null;
+  }
+
+  /** 밀린 저장을 지금 다시 해 본다 (앱을 끌 때). 됐으면 true */
+  flush(): boolean {
+    if (this.saveError) this.save();
+    return !this.saveError;
+  }
+
+  /**
+   * 파일로 쓴다. 실패해도 던지지 않는다 — 판 끝 처리·클립 저장 같은 부르는 쪽 흐름이 중간에 끊기면 안 된다.
+   * 바뀐 내용은 메모리에 남아 있고, 공간이 생기면 재시도가 통째로 다시 쓴다
+   */
   private save(): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    // 디스크까지 쓴 뒤에 이름을 바꾼다 — 안 그러면 저장 직후 전원이 꺼졌을 때 빈 store.json 이 남을 수 있다
-    const fd = fs.openSync(tmp, 'w');
     try {
-      fs.writeFileSync(fd, JSON.stringify(this.data, null, 2), 'utf8');
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
+      writeStoreFile(this.file, JSON.stringify(this.data, null, 2));
+    } catch (e) {
+      const first = !this.saveError;
+      this.saveError = e as NodeJS.ErrnoException;
+      console.error('[store] 저장 실패', this.saveError.message);
+      if (!this.retryTimer) {
+        this.retryTimer = setInterval(() => this.save(), SAVE_RETRY_MS);
+        this.retryTimer.unref();
+      }
+      if (first) this.onSaveState?.(this.saveError);
+      return;
     }
-    fs.renameSync(tmp, this.file);
+    if (!this.saveError) return;
+    this.saveError = null;
+    if (this.retryTimer) clearInterval(this.retryTimer);
+    this.retryTimer = null;
+    this.onSaveState?.(null);
   }
 }
