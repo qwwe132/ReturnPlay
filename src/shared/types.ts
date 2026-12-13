@@ -55,6 +55,12 @@ export interface MicDevice {
 
 export interface Settings {
   captureMode: CaptureMode;
+  /** 자동일 때 창 캡처를 건너뛰고 모니터 캡처로 (윈도우 10 은 창 캡처 때 게임 창에 노란 테두리가 생김). 기본 끔 — 모니터 캡처는 다른 창도 찍힌다 */
+  autoSkipWindow: boolean;
+  /** 윈도우 10 에서 자동이 창 캡처로 내려간 때 (노란 테두리 알림창을 띄움, 메인만 정함) */
+  borderAskAt?: number;
+  /** 노란 테두리 알림창에 답함 — 다시 안 띄움 */
+  borderAskDone?: boolean;
   /** 내장 녹화 프로그램을 관리자 권한으로 실행 (관리자 권한으로 도는 게임을 캡처하려면 필요, 작업 스케줄러 사용).
    *  기본 끔 — 게임이 관리자 권한이라 녹화가 안 되면 앱이 안내한다 */
   recorderAdmin: boolean;

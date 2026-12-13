@@ -97,6 +97,7 @@ void RecorderConfig::load(obs_data_t *d)
 	};
 	str("game_exe", game_exe);
 	str("capture", capture);
+	flag("skip_window", skip_window);
 	num("hook_timeout_sec", hook_timeout_sec);
 	num("black_timeout_sec", black_timeout_sec);
 	flag("require_foreground", require_foreground);
@@ -129,6 +130,7 @@ void RecorderConfig::save(obs_data_t *d) const
 {
 	obs_data_set_string(d, "game_exe", game_exe.c_str());
 	obs_data_set_string(d, "capture", capture.c_str());
+	obs_data_set_bool(d, "skip_window", skip_window);
 	obs_data_set_int(d, "hook_timeout_sec", hook_timeout_sec);
 	obs_data_set_int(d, "black_timeout_sec", black_timeout_sec);
 	obs_data_set_bool(d, "require_foreground", require_foreground);
@@ -485,6 +487,11 @@ static std::string resolve_mic(const std::string &setting, std::string &name)
 // 그 이유가 없어지면 게임 캡처로 돌아온다 (Recorder::game_blocked). 후킹 실패·검은 화면으로 넘어간 건 돌아오지 않는다.
 static const char *const kAutoCaptureChain[] = {"game", "window", "monitor"};
 static const size_t kAutoCaptureCount = sizeof(kAutoCaptureChain) / sizeof(kAutoCaptureChain[0]);
+// 게임 캡처를 양보할 때 갈 자리: 보통 창 캡처(1), 창 캡처를 건너뛰는 설정이면 모니터 캡처(2)
+static size_t yield_pos(const RecorderConfig &cfg)
+{
+	return cfg.skip_window ? 2 : 1;
+}
 
 // 이 밝기(0~255) 이하 화소만 있으면 검은 화면으로 본다 (압축·감마 오차 여유)
 static const int kBlackThreshold = 12;
@@ -755,8 +762,8 @@ bool Recorder::build_sources(std::string &err)
 		HWND hwnd = find_window_by_exe(cfg_.game_exe);
 		std::string why;
 		if (game_blocked(hwnd && window_process_elevated(hwnd), why)) {
-			chain_pos_ = 1;
-			first = kAutoCaptureChain[1];
+			chain_pos_ = yield_pos(cfg_);
+			first = kAutoCaptureChain[chain_pos_];
 			first_reason = "자동 — 게임 캡처 못 씀: " + why;
 			game_yielded_ = true;
 		}
@@ -1435,8 +1442,8 @@ void Recorder::tick()
 			last_block_why_ = why;
 		}
 		if (capture_active_ == "game" && blocked) {
-			if (set_capture(kAutoCaptureChain[1], "게임 캡처 양보 — " + why)) {
-				chain_pos_ = 1;
+			if (set_capture(kAutoCaptureChain[yield_pos(cfg_)], "게임 캡처 양보 — " + why)) {
+				chain_pos_ = yield_pos(cfg_);
 				game_yielded_ = true;
 			}
 			return;
@@ -1471,6 +1478,8 @@ void Recorder::tick()
 		game_failed_ = true; // 후킹 실패·검은 화면으로 떠난 게임 캡처에는 돌아오지 않는다
 	while (chain_pos_ + 1 < kAutoCaptureCount) {
 		chain_pos_++;
+		if (cfg_.skip_window && strcmp(kAutoCaptureChain[chain_pos_], "window") == 0)
+			continue;
 		if (set_capture(kAutoCaptureChain[chain_pos_], reason))
 			return;
 	}

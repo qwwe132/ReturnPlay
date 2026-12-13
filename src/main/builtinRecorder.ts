@@ -217,6 +217,7 @@ export class BuiltinRecorder extends EventEmitter {
     return {
       game_exe: parseNames(s.gameProcess)[0] ?? 'EternalReturn.exe',
       capture: this.captureOverride ?? s.captureMode,
+      skip_window: s.autoSkipWindow,
       output_dir: this.opts.rawDir(),
       extension: 'mp4',
       // 클립은 버퍼 끝부분을 잘라 쓰므로 최대 클립 길이보다 넉넉하게
@@ -381,6 +382,7 @@ export class BuiltinRecorder extends EventEmitter {
           capture: { active, reason: String(msg.reason ?? ''), hooked: false, gameWindow: prev?.gameWindow ?? false, black: false },
         });
         // 자동 전환만 알린다 (설정에서 고른 것은 사용자가 이미 앎)
+        this.emit('capture-changed', active);
         if (prev?.active && prev.active !== active && this.opts.settings().captureMode === 'auto' && this.status.bufferActive) this.notice('info', `화면 캡처를 ${label}(으)로 바꿨습니다 — ${String(msg.reason ?? '')}`);
         break;
       }

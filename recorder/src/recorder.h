@@ -35,6 +35,8 @@ struct RecorderConfig {
 	std::string game_exe = "EternalReturn.exe";
 	// 기본 캡처 방식. auto 는 게임 → 창 → 모니터 (recorder.cpp 의 kAutoCaptureChain)
 	std::string capture = "auto"; // auto | game | window | monitor
+	// auto 에서 창 캡처를 건너뛴다 (게임 → 모니터). 윈도우 10 은 창 캡처(WGC) 때 게임 창에 노란 테두리가 생겨서, 사용자가 고르면 켠다
+	bool skip_window = false;
 	int hook_timeout_sec = 20;  // auto: 게임 창이 앞에 있는데 이 시간 동안 후킹이 안 되면 다음 방식으로
 	int black_timeout_sec = 10; // auto: 게임 창이 앞에 있는데 이 시간 동안 화면이 검으면 다음 방식으로
 	bool require_foreground = true; // 시험용: false 면 게임 창이 뒤에 있어도 판단
