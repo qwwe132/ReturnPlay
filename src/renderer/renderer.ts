@@ -188,8 +188,10 @@ let state: AppState;
 let selectedId: string | null = null;
 let selectedMatch: string | null = null;
 let selectedDay: string | null = null;
-/** 최신 날짜를 보던 중에 날짜가 바뀐 새 판이 시작됐는데, 클립을 보는 중이라 못 옮긴 날짜. 앱 창으로 돌아오면 그 날짜로 옮긴다 */
+/** 최신 날짜를 보던 중에 더 새 날짜의 판·클립이 생겼는데 아직 못 옮긴 날짜. 옮겨도 될 때(followNewDay) 그 날짜로 옮긴다 */
 let followDay: string | null = null;
+/** 사용자가 최신이 아닌 날짜를 직접 골라 보고 있는지 — 그러면 새 날짜를 따라가지 않는다 */
+let pinnedOldDay = false;
 /** 사냥/불확실(0점) 클립·교전도 보여 줄지 (기본: 접음) */
 let showUncertain = localStorage.getItem('showUncertain') === '1';
 
@@ -453,11 +455,12 @@ function loadClip(clip: ClipView, seekTo?: number, play = true): void {
 }
 
 function selectMatch(key: string, opts: { autoload?: boolean } = {}): void {
-  followDay = null; // 사용자가 판을 직접 골랐으면 따라가지 않는다
+  followDay = null;
   if (key !== selectedMatch) pickSel = null;
   selectedMatch = key;
   const m = currentMatch();
   if (m) selectedDay = dayKey(m.startAt);
+  pinnedOldDay = selectedDay !== latestDay(); // 예전 날짜의 판을 골랐으면 새 날짜를 따라가지 않는다
   if (m && opts.autoload !== false && !shownClips(m).some((c) => c.id === selectedId)) {
     const engs = shownEngs(m);
     const first = engs[0]?.clip ?? shownClips(m)[0];
@@ -617,6 +620,7 @@ function renderDays(): void {
 /** 일자 카드 → 그 날 가장 최근 판을 영상 화면으로 */
 function openDay(d: string): void {
   followDay = null;
+  pinnedOldDay = d !== latestDay();
   if (d !== selectedDay) matchPick = null;
   selectedDay = d;
   const list = matches.filter((m) => dayKey(m.startAt) === d);
@@ -2779,6 +2783,9 @@ api.onSettings((s) => {
   state.settings = s;
   renderSettings();
 });
+/** 판 줄에 있는 가장 최근 날짜 */
+const latestDay = (): string | null => matches.map((m) => dayKey(m.startAt)).sort().pop() ?? null;
+
 api.onGames((g) => {
   if (!state) return;
   const wasLive = state.games.find((x) => x.endAt === null)?.id;
@@ -2787,31 +2794,45 @@ api.onGames((g) => {
   // 새 판이 시작되면 그 판을 보여 줌. 단, 클립을 보고 있거나(멈춰 놓고 보는 중 포함) 지울 것을 고르는 중이면 그대로 둔다
   const busy = !el.video.paused || (watching && !!selectedClip()) || !!pickSel || !!matchPick;
   if (live && live.id !== wasLive) {
-    const day = dayKey(live.startAt);
     if (!busy) {
       followDay = null;
+      pinnedOldDay = false;
       selectedMatch = live.id;
-      selectedDay = day; // 판 줄도 그 판의 날짜로
-    } else if (day !== selectedDay) {
-      // 날짜가 바뀌면 새 판이 지금 보는 날짜의 판 줄에 안 나타난다. 최신 날짜를 보던 중이었으면 돌아왔을 때 옮긴다
-      const prevLatest = matches.map((m) => dayKey(m.startAt)).sort().pop();
-      if (!prevLatest || selectedDay === prevLatest) followDay = day;
+      selectedDay = dayKey(live.startAt); // 판 줄도 그 판의 날짜로
     }
   }
   renderAll();
+  noteNewDay();
 });
 
-/** 앱 창으로 돌아왔을 때: 못 옮겼던 새 날짜의 가장 최근 판으로 (영상이 재생 중이거나 고르는·편집하는 중이면 다음 기회에) */
+/**
+ * 판·클립 목록이 바뀐 뒤: 보는 날짜가 가장 최근 날짜가 아니면 그 날짜로 옮길 것을 적어 두고, 될 때 옮긴다.
+ * 날짜가 바뀌면 새 판이 지금 보는 날짜의 판 줄에 안 나타나서, 클립이 저장되지 않은 것처럼 보인다.
+ * 사용자가 예전 날짜를 직접 골라 보고 있으면(pinnedOldDay) 따라가지 않는다.
+ */
+function noteNewDay(): void {
+  const now = latestDay();
+  followDay = now && !pinnedOldDay && selectedDay !== now ? now : null;
+  followNewDay();
+}
+
+/**
+ * 못 옮겼던 새 날짜의 가장 최근 판으로 옮긴다. 영상이 재생 중이거나 고르는·편집하는 중이면 다음 기회에.
+ * 멈춰 둔 클립은 앱 창을 앞에 두고 있을 때만 "보는 중"으로 친다 — 게임 중(앱이 뒤에 있거나 숨어 있음)이면 옮긴다.
+ */
 function followNewDay(): void {
-  if (!followDay || document.hidden) return;
+  if (!followDay) return;
   if (!el.video.paused || pickSel || matchPick || view === 'pick' || view === 'edit') return;
+  if (watching && selectedClip() && document.hasFocus()) return;
   const list = matches.filter((m) => dayKey(m.startAt) === followDay);
   const last = list[list.length - 1];
   followDay = null;
   if (last) selectMatch(last.key);
 }
 window.addEventListener('focus', followNewDay);
+window.addEventListener('blur', followNewDay);
 document.addEventListener('visibilitychange', followNewDay);
+el.video.addEventListener('ended', followNewDay);
 api.onPending((p) => state && renderPending(p));
 api.onNotice(toast);
 api.onClips((clips) => {
@@ -2820,6 +2841,7 @@ api.onClips((clips) => {
   if (selectedId && !clips.some((c) => c.id === selectedId)) unloadClip();
   editView.sync(clips);
   renderAll();
+  noteNewDay();
 });
 // 새 클립 알림(onClipAdded)은 쓰지 않는다: 바로 뒤에 오는 전체 목록(onClips)으로 판 줄·타임라인이 갱신된다.
 // 보던 영상은 바꾸지 않는다 (예전 처리기는 목록보다 먼저 와서 새 클립을 찾지 못했고, 판 묶기만 두 번 더 했다)
