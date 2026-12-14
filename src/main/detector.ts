@@ -16,7 +16,7 @@ import { DETECT_CAPTURE, detectCaptureSize, detectorConfig } from './rois';
 interface Options {
   appRoot: string;
   dataDir: string;
-  settings: () => Pick<Settings, 'detectEnabled' | 'detectFps' | 'pythonPath' | 'detectLog' | 'barColors' | 'barCustomColors'>;
+  settings: () => Pick<Settings, 'detectEnabled' | 'detectFps' | 'pythonPath' | 'detectLog' | 'barColors' | 'barCustomColors' | 'saveSpectate'>;
 }
 
 /** 감지기에 보내는 "게임 체력바 색" (detector/main.py bar_palette) */
@@ -351,6 +351,7 @@ export class Detector extends EventEmitter {
           collect: true,
           log: this.opts.settings().detectLog,
           barColors: barColorsMessage(this.opts.settings()),
+          spectate: this.opts.settings().saveSpectate,
         },
         'configured',
       );

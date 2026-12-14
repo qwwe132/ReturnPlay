@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from enemy_bars import PALETTE, PRESETS, cb_ally_like, enemy_teams, palette_for, read_bars  # noqa: E402
 from engine import Engine  # noqa: E402
-from test_engine import PROFILE, frame, run  # noqa: E402
+from test_engine import BAR_GREEN, PROFILE, R1080, draw_digits, fill, frame, run  # noqa: E402
 
 
 def draw_bar(img, x, y, color, box=(22, 25), level="12", hp=0.7):
@@ -281,6 +281,114 @@ class EngineEnemyTest(unittest.TestCase):
         """팀원 링만 빨갛고 적이 안 보이면(멀리서 싸움·팀원 사냥) 구간을 만들지 않는다"""
         e = Engine(PROFILE)
         frames = [frame() for _ in range(20)] + [frame(mate_fight=True) for _ in range(6)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(out, [])
+
+
+def spectate_frame(clock, *, fight=False, enemy=False):
+    """완전 사망 관전 화면: 아래쪽 HUD(초상화·배지)는 없고 위쪽 시계와 미니맵 옆 팀원 칸만 있다"""
+    img = frame(hud=False)
+    draw_digits(img, R1080, "clock", clock, 0.75, thick=2)
+    fill(img, R1080, "team_bar1", BAR_GREEN)
+    fill(img, R1080, "team_bar2", BAR_GREEN)
+    if fight:
+        fill(img, R1080, "team_ring1", (220, 30, 30))
+    if enemy:
+        draw_bar(img, 1100, 500, PALETTE["t5"])
+    return img
+
+
+class WatchWhileDeadTest(unittest.TestCase):
+    """죽어 있는 동안의 팀원 교전 (2026-12-14): 내 체력바가 없어도 팀원 전투 링 + 적이면 교전"""
+
+    @staticmethod
+    def clock(i):
+        return f"{5 - i // 120:02d}:{59 - (i // 2) % 60:02d}"
+
+    def revive_frames(self):
+        frames = [frame() for _ in range(40)]
+        frames += [with_enemy(frame(dead=True, mate_fight=True), me=False) for _ in range(8)]  # 부활 대기 중 팀원 교전
+        frames += [frame(dead=True) for _ in range(12)] + [frame() for _ in range(40)]
+        return frames
+
+    def test_teammate_fight_while_waiting_revive(self):
+        e = Engine(PROFILE)
+        out, _ = run(e, self.revive_frames())
+        self.assertEqual(len(out), 1)
+        self.assertIn("spectate", out[0].signals)
+        self.assertIn("enemy_visible", out[0].signals)
+        self.assertEqual(out[0].score, 0.9)  # 사망 구간과 겹쳐 사망 점수
+        self.assertAlmostEqual(out[0].start, 1020.0, delta=0.01)
+        self.assertAlmostEqual(out[0].badge_end, 1023.5, delta=0.01)
+
+    def test_setting_off_keeps_old_behavior(self):
+        e = Engine(PROFILE)
+        e.spectate = False
+        out, _ = run(e, self.revive_frames())
+        self.assertEqual(out, [])
+
+    def test_my_fight_continues_after_my_death(self):
+        """내가 싸우다 죽고 팀원이 이어 싸움 → 한 구간으로 이어지고 끝은 팀원 교전이 끝난 때"""
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)] + [with_enemy(frame(combat=True)) for _ in range(6)]
+        frames += [with_enemy(frame(dead=True, mate_fight=True), me=False) for _ in range(10)]
+        frames += [frame(dead=True) for _ in range(12)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertIn("spectate", out[0].signals)
+        self.assertNotIn("teammate_only", out[0].signals)
+        self.assertAlmostEqual(out[0].start, 1020.0, delta=0.01)
+        self.assertAlmostEqual(out[0].badge_end, 1027.5, delta=0.01)
+
+    def test_teammate_hunting_while_dead_is_not_clipped(self):
+        """죽어 있는 동안 팀원 링만 빨갛고 적이 없으면(사냥) 구간을 만들지 않는다"""
+        e = Engine(PROFILE)
+        frames = [frame() for _ in range(40)] + [frame(dead=True, mate_fight=True) for _ in range(20)] + [frame() for _ in range(40)]
+        out, _ = run(e, frames)
+        self.assertEqual(out, [])
+
+    def test_full_death_spectate_fight(self):
+        """완전 사망 관전: HUD 가 없어도 판 진행 중이고 시계가 가면 팀원 교전을 잡는다"""
+        c = self.clock
+        frames = [frame(clock=c(i)) for i in range(60)]
+        frames += [spectate_frame(c(60 + i)) for i in range(20)]  # 팀원 혼자 이동
+        frames += [spectate_frame(c(80 + i), fight=True, enemy=True) for i in range(8)]
+        frames += [spectate_frame(c(88 + i)) for i in range(40)]
+        e = Engine(PROFILE)
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(sorted(out[0].signals), ["enemy_visible", "spectate", "team_fight", "teammate_in_combat", "teammate_only"])
+        self.assertEqual(out[0].score, 0.7)
+        self.assertAlmostEqual(out[0].start, 1040.0, delta=0.01)
+        self.assertAlmostEqual(out[0].badge_end, 1043.5, delta=0.01)
+        e = Engine(PROFILE)
+        e.spectate = False
+        out, _ = run(e, frames)
+        self.assertEqual(out, [])
+
+    def test_full_death_ends_my_last_fight(self):
+        """싸우다 완전 사망: 관전 화면이 '교전 아님'으로 읽혀 내 마지막 교전이 관전 내내 열려 있지 않고 제때 닫힌다"""
+        c = self.clock
+        frames = [frame(clock=c(i)) for i in range(60)] + [with_enemy(frame(clock=c(60 + i), combat=True)) for i in range(8)]
+        frames += [spectate_frame(c(68 + i)) for i in range(40)]
+        e = Engine(PROFILE)
+        out, _ = run(e, frames)
+        self.assertEqual(len(out), 1)
+        self.assertNotIn("spectate", out[0].signals)
+        self.assertAlmostEqual(out[0].badge_end, 1033.5, delta=0.01)
+
+    def test_no_clock_screen_is_not_spectate(self):
+        """판 밖 화면(결과·다른 창)은 시계가 없어 관전으로 보지 않는다"""
+        c = self.clock
+        frames = [frame(clock=c(i)) for i in range(60)]
+        for _ in range(8):
+            img = frame(hud=False)
+            fill(img, R1080, "team_ring1", (220, 30, 30))
+            fill(img, R1080, "team_bar1", BAR_GREEN)
+            draw_bar(img, 1100, 500, PALETTE["t5"])
+            frames.append(img)
+        frames += [frame(hud=False) for _ in range(40)]
+        e = Engine(PROFILE)
         out, _ = run(e, frames)
         self.assertEqual(out, [])
 

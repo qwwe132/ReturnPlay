@@ -102,6 +102,8 @@ export interface Settings {
   minPvpScore: number;
   /** 사냥/불확실(PvP 0점) 교전도 클립으로 저장 (끄면 PvP 점수가 있는 교전과 F9 마커만) */
   saveUncertain: boolean;
+  /** 내가 죽어 있는 동안(부활 대기·관전) 팀원이 싸운 교전도 클립으로 남김 */
+  saveSpectate: boolean;
   /** 연습 모드도 판 기록·자동 클립으로 저장 (끄면 F9 직접 저장만) */
   savePractice: boolean;
   /** 감지 프로세스용 Python 실행 파일 (비우면 detector/.venv 사용) */

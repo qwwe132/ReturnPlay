@@ -377,6 +377,7 @@ const SIGNAL_TEXT: Record<string, string> = {
   enemy_visible: '적 보임',
   teammate_only: '나 없이 팀원 교전',
   teammate_death_far: '팀원 사망(화면 밖)',
+  spectate: '관전',
 };
 
 function clipLine(c: Clip): string {
@@ -1266,7 +1267,7 @@ function applySettings(patch: Partial<Settings>): void {
   store.updateSettings(sanitize(patch));
   const s = store.settings;
   if (s.hotkey !== prev.hotkey) registerHotkey(s.hotkey);
-  if (s.detectLog !== prev.detectLog) detector.reconfigure();
+  if (s.detectLog !== prev.detectLog || s.saveSpectate !== prev.saveSpectate) detector.reconfigure();
   if (s.barColors !== prev.barColors || JSON.stringify(s.barCustomColors) !== JSON.stringify(prev.barCustomColors)) detector.updateBarColors();
   if (s.launchAtLogin !== prev.launchAtLogin) applyLoginItem();
   if (prev.recorderAdmin && !s.recorderAdmin) void removeAdminTask();
@@ -1612,7 +1613,7 @@ function sanitizeBarColors(v: unknown): Settings['barCustomColors'] {
 }
 
 /** 화면(설정 창)이 바꿀 수 있는 켜고 끄는 설정. 여기와 아래 sanitize 에 없는 키는 받지 않는다 */
-const BOOL_SETTINGS = ['recorderAdmin', 'recordGame', 'recordOther', 'recordMic', 'micMono', 'autoStartBuffer', 'detectEnabled', 'saveUncertain', 'savePractice', 'launchAtLogin', 'autoGame', 'checkUpdates', 'notifyMatchEnd', 'barHintDismissed', 'autoSkipWindow', 'borderAskDone'] as const;
+const BOOL_SETTINGS = ['recorderAdmin', 'recordGame', 'recordOther', 'recordMic', 'micMono', 'autoStartBuffer', 'detectEnabled', 'saveUncertain', 'saveSpectate', 'savePractice', 'launchAtLogin', 'autoGame', 'checkUpdates', 'notifyMatchEnd', 'barHintDismissed', 'autoSkipWindow', 'borderAskDone'] as const;
 /** 개발용 설정 — 개발판에서만 받는다 (pythonPath 는 그 경로의 프로그램을 실행한다) */
 const DEV_BOOL_SETTINGS = ['keepSourceReplay', 'detectLog', 'stopBufferOnGameExit'] as const;
 
