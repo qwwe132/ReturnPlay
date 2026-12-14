@@ -184,8 +184,8 @@ const expect = (ok, what) => {
 };
 
 await stage('앱 시작 — 오늘 판 3개', 40_000, (s) => (s.cards.length === 3 ? s.cards.join(',') : null));
-// 확인창(window.confirm)은 자동으로 "확인"하고 문구를 모은다
-await cdpEval(`(window.__confirms = [], window.confirm = (m) => (window.__confirms.push(m), true), true)`);
+// 확인창(ask.ts 의 askConfirm)은 자동으로 "확인"하고 문구를 모은다
+await cdpEval(`(window.__confirms = [], window.__autoConfirm = (m) => (window.__confirms.push(m), true), true)`);
 
 // 1) 판 고르기로 g1 + g2 삭제
 await cdpEval(`(document.getElementById('btnMatchPick').click(), true)`);

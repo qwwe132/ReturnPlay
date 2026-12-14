@@ -116,6 +116,8 @@ export interface Settings {
   barHintAt?: number;
   /** 색약 설정 안내를 "아니요"로 닫음 — 다시 안 띄움 (메인만 정함) */
   barHintDismissed?: boolean;
+  /** 처음 실행 안내 팝업을 봤음 (또는 이미 쓰던 사람이라 띄우지 않기로 함) */
+  welcomeSeen?: boolean;
   /** 윈도우 시작 시 트레이로 자동 실행 (설치본에서만 적용) */
   launchAtLogin: boolean;
   /** 익명 기록(오류 기록·판 감지 요약) 전송 동의: 'unset' = 아직 안 물어봄(첫 실행 때 물어봄), 'on' 보냄, 'off' 안 보냄 */

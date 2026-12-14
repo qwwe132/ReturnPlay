@@ -198,7 +198,7 @@ const det = spawnSync(
 const configured = det.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((m) => m.type === 'configured');
 if (configured?.badgeMode !== 'calibrated') finish(false, `감지기 badgeMode ${configured?.badgeMode} (${det.stderr})`);
 
-await cdp(`window.confirm = () => true; document.getElementById('calibReset').click(); true`);
+await cdp(`window.__autoConfirm = () => true; document.getElementById('calibReset').click(); true`);
 await stage('기본으로 되돌리기', 10_000, (s) => (s.current.includes('기본') ? s.current : null));
 if (fs.existsSync(calibFile)) finish(false, '되돌린 뒤에도 보정 파일이 남아 있음');
 

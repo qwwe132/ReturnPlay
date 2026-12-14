@@ -28,6 +28,7 @@ import { BAR_COLOR_KEYS, BAR_COLOR_LABELS, BAR_PRESET_COLORS, isProtectedClip, i
 import { APP_NAME } from '../shared/brand';
 import { audioTrackCount, megabytesPerMinute, recordSize, videoBitrateFor } from '../shared/recordQuality';
 import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
+import { askConfirm } from './ask';
 import { fillIcons, ICONS } from './icons';
 import { MicTest } from './micTest';
 import { RecordCheck } from './recordCheck';
@@ -293,6 +294,7 @@ function renderRecorder(s: RecorderStatus): void {
     s.bufferActive ? '최근 장면을 계속 기록하는 중입니다 (교전·F9 때만 클립으로 저장)' : '게임이 켜지면 자동으로 녹화를 시작합니다',
   );
   el.btnMark.disabled = !(s.connected && s.bufferActive);
+  renderMainStatus();
 }
 
 let pendingTimer: number | undefined;
@@ -417,9 +419,11 @@ function matchOfClip(id: string): Match | undefined {
 }
 
 /** 화면에 보일 클립: 접었으면 사냥/불확실(0점) 클립은 뺀다 */
-const shownClips = (m: Match) => (showUncertain ? m.clips : m.clips.filter((c) => !isUncertainClip(c)));
+/** 사냥/불확실을 보여 줄지: 저장 설정(설정 → 클립 → 사냥/불확실 클립)을 켠 사람에게만 보기 칸이 나온다 */
+const seeUncertain = () => showUncertain && !!state?.settings?.saveUncertain;
+const shownClips = (m: Match) => (seeUncertain() ? m.clips : m.clips.filter((c) => !isUncertainClip(c)));
 /** 화면에 보일 교전: 접었으면 PvP 점수가 있는 것만 */
-const shownEngs = (m: Match) => (showUncertain ? m.engs : m.engs.filter((e) => e.tag.score > 0));
+const shownEngs = (m: Match) => (seeUncertain() ? m.engs : m.engs.filter((e) => e.tag.score > 0));
 const uncertainCount = (m: Match) => m.clips.filter(isUncertainClip).length;
 
 function selectedClip(): ClipView | undefined {
@@ -652,6 +656,17 @@ function portraitUrl(m: Match): string | null {
   return other?.portrait ? fileUrl(other.portrait) : null;
 }
 
+// 판 카드가 화면보다 길면 마우스 휠로 좌우로 넘긴다 (하루에 판이 많은 날)
+el.matchStrip.addEventListener(
+  'wheel',
+  (e) => {
+    if (e.deltaY === 0 || e.shiftKey || el.matchStrip.scrollWidth <= el.matchStrip.clientWidth) return;
+    e.preventDefault();
+    el.matchStrip.scrollLeft += e.deltaY;
+  },
+  { passive: false },
+);
+
 function renderMatchStrip(): void {
   const list = matches.filter((m) => dayKey(m.startAt) === selectedDay).reverse(); // 최근 판이 왼쪽
   if (!selectedMatch || !matches.some((m) => m.key === selectedMatch)) {
@@ -659,6 +674,9 @@ function renderMatchStrip(): void {
     selectedMatch = (live ?? list[0])?.key ?? null;
     pickSel = null; // 고르던 판이 없어졌다
   }
+  // 기록된 판이 하나도 없으면(새 사용자) 가운데에 시작 안내 단추를 보여 준다
+  $('emptyStart').hidden = matches.length > 0;
+  $('emptyPickHint').hidden = matches.length === 0;
   if (!list.length) {
     el.matchStrip.replaceChildren(h('div', 'strip-empty', '아직 기록된 판이 없습니다 — 게임을 켜면 여기에 판이 생깁니다'));
     return;
@@ -743,7 +761,7 @@ function renderPlayerHead(): void {
   if (!clip) {
     el.clipTime.textContent = shownClips(m).length
       ? ''
-      : m.clips.length
+      : m.clips.length && state.settings.saveUncertain
         ? '이 판에는 사냥/불확실 클립만 있습니다 — 타임라인 위 "보기"를 켜면 나옵니다'
         : '이 판에는 저장된 클립이 없습니다';
     return;
@@ -780,10 +798,10 @@ function renderTimeline(): void {
     return;
   }
   const unc = uncertainCount(m);
-  el.tlUncertain.hidden = unc === 0;
+  el.tlUncertain.hidden = unc === 0 || !state.settings.saveUncertain;
   el.tlUncertainChk.checked = showUncertain;
   el.tlUncertainText.textContent = `사냥/불확실 ${unc}개 보기`;
-  el.btnPickDelete.hidden = !showUncertain || unc === 0 || !!pickSel;
+  el.btnPickDelete.hidden = !seeUncertain() || unc === 0 || !!pickSel;
   renderPick();
   $('btnEditPick').hidden = !!pickSel || !editable(m);
   const clips = shownClips(m);
@@ -791,7 +809,7 @@ function renderTimeline(): void {
   const [t0, t1] = tlRange(m);
   const x = (t: number) => Math.min(100, Math.max(0, ((t - t0) / (t1 - t0)) * 100));
   const pvpCount = engs.filter((e) => e.tag.score > 0).length;
-  el.tlInfo.textContent = `${matchSpan(m)} · ${showUncertain ? `교전 ${pvpCount}개 · 사냥/불확실 ${engs.length - pvpCount}개` : `교전 ${engs.length}개`}`;
+  el.tlInfo.textContent = `${matchSpan(m)} · ${seeUncertain() ? `교전 ${pvpCount}개 · 사냥/불확실 ${engs.length - pvpCount}개` : `교전 ${engs.length}개`}`;
 
   for (const c of clips) {
     const picking = !!pickSel && isUncertainClip(c);
@@ -929,6 +947,8 @@ function updateFbButtons(): void {
   el.btnFbYes.classList.toggle('on', fb?.kind === 'confirm');
   el.btnFbNo.classList.toggle('on', fb?.kind === 'reject');
   el.btnFbMiss.classList.toggle('on', !!(c && t !== null && nearMissed(c, t)));
+  // 접혀 있어도 이 교전에 남긴 판정이 있으면 [판정] 에 색으로 표시
+  $('btnFbToggle').classList.toggle('has', !!fb);
 }
 
 function saveFeedback(c: ClipView, list: ClipFeedback[]): void {
@@ -961,6 +981,15 @@ function judgeMissed(): void {
   renderPlayerHead();
 }
 
+// 판정 단추 세 개는 [판정] 을 눌러야 펼쳐진다 (감지 개선용이라 대부분은 쓰지 않는다). 펼침 여부는 기억한다
+const fbToggle = $('btnFbToggle');
+function setFbOpen(open: boolean): void {
+  $('fbGroup').hidden = !open;
+  fbToggle.classList.toggle('open', open);
+  localStorage.setItem('fbOpen', open ? '1' : '0');
+}
+setFbOpen(localStorage.getItem('fbOpen') === '1');
+fbToggle.addEventListener('click', () => setFbOpen($('fbGroup').hidden));
 el.btnFbYes.addEventListener('click', () => judgeEng('confirm'));
 el.btnFbNo.addEventListener('click', () => judgeEng('reject'));
 el.btnFbMiss.addEventListener('click', judgeMissed);
@@ -1079,14 +1108,14 @@ el.pickCancel.addEventListener('click', () => {
   pickSel = null;
   renderTimeline();
 });
-el.pickDelete.addEventListener('click', () => {
+el.pickDelete.addEventListener('click', async () => {
   if (!pickSel) return;
   const chosen = pickClips().filter((c) => pickSel!.has(c.id));
   if (!chosen.length) return;
   const bytes = chosen.reduce((a, c) => a + c.size, 0);
   const special = chosen.filter(isProtectedClip).length;
   const msg = `선택한 클립 ${chosen.length}개(${sizeText(bytes)})를 영구 삭제할까요?\n휴지통에 남지 않아 되돌릴 수 없습니다.${special ? `\n(★ 보관·판정 있는 클립 ${special}개 포함)` : ''}`;
-  if (!confirm(msg)) return;
+  if (!(await askConfirm(msg, { ok: '영구 삭제', danger: true }))) return;
   if (chosen.some((c) => c.id === selectedId)) unloadClip();
   pickSel = null;
   void guard(async () => {
@@ -1130,7 +1159,7 @@ function matchDeletePlan(list: Match[]) {
 const bytesText = (b: number) => (b > 0 ? sizeText(b) : '0MB');
 
 function renderMatchPick(): void {
-  el.btnMatchPick.hidden = !!matchPick || !stripMatches().some((m) => !m.live);
+  // [판 고르기] 단추는 화면에 내놓지 않는다 (판 카드 우클릭 → 여러 판 고르기)
   el.matchPickBar.hidden = !matchPick;
   if (!matchPick) return;
   const chosen = stripMatches().filter((m) => matchPick!.has(m.key));
@@ -1155,7 +1184,7 @@ async function deleteMatchesFlow(list: Match[]): Promise<boolean> {
     p.kept ? `★ 보관 클립 ${p.kept}개는 남깁니다 (그 클립이 있는 판은 목록에 남음).` : '',
     p.skippedLive ? '진행 중인 판은 빠집니다.' : '',
   ].filter(Boolean);
-  if (!confirm(lines.join('\n'))) return false;
+  if (!(await askConfirm(lines.join('\n'), { ok: '영구 삭제', danger: true }))) return false;
   if (p.victims.some((c) => c.id === selectedId)) unloadClip();
   matchPick = null;
   await guard(async () => {
@@ -1353,11 +1382,13 @@ function renderSettings(): void {
     : '남긴 판정 없음';
   el.btnFbReport.disabled = fbs.length === 0;
   el.setDetect.checked = s.detectEnabled;
+  guardSetting(el.setDetect, s.detectEnabled);
   el.setFps.value = String(s.detectFps);
   el.setMinScore.value = String(s.minPvpScore);
   el.setPython.value = s.pythonPath;
   el.setLog.checked = s.detectLog;
   el.setAutoGame.checked = s.autoGame;
+  guardSetting(el.setAutoGame, s.autoGame);
   el.setGame.value = s.gameProcess;
   el.setLogin.checked = s.launchAtLogin;
   el.setTelemetry.checked = s.telemetry === 'on';
@@ -1388,16 +1419,29 @@ const AUTO_LABEL: Record<AutoStatus['phase'], [string, '' | 'ok' | 'warn' | 'err
 
 function renderAuto(s: AutoStatus): void {
   state.auto = s;
-  const [text, cls] = AUTO_LABEL[s.phase];
-  chip(
-    el.autoStatus,
-    cls,
-    s.phase === 'detecting'
-      ? `${s.inMatch ? '판 진행 중' : '게임 켜짐 (판 대기)'}${state.dev && s.game ? ` (${s.game.replace(/\.exe$/i, '')})` : ''}`
-      : text,
-    s.message ?? '',
-  );
+  renderMainStatus();
   renderDetector(state.detector);
+}
+
+/** 위쪽 상태 표시 하나: 게임 감시 상태 + 녹화(리플레이 버퍼) 여부. 따로 있던 "녹화 중/꺼짐" 표시는 개발판에서만 보인다 */
+function renderMainStatus(): void {
+  const s = state.auto;
+  if (!s) return;
+  const rec = !!state.recorder?.bufferActive;
+  let text: string = AUTO_LABEL[s.phase][0];
+  let cls: Parameters<typeof chip>[1] = AUTO_LABEL[s.phase][1];
+  let title = s.message ?? '';
+  if (s.phase === 'detecting') {
+    text = `${s.inMatch ? '판 진행 중' : '게임 켜짐 (판 대기)'}${state.dev && s.game ? ` (${s.game.replace(/\.exe$/i, '')})` : ''}`;
+    text += rec ? ' · 녹화 중' : ' · 녹화 꺼짐';
+    cls = rec ? 'rec' : 'warn';
+    if (!rec && !title) title = '녹화가 꺼져 있어 클립이 저장되지 않습니다';
+  } else if (rec && (s.phase === 'off' || s.phase === 'waiting')) {
+    text = '녹화 중';
+    cls = 'rec';
+    title = '최근 장면을 계속 기록하는 중입니다 (교전·F9 때만 클립으로 저장)';
+  } else if (s.phase === 'waiting' && !title) title = '게임이 켜지면 자동으로 녹화를 시작합니다';
+  chip(el.autoStatus, cls, text, title);
 }
 
 // ---------- events ----------
@@ -1446,7 +1490,7 @@ el.btnKeep.addEventListener('click', () => {
   const c = selectedClip();
   if (c) void guard(() => api.setClipKept(c.id, !c.kept));
 });
-el.btnDelete.addEventListener('click', () => {
+el.btnDelete.addEventListener('click', async () => {
   const c = selectedClip();
   if (!c) return;
   // 취소하면 아무것도 지우지 않는다. 원본 리플레이를 그대로 쓰는 클립(자르기 실패)은 파일을 건드리지 않고 목록에서만 뺀다
@@ -1456,7 +1500,7 @@ el.btnDelete.addEventListener('click', () => {
     : c.missing
       ? '이 클립을 목록에서 뺄까요?\n(파일은 이미 없습니다)'
       : '이 클립을 목록에서 뺄까요?\n(파일은 그대로 남습니다)';
-  if (!confirm(msg)) return;
+  if (!(await askConfirm(msg, { ok: withFile ? '삭제' : '목록에서 빼기', danger: true }))) return;
   unloadClip();
   void guard(() => api.deleteClip(c.id, withFile));
 });
@@ -1469,7 +1513,7 @@ el.tlUncertainChk.addEventListener('change', () => {
   const m = currentMatch();
   const c = selectedClip();
   // 접을 때 보던 클립이 사냥/불확실이면 첫 PvP 교전으로
-  if (m && c && !showUncertain && isUncertainClip(c)) {
+  if (m && c && !seeUncertain() && isUncertainClip(c)) {
     unloadClip();
     selectMatch(m.key);
   } else renderAll();
@@ -1732,11 +1776,160 @@ new MutationObserver(() => {
   recordCheck.close();
 }).observe(el.settingsModal, { attributes: true, attributeFilter: ['hidden'] });
 
-$('btnSettings').addEventListener('click', () => {
+/**
+ * 끄면 앱이 하는 일이 없어지는 설정: 켜져 있으면 일반 사용자에게는 숨긴다(개발판의 개발용 구역에서만 보임).
+ * 이미 꺼 둔 사람은 다시 켤 수 있게, 꺼져 있는 동안만 경고와 함께 보여 준다 (docs/decisions.md 2026-12-14)
+ */
+const guardHome = new Map<HTMLElement, Comment>();
+function guardSetting(input: HTMLInputElement, on: boolean): void {
+  const row = input.closest('label');
+  if (!row) return;
+  // 켜져 있으면 개발용 구역으로 옮기고, 꺼져 있으면 원래 자리로 되돌린다 (원래 자리는 주석 노드로 표시해 둔다)
+  let home = guardHome.get(row);
+  if (!home) {
+    home = document.createComment('guard');
+    row.before(home);
+    guardHome.set(row, home);
+  }
+  if (on) $('guardedSlot').append(row);
+  else home.after(row);
+  const warn = row.querySelector<HTMLElement>('.off-warn');
+  if (warn) warn.hidden = on;
+}
+
+// ---------- 설정 창: 왼쪽 목차 · 검색 ----------
+// 목차에서 고른 구역 하나만 보여 준다. 검색 칸에 글자를 치면 모든 구역에서 맞는 항목만 남긴다 (항목 이름·보조 설명·툴팁까지 찾음).
+const settingsNav = (() => {
+  const body = $('settingsBody');
+  const list = $('settingsNavList');
+  const search = $('settingsSearch') as HTMLInputElement;
+  const empty = $('settingsEmpty');
+  const UNIT = 'label.field, label.check, .aud-row, .row';
+  let active = 0;
+
+  // 개발용 항목은 styles.css 와 같은 기준(body.dev)으로 가린다
+  const dev = () => document.body.classList.contains('dev');
+  const shown = (e: Element) => (dev() || !e.closest('.dev-only')) && !e.closest('[hidden]');
+  const sections = () => [...body.querySelectorAll<HTMLElement>(':scope > section')].filter((s) => dev() || !s.classList.contains('dev-only'));
+  const textOf = (e: Element) =>
+    [e.textContent ?? '', e.getAttribute('title') ?? '', ...[...e.querySelectorAll('[title]')].map((t) => t.getAttribute('title') ?? '')].join(' ').toLowerCase();
+
+  /** 구역 안을 위에서부터 훑어 맞는 항목만 남긴다. 설명 글·색 표 같은 딸린 요소는 바로 앞 항목을 따라간다. 맞은 항목 수를 돌려준다 */
+  function filter(root: Element, words: string[]): number {
+    let hits = 0;
+    let last = false;
+    for (const c of [...root.children] as HTMLElement[]) {
+      if (c.tagName === 'H3' && !c.classList.contains('sub')) continue;
+      if (c.tagName === 'H3') {
+        last = false;
+        c.classList.add('s-miss');
+      } else if (c.matches(UNIT)) {
+        const t = textOf(c);
+        last = shown(c) && words.every((w) => t.includes(w));
+        c.classList.toggle('s-miss', !last);
+        if (last) hits++;
+      } else if (c.querySelector(UNIT)) {
+        const n = filter(c, words);
+        c.classList.toggle('s-miss', n === 0);
+        hits += n;
+        last = false;
+      } else c.classList.toggle('s-miss', !last);
+    }
+    return hits;
+  }
+
+  function apply(): void {
+    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const secs = sections();
+    body.querySelectorAll('.s-miss').forEach((e) => e.classList.remove('s-miss'));
+    body.classList.toggle('searching', words.length > 0);
+    const counts: number[] = [];
+    if (words.length) {
+      for (const s of secs) {
+        const n = filter(s, words);
+        counts.push(n);
+        s.classList.toggle('s-miss', n === 0);
+      }
+      body.querySelector('.credit')?.classList.add('s-miss');
+    } else {
+      active = Math.min(active, secs.length - 1);
+      secs.forEach((s, i) => s.classList.toggle('s-miss', i !== active));
+    }
+    empty.hidden = !words.length || counts.some((n) => n > 0);
+
+    list.textContent = '';
+    secs.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `snav-item${!words.length && i === active ? ' active' : ''}`;
+      b.textContent = s.querySelector('h3')?.textContent ?? '';
+      if (words.length && counts[i]) {
+        const c = document.createElement('span');
+        c.className = 'cnt';
+        c.textContent = String(counts[i]);
+        b.append(c);
+      }
+      b.addEventListener('click', () => go(i));
+      list.append(b);
+      for (const sub of s.querySelectorAll<HTMLElement>('h3.sub')) {
+        const sb = document.createElement('button');
+        sb.type = 'button';
+        sb.className = 'snav-item sub';
+        sb.textContent = sub.textContent ?? '';
+        sb.addEventListener('click', () => go(i, sub));
+        list.append(sb);
+      }
+    });
+  }
+
+  /** 그 구역을 연다 (검색 중이었으면 검색을 지운다). target 이 있으면 그 자리로 스크롤 */
+  function go(index: number, target?: HTMLElement): void {
+    search.value = '';
+    active = index;
+    apply();
+    if (target) target.scrollIntoView({ block: 'start' });
+    else body.scrollTop = 0;
+  }
+
+  search.addEventListener('input', () => {
+    apply();
+    body.scrollTop = 0;
+  });
+  // Esc: 검색 중이면 검색만 지운다 (창은 그대로)
+  search.addEventListener('keydown', (e) => {
+    if (e.code !== 'Escape' || !search.value) return;
+    e.stopPropagation();
+    search.value = '';
+    apply();
+  });
+
+  return {
+    /** 설정 창을 열 때: 검색을 지우고 목차를 다시 그린다 */
+    open(): void {
+      search.value = '';
+      apply();
+    },
+    /** 그 설정 항목이 든 구역을 열고 항목이 보이게 한다 */
+    reveal(target: HTMLElement): void {
+      const i = sections().findIndex((s) => s.contains(target));
+      go(Math.max(0, i), target);
+      target.scrollIntoView({ block: 'center' });
+    },
+  };
+})();
+
+/** 설정 창을 연다. target 이 있으면 그 항목이 든 구역을 열어 보여 준다 */
+function openSettings(target?: HTMLElement): void {
   renderSettings();
+  settingsNav.open();
   el.settingsModal.hidden = false;
   void micTest.load(state.settings.micDevice);
-});
+  if (target) {
+    settingsNav.reveal(target);
+    target.focus();
+  }
+}
+$('btnSettings').addEventListener('click', () => openSettings());
 $('settingsClose').addEventListener('click', () => (el.settingsModal.hidden = true));
 el.settingsModal.addEventListener('click', (e) => {
   if (e.target === el.settingsModal) el.settingsModal.hidden = true;
@@ -1757,7 +1950,7 @@ el.btnDir.addEventListener('click', () =>
 /** 저장공간 칸의 값을 메인이 저장할 값으로 (0 이상 정수) */
 const storageNum = (inp: HTMLInputElement) => Math.max(0, Math.round(Number(inp.value) || 0));
 /** 용량 한도·보관 일수를 바꿔 저장하면 메인이 바로 정리(영구 삭제)한다 — 저장 전에 묻는다. 계속하면 true */
-function confirmStorageCleanup(): boolean {
+function confirmStorageCleanup(): Promise<boolean> {
   const s = state.settings;
   const limit = storageNum(el.setLimitGB);
   const days = storageNum(el.setClipDays);
@@ -1765,15 +1958,16 @@ function confirmStorageCleanup(): boolean {
     limit > 0 && limit !== s.storageLimitGB ? `용량 한도 ${limit}GB 를 넘는 클립` : '',
     days > 0 && days !== s.clipKeepDays ? `${days}일 지난 클립` : '',
   ].filter(Boolean);
-  if (!what.length) return true;
-  return confirm(
-    `저장하면 지금 바로 정리해서 ${what.join(', ')}을 영구 삭제합니다.\n휴지통에 남지 않아 되돌릴 수 없습니다. (★ 보관 · 판정 남긴 클립 · 최근 24시간 클립은 남깁니다)\n계속할까요?`,
+  if (!what.length) return Promise.resolve(true);
+  return askConfirm(
+    `저장하고 지금 바로 정리할까요?\n${what.join(', ')}을 영구 삭제합니다.\n휴지통에 남지 않아 되돌릴 수 없습니다.\n★ 보관 · 판정 남긴 클립 · 최근 24시간 클립은 남깁니다.`,
+    { ok: '저장하고 정리', danger: true },
   );
 }
 
 el.btnSaveSettings.addEventListener('click', () =>
   guard(async () => {
-    if (!confirmStorageCleanup()) return;
+    if (!(await confirmStorageCleanup())) return;
     state = await api.updateSettings({
       captureMode: el.setCapture.value as CaptureMode,
       autoSkipWindow: el.setSkipWindow.checked,
@@ -1936,8 +2130,8 @@ $('digitBuild').addEventListener('click', () =>
     renderDigits(await api.digitCollection());
   }),
 );
-$('digitReset').addEventListener('click', () => {
-  if (!confirm('모은 숫자 조각과 묶음 라벨을 모두 지울까요? (만들어 둔 본보기 파일은 남습니다)')) return;
+$('digitReset').addEventListener('click', async () => {
+  if (!(await askConfirm('모은 숫자 조각과 묶음 라벨을 모두 지울까요?\n만들어 둔 본보기 파일은 남습니다.', { ok: '지우기', danger: true }))) return;
   void guard(async () => renderDigits(await api.resetDigitCollection()));
 });
 
@@ -2392,14 +2586,14 @@ cal.open.addEventListener('click', () =>
   }),
 );
 cal.analyze.addEventListener('click', () => void runCalib(false));
-cal.apply.addEventListener('click', () => {
+cal.apply.addEventListener('click', async () => {
   const r = calState.result;
-  if (r && r.verdict.level !== 'ok' && !confirm(`${r.verdict.text}\n그래도 이 기준을 저장할까요?`)) return;
+  if (r && r.verdict.level !== 'ok' && !(await askConfirm(`그래도 이 기준을 저장할까요?\n${r.verdict.text}`, { ok: '저장' }))) return;
   void runCalib(true);
 });
 cal.cancel.addEventListener('click', () => void api.calibCancel());
-cal.reset.addEventListener('click', () => {
-  if (!confirm('저장한 배지 보정을 지우고 기본 칼(X) 모양 기준으로 돌아갈까요?')) return;
+cal.reset.addEventListener('click', async () => {
+  if (!(await askConfirm('저장한 배지 보정을 지울까요?\n기본 칼(X) 모양 기준으로 돌아갑니다.', { ok: '지우기', danger: true }))) return;
   void guard(async () => renderCalibStatus(await api.calibReset()));
 });
 cal.graph.addEventListener('click', (e) => {
@@ -2555,7 +2749,54 @@ async function answerConsent(on: boolean): Promise<void> {
   consentModal.hidden = true;
   state = await api.updateSettings({ telemetry: on ? 'on' : 'off' });
   renderSettings();
+  maybeShowWelcome();
 }
+// ---------- 처음 실행 안내 ----------
+const welcomeModal = $('welcomeModal');
+function showWelcome(): void {
+  $('welcomeHotkey').textContent = el.hotkeyLabel.textContent || 'F9';
+  welcomeModal.hidden = false;
+  $('welcomeClose').focus();
+}
+/** 닫으면 다시 저절로 뜨지 않게 적어 둔다. after: 닫은 뒤 열 설정 항목 */
+function closeWelcome(after?: HTMLElement): void {
+  welcomeModal.hidden = true;
+  if (!state.settings.welcomeSeen)
+    void guard(async () => {
+      state = await api.updateSettings({ welcomeSeen: true });
+    });
+  if (after) openSettings(after);
+}
+/**
+ * 새 사용자(기록된 판·클립이 없음)에게 한 번 띄운다. 이미 쓰던 사람에게는 띄우지 않고 본 것으로 적는다.
+ * 설치본에서만 저절로 뜬다(개발판·테스트 실행은 telemetry.available 이 false) — 거기서는 설정 → 앱 정보의 [사용 안내] 로 본다.
+ */
+function maybeShowWelcome(): void {
+  if (state.settings.welcomeSeen || !state.telemetry.available) return;
+  if (state.games.length || state.clips.length) {
+    void api.updateSettings({ welcomeSeen: true }).then((s) => (state = s));
+    return;
+  }
+  if (document.querySelector('.modal:not([hidden])')) return; // 동의 창이 먼저 — 답하면 이어서 뜬다
+  showWelcome();
+}
+$('welcomeClose').addEventListener('click', () => closeWelcome());
+$('welcomeCheck').addEventListener('click', () => closeWelcome($('btnRecCheck')));
+$('welcomeBar').addEventListener('click', () => closeWelcome(el.setBarColors));
+welcomeModal.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeWelcome();
+});
+$('btnWelcome').addEventListener('click', () => {
+  el.settingsModal.hidden = true;
+  showWelcome();
+});
+$('startGuide').addEventListener('click', showWelcome);
+$('startCheck').addEventListener('click', () => openSettings($('btnRecCheck')));
+$('startBar').addEventListener('click', () => openSettings(el.setBarColors));
+
 $('consentYes').addEventListener('click', () => void guard(() => answerConsent(true)));
 $('consentNo').addEventListener('click', () => void guard(() => answerConsent(false)));
 $('btnFeedback').addEventListener('click', () => void api.openFeedback());
@@ -2642,13 +2883,7 @@ function renderBarHint(): void {
   const s = state.settings;
   $('barHintBanner').hidden = !(s.barColors === 'default' && s.barHintAt && !s.barHintDismissed);
 }
-$('barHintOpen').addEventListener('click', () => {
-  renderSettings();
-  el.settingsModal.hidden = false;
-  void micTest.load(state.settings.micDevice);
-  el.setBarColors.scrollIntoView({ block: 'center' });
-  el.setBarColors.focus();
-});
+$('barHintOpen').addEventListener('click', () => openSettings(el.setBarColors));
 $('barHintNo').addEventListener('click', () =>
   void guard(async () => {
     state = await api.updateSettings({ barHintDismissed: true });
@@ -2862,4 +3097,5 @@ void (async () => {
   renderAll();
   if (selectedMatch) selectMatch(selectedMatch);
   maybeAskConsent();
+  maybeShowWelcome();
 })();
