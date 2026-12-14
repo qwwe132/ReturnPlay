@@ -585,6 +585,11 @@ export interface RendererApi {
   exportClip(id: string): Promise<string | null>;
   /** 클립 파일을 클립보드에 복사 (탐색기·메신저에 바로 붙여 넣을 수 있음) */
   copyClipFile(id: string): Promise<void>;
+  /**
+   * 클립을 이 크기(MB) 이하로 줄인 사본을 만들어 클립보드에 복사 (메신저 용량 제한용). 이미 그보다 작으면 원본을 복사한다.
+   * 진행률은 onEditProgress, 취소는 editCancel. 취소하면 null
+   */
+  copyClipSmall(id: string, mb: number): Promise<{ bytes: number; shrunk: boolean } | null>;
   /** 클립 파일을 창 밖으로 끌어다 놓기 시작 (dragstart 안에서 부른다) */
   dragClip(id: string): void;
   /** 클립 편집: 길이·화면 크기·소리 구성 읽기 (읽지 못한 클립은 빠짐) */
@@ -688,6 +693,7 @@ export const Invoke = {
   revealClip: 'clip:reveal',
   exportClip: 'clip:export',
   copyClipFile: 'clip:copy-file',
+  copyClipSmall: 'clip:copy-small',
   dragClip: 'clip:drag',
   editProbe: 'edit:probe',
   editAudio: 'edit:audio',

@@ -1622,9 +1622,44 @@ function copyClipFile(id: string): void {
     toast({ level: 'success', message: '클립 파일을 복사했습니다. 디스코드·탐색기에 Ctrl+V 로 붙여 넣으세요' });
   }).finally(() => el.btnCopy.classList.remove('busy'));
 }
-el.btnCopy.addEventListener('click', () => {
+/** 메신저 용량 제한에 맞게 줄인 사본을 만들어 복사 (원본은 그대로). 줄이는 동안 진행률과 취소 단추를 보여 준다 */
+let shrinking = false;
+function copyClipSmall(id: string, mb: number): void {
+  if (shrinking || el.btnCopy.classList.contains('busy')) return;
+  shrinking = true;
+  el.btnCopy.classList.add('busy');
+  $('copyProgressText').textContent = `${mb}MB 이하로 줄이는 중…`;
+  $('copyProgress').hidden = false;
+  void guard(async () => {
+    const r = await api.copyClipSmall(id, mb);
+    if (!r) toast({ level: 'info', message: '줄여서 복사를 취소했습니다' });
+    else if (!r.shrunk) toast({ level: 'success', message: `이미 ${mb}MB 보다 작아서 원본을 복사했습니다 (${sizeText(r.bytes)}). Ctrl+V 로 붙여 넣으세요` });
+    else toast({ level: 'success', message: `${sizeText(r.bytes)} 로 줄여 복사했습니다. 디스코드에 Ctrl+V 로 붙여 넣으세요` });
+  }).finally(() => {
+    shrinking = false;
+    el.btnCopy.classList.remove('busy');
+    $('copyProgress').hidden = true;
+  });
+}
+api.onEditProgress((p) => {
+  if (!shrinking) return;
+  $('copyProgressText').textContent = `줄이는 중 ${Math.round(p.ratio * 100)}%${p.attempt > 1 ? ' (크기를 맞추려고 다시 만드는 중)' : ''}`;
+});
+$('copyCancel').addEventListener('click', () => void api.editCancel());
+/** 디스코드 무료 한도는 10MB. 25·50MB 는 서버 부스트·다른 메신저용 */
+const COPY_SIZES = [10, 25, 50];
+el.btnCopy.addEventListener('click', (e) => {
   const c = selectedClip();
-  if (c && !c.missing) copyClipFile(c.id);
+  if (!c || c.missing) return;
+  if (shrinking) return;
+  showCtxMenu(e, [
+    { label: `원본 그대로 복사 (${sizeText(c.size)})  Ctrl+C`, run: () => copyClipFile(c.id) },
+    ...COPY_SIZES.map((mb) => ({
+      label: mb === 10 ? '10MB 이하로 줄여서 복사 (디스코드)' : `${mb}MB 이하로 줄여서 복사`,
+      disabled: c.size <= mb * 1_000_000,
+      run: () => copyClipSmall(c.id, mb),
+    })),
+  ]);
 });
 /** 끌어서 창 밖(메신저·탐색기)에 놓으면 클립 파일이 간다. 기본 끌기(그림·글자)는 막고 파일 끌기로 바꾼다 */
 function dragOut(node: HTMLElement, clip: () => ClipView | undefined): void {
@@ -2859,7 +2894,8 @@ document.addEventListener('keydown', (e) => {
     el.video.muted = !el.video.muted;
   } else if (e.code === 'KeyC' && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && selectedClip() && !window.getSelection()?.toString()) {
     e.preventDefault();
-    el.btnCopy.click();
+    const c = selectedClip();
+    if (c && !c.missing) copyClipFile(c.id);
   } else if (e.code === 'KeyS' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat && selectedClip()) {
     e.preventDefault();
     el.btnKeep.click();

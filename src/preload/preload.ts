@@ -23,6 +23,7 @@ const api: RendererApi = {
   revealClip: (id) => ipcRenderer.invoke(Invoke.revealClip, id),
   exportClip: (id) => ipcRenderer.invoke(Invoke.exportClip, id),
   copyClipFile: (id) => ipcRenderer.invoke(Invoke.copyClipFile, id),
+  copyClipSmall: (id, mb) => ipcRenderer.invoke(Invoke.copyClipSmall, id, mb),
   dragClip: (id) => ipcRenderer.send(Invoke.dragClip, id),
   editProbe: (ids) => ipcRenderer.invoke(Invoke.editProbe, ids),
   editAudio: (id, from, seconds) => ipcRenderer.invoke(Invoke.editAudio, id, from, seconds),
