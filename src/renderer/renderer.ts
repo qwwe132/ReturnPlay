@@ -2030,9 +2030,26 @@ function confirmStorageCleanup(): Promise<boolean> {
   );
 }
 
+/**
+ * 사냥/불확실 "저장하기"를 끄면 이미 있는 사냥/불확실 클립은 목록에 안 보이고 용량만 차지한다 — 같이 지울지 묻는다.
+ * 지우기로 한 클립을 돌려준다 (안 지우면 빈 배열. 설정 저장은 어느 쪽이든 계속한다). ★ 보관·판정 남긴 클립은 뺀다
+ */
+async function askUncertainDelete(): Promise<ClipView[]> {
+  if (!state.settings.saveUncertain || el.setSaveUncertain.checked) return [];
+  const list = state.clips.filter((c) => isUncertainClip(c) && !isProtectedClip(c));
+  if (!list.length) return [];
+  const bytes = list.reduce((a, c) => a + c.size, 0);
+  const ok = await askConfirm(
+    `이미 저장된 사냥/불확실 클립 ${list.length}개(${sizeText(bytes)})도 지울까요?\n저장하기를 끄면 이 클립들은 목록에 보이지 않고 용량만 차지합니다.\n영구 삭제하면 휴지통에 남지 않아 되돌릴 수 없습니다.\n★ 보관 · 판정 남긴 클립은 남깁니다.\n취소를 누르면 클립은 그대로 두고 설정만 저장합니다.`,
+    { ok: '영구 삭제', danger: true },
+  );
+  return ok ? list : [];
+}
+
 el.btnSaveSettings.addEventListener('click', () =>
   guard(async () => {
     if (!(await confirmStorageCleanup())) return;
+    const uncertainGone = await askUncertainDelete();
     state = await api.updateSettings({
       captureMode: el.setCapture.value as CaptureMode,
       autoSkipWindow: el.setSkipWindow.checked,
@@ -2084,7 +2101,11 @@ el.btnSaveSettings.addEventListener('click', () =>
       ...(state.dev ? { detectFps: Number(el.setFps.value), pythonPath: el.setPython.value.trim(), detectLog: el.setLog.checked } : {}),
     });
     renderSettings();
-    if (state.hotkeyRegistered) toast({ level: 'success', message: '설정을 저장했습니다' });
+    if (uncertainGone.length) {
+      if (uncertainGone.some((c) => c.id === selectedId)) unloadClip();
+      const r = await api.deleteClipsPermanently(uncertainGone.map((c) => c.id));
+      toast({ level: 'success', message: `설정을 저장하고 사냥/불확실 클립 ${r.removed}개를 영구 삭제했습니다 (${sizeText(r.freedBytes)} 확보)` });
+    } else if (state.hotkeyRegistered) toast({ level: 'success', message: '설정을 저장했습니다' });
   }),
 );
 
