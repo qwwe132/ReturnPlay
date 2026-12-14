@@ -140,6 +140,7 @@ node scripts/e2e-auto.mjs --packaged   # 각 e2e 에 --packaged 를 붙이면 re
 | `src/main/telemetry.ts` | 오류 보고(Sentry) — 동의했을 때만 전송, 경로·사용자 이름 지우기, 피드백 폼 주소 |
 | `src/main/matchMetrics.ts`, `detector/match_metrics.py` | 판 끝 놓친 교전 지표 (K·A 증가가 교전에 덮였는지) |
 | `src/main/portrait.ts` | 판 클립에서 실험체 초상화를 잘라 판 카드 얼굴로 저장 |
+| `src/renderer/ask.ts` | 앱 모양 확인창 `askConfirm` (윈도우 기본 `confirm()` 대신. e2e 는 `window.__autoConfirm` 으로 답함) |
 | `src/renderer/micTest.ts` | 설정의 마이크 테스트 (음량 막대·5초 녹음 듣기) |
 | `src/main/gameLog.ts` | 이터널 리턴 Player.log 에서 판별 실험체 번호 읽기 |
 | `src/shared/characters.ts` | 실험체 번호→이름 표, 판 제목 "실험체 TK n K n" |
