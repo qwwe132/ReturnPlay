@@ -2961,6 +2961,7 @@ const updateModal = $('updateModal');
 let updateShown: UpdateNotice | null = null;
 /** 팝업을 이미 띄운 버전 (앱을 켠 동안 버전마다 한 번만) */
 let updatePopupVersion = '';
+let updatePopupRetry = 0;
 
 /** 앱 안 업데이트 진행 (받는 중·받아 둠·설치 중·실패) */
 let updateProgress: UpdateProgress = { state: 'idle', version: '', received: 0, total: 0 };
@@ -3006,13 +3007,28 @@ function renderUpdateBanner(): void {
     get.textContent = u?.canInstall ? '지금 업데이트' : '받기';
     get.title = u?.canInstall ? UPDATE_TIP : PAGE_TIP;
   }
+  // 설정 → 앱 정보에서 시작했으면 배너가 설정 창에 가려지므로, 그 줄에도 같은 진행 상황을 보여 준다
+  if (busy) {
+    const btn = $<HTMLButtonElement>('btnGetUpdate');
+    $('checkUpdateResult').textContent = $('updateText').textContent;
+    btn.hidden = false;
+    btn.textContent = get.textContent;
+    btn.title = get.title;
+    btn.disabled = get.disabled;
+  }
 }
 
 /** 새 버전 팝업. 다른 창(설정·동의·확인)이 떠 있으면 가리지 않고, 창에 다시 들어올 때 띄운다 */
 function maybeShowUpdatePopup(): void {
   const u = updateShown;
   if (!u || updatePopupVersion === u.version) return;
-  if (document.hidden || document.querySelector('.modal:not([hidden])')) return;
+  if (document.hidden) return; // 창에 다시 들어올 때(focus·visibilitychange) 띄운다
+  if (document.querySelector('.modal:not([hidden])')) {
+    // 설정 같은 다른 창이 떠 있으면 닫힐 때까지 기다렸다가 띄운다
+    clearTimeout(updatePopupRetry);
+    updatePopupRetry = window.setTimeout(maybeShowUpdatePopup, 1000);
+    return;
+  }
   updatePopupVersion = u.version;
   $('updateModalTitle').textContent = `새 버전 ${u.version} 가 나왔어요`;
   $('updateModalText').textContent = u.canInstall
@@ -3067,6 +3083,7 @@ $('btnCheckUpdate').addEventListener('click', async () => {
     const u = await api.checkUpdateNow();
     result.textContent = u ? `새 버전 ${u.version}가 나왔어요` : '최신 버전이에요';
     $('btnGetUpdate').hidden = !u;
+    $<HTMLButtonElement>('btnGetUpdate').disabled = false;
     $('btnGetUpdate').textContent = u?.canInstall ? '지금 업데이트' : '받기';
     $('btnGetUpdate').title = u?.canInstall ? UPDATE_TIP : PAGE_TIP;
   } catch {
