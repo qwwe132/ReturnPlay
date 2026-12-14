@@ -85,6 +85,16 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .day-card .bars i.pvp { background: var(--accent); }
 .status { display: flex; gap: 6px; margin-left: auto; }
 .dot-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 8px; white-space: nowrap; }
+/* 위쪽 저장공간 막대: 한도가 있으면 한도 대비 클립 합계, 없으면 저장 드라이브가 찬 정도 */
+.storage-meter { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; white-space: nowrap; cursor: pointer; }
+.storage-meter:hover { border-color: var(--muted); }
+.storage-meter .sm-bar { width: 44px; height: 5px; border-radius: 3px; background: var(--panel-2); overflow: hidden; flex: none; }
+.storage-meter .sm-bar i { display: block; height: 100%; width: 0; background: #6b7080; border-radius: 3px; }
+.storage-meter.warn { color: var(--warn); }
+.storage-meter.warn .sm-bar i { background: var(--warn); }
+.storage-meter.full { color: var(--accent); }
+.storage-meter.full .sm-bar i { background: var(--accent); }
+@media (max-width: 1100px) { .storage-meter .sm-text { display: none; } }
 .dot-chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #555a63; }
 .dot-chip.ok::before { background: var(--ok); }
 .dot-chip.warn::before { background: var(--warn); }
