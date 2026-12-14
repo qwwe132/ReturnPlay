@@ -17,6 +17,7 @@
         <div class="rail-spacer"></div>
         <button id="navPlayer" class="rail-btn active" title="하이라이트 (판·교전 타임라인)" data-icon="film"></button>
         <button id="navDays" class="rail-btn" title="일자별 판 목록" data-icon="calendar"></button>
+        <button id="navKept" class="rail-btn" title="★ 보관한 클립 모아 보기" data-icon="star"></button>
         <button id="btnCalib" class="rail-btn dev-only" title="배지 보정 (개발용)" data-icon="target"></button>
         <button id="btnDigits" class="rail-btn dev-only" title="숫자 본보기 (개발용)" data-icon="hash"></button>
         <button id="btnRoi" class="rail-btn dev-only" title="ROI 확인 (개발용)" data-icon="crop"></button>
@@ -60,6 +61,12 @@
         <!-- 일자별 목록 (왼쪽 달력 아이콘) -->
         <section id="daysView" class="days-view" hidden>
           <div id="daysList" class="days-list"></div>
+        </section>
+
+        <!-- ★ 보관한 클립 모아 보기 (왼쪽 별 아이콘) -->
+        <section id="keptView" class="kept-view" hidden>
+          <div class="picker-head"><span id="keptInfo"></span></div>
+          <div id="keptBody" class="picker-body"></div>
         </section>
 
         <!-- 편집할 클립 고르기 -->

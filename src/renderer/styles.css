@@ -513,6 +513,17 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .edit-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
 .picker-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .picker-view[hidden] { display: none; }
+/* ★ 보관한 클립 모아 보기: 고르기 화면의 카드 모양을 그대로 쓰고, 누르면 그 판에서 재생 */
+.kept-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.kept-view[hidden] { display: none; }
+.kept-view #keptInfo { font-size: 14px; color: var(--muted); }
+.kept-empty { margin: auto; text-align: center; color: var(--muted); line-height: 1.8; }
+.kept-card { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--text); font: inherit; cursor: pointer; }
+.kept-card .picker-pic canvas { opacity: 1 !important; }
+.kept-card .picker-text { flex-wrap: wrap; row-gap: 2px; }
+.kept-card .kept-match { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.kept-off { position: absolute; top: 6px; right: 6px; z-index: 2; width: 26px; height: 26px; padding: 4px; border: 0; cursor: pointer; display: grid; place-items: center; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #f2c94c; }
+.kept-off:hover { background: rgba(0, 0, 0, .9); color: var(--text); }
 .picker-head { display: flex; align-items: center; gap: 8px; flex: none; }
 .picker-head #pickerInfo { font-size: 14px; font-variant-numeric: tabular-nums; }
 .picker-head .inp { max-width: 320px; }

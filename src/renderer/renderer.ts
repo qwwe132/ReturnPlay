@@ -32,7 +32,7 @@ import { askConfirm } from './ask';
 import { fillIcons, ICONS } from './icons';
 import { MicTest } from './micTest';
 import { RecordCheck } from './recordCheck';
-import { clipName } from '../shared/clipName';
+import { clipName, mainFight } from '../shared/clipName';
 import { ClipPicker, isFightClip } from './clipPicker';
 import { ClipThumbs } from './clipThumbs';
 import { EditView } from './editView';
@@ -111,6 +111,7 @@ const el = {
   crumbSep2: $('crumbSep2'),
   navPlayer: $<HTMLButtonElement>('navPlayer'),
   navDays: $<HTMLButtonElement>('navDays'),
+  navKept: $<HTMLButtonElement>('navKept'),
   playerView: $('playerView'),
   daysView: $('daysView'),
   daysList: $('daysList'),
@@ -561,27 +562,30 @@ const dayText = (d: string) => {
   return `${mo}월 ${da}일 (${WEEKDAY[new Date(y, mo - 1, da).getDay()]})`;
 };
 
-/** 화면: 영상(판·교전 타임라인) / 일자별 목록 / 편집할 클립 고르기 / 클립 편집 */
-type View = 'player' | 'days' | 'pick' | 'edit';
+/** 화면: 영상(판·교전 타임라인) / 일자별 목록 / ★ 보관 모아 보기 / 편집할 클립 고르기 / 클립 편집 */
+type View = 'player' | 'days' | 'kept' | 'pick' | 'edit';
 let view: View = 'player';
 function setView(v: View): void {
   view = v;
   el.playerView.hidden = v !== 'player';
   el.daysView.hidden = v !== 'days';
+  $('keptView').hidden = v !== 'kept';
   $('pickerView').hidden = v !== 'pick';
   $('editView').hidden = v !== 'edit';
   if (v !== 'edit') editView.hide();
   el.navPlayer.classList.toggle('active', v === 'player');
   el.navDays.classList.toggle('active', v === 'days');
+  el.navKept.classList.toggle('active', v === 'kept');
   if (v !== 'player') el.video.pause();
   renderDays();
+  renderKept(true);
   if (v === 'player') renderTimeline(); // 숨겨져 있던 동안 폭을 못 쟀다
 }
 
 function renderDays(): void {
   const days = [...new Set(matches.map((m) => dayKey(m.startAt)))].sort().reverse();
   if (!selectedDay || !days.includes(selectedDay)) selectedDay = days[0] ?? null;
-  el.crumbView.textContent = view === 'days' ? '일자별' : view === 'pick' ? '편집할 클립 고르기' : view === 'edit' ? '클립 편집' : '하이라이트';
+  el.crumbView.textContent = view === 'days' ? '일자별' : view === 'kept' ? '★ 보관한 클립' : view === 'pick' ? '편집할 클립 고르기' : view === 'edit' ? '클립 편집' : '하이라이트';
   el.dayLabel.textContent = selectedDay ? dayText(selectedDay) : '';
   el.dayLabel.hidden = el.crumbSep2.hidden = view !== 'player' || !selectedDay;
   if (view !== 'days') return;
@@ -619,6 +623,64 @@ function renderDays(): void {
       return card;
     }),
   );
+}
+
+/** ★ 보관한 클립 모아 보기: 모든 날짜의 보관 클립을 날짜별(최근이 위)로. 누르면 그 판으로 가서 재생 */
+let keptDrawn = '';
+function renderKept(force = false): void {
+  if (view !== 'kept') return;
+  const list = matches.flatMap((m) => m.clips.filter((c) => c.kept).map((c) => ({ m, c }))).sort((a, b) => b.c.startAt - a.c.startAt);
+  // 달라진 것이 없으면 다시 그리지 않는다 (썸네일·미리 재생이 끊기지 않게)
+  const sig = JSON.stringify(list.map(({ m, c }) => [c.id, !!c.missing, matchTitle(m), c.engagements?.length ?? 0]));
+  if (!force && sig === keptDrawn) return;
+  keptDrawn = sig;
+  const body = $('keptBody');
+  $('keptInfo').textContent = list.length ? `★ 보관한 클립 ${list.length}개 · 누르면 그 판에서 재생됩니다` : '';
+  if (!list.length) {
+    const empty = h('div', 'kept-empty');
+    empty.append(h('b', undefined, '아직 ★ 보관한 클립이 없습니다'), h('div', undefined, '영상 화면에서 남기고 싶은 클립에 ★ 를 누르면 여기에 모입니다.'));
+    body.replaceChildren(empty);
+    return;
+  }
+  const days = [...new Set(list.map((x) => dayKey(x.c.startAt)))];
+  body.replaceChildren(
+    ...days.map((d) => {
+      const mine = list.filter((x) => dayKey(x.c.startAt) === d);
+      const box = h('section', 'picker-group');
+      const head = h('div', 'picker-group-head');
+      head.append(h('b', undefined, dayText(d)), h('span', 'muted', `${mine.length}개`));
+      const grid = h('div', 'picker-grid');
+      grid.append(...mine.map(({ m, c }) => keptCard(m, c)));
+      box.append(head, grid);
+      return box;
+    }),
+  );
+}
+
+function keptCard(m: Match, c: ClipView): HTMLElement {
+  const card = h('div', 'picker-card');
+  const open = h('button', 'kept-card');
+  const pic = h('div', 'picker-pic');
+  const canvas = ClipThumbs.canvas('');
+  pic.append(canvas, h('span', 'picker-len', fmtSec(c.duration)));
+  if (!c.missing) thumbs.fill(canvas, c);
+  const n = clipName(c, m.recorded ? m.startAt : undefined);
+  const text = h('div', 'picker-text');
+  text.append(h('b', 'kept-match', matchTitle(m)), h('span', 'muted', n.time), h('span', n.fight ? 'fight' : 'muted', c.missing ? '파일 없음' : n.what));
+  open.append(pic, text);
+  open.title = `${matchTitle(m)} · ${n.tip}`;
+  open.addEventListener('click', () => {
+    setView('player');
+    selectMatch(m.key, { autoload: false });
+    const main = mainFight(c);
+    loadClip(c, main ? Math.max(0, (main.start - c.startAt) / 1000 - 3) : 0);
+  });
+  const off = h('button', 'kept-off');
+  off.append(icon('starOn'));
+  off.title = '보관 해제 (이 목록에서 빠지고 자동 정리 대상이 됨)';
+  off.addEventListener('click', () => void guard(() => api.setClipKept(c.id, false)));
+  card.append(open, off);
+  return card;
 }
 
 /** 일자 카드 → 그 날 가장 최근 판을 영상 화면으로 */
@@ -1282,6 +1344,7 @@ function renderAll(): void {
   renderMatchPick();
   renderPlayerHead();
   renderTimeline();
+  renderKept();
   picker.sync();
 }
 
@@ -1532,6 +1595,7 @@ el.video.addEventListener('ended', () => {
 
 el.navPlayer.addEventListener('click', () => setView('player'));
 el.navDays.addEventListener('click', () => setView('days'));
+el.navKept.addEventListener('click', () => setView('kept'));
 el.dayLabel.addEventListener('click', () => setView('days'));
 
 // ---------- 재생 버튼 · 시간 · 배속 ----------
