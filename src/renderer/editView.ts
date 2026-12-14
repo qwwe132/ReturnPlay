@@ -1,4 +1,5 @@
 import type { ClipView, Notice, RendererApi } from '../shared/types';
+import { askConfirm } from './ask';
 import {
   allSoundsOn,
   comfortableSeconds,
@@ -432,7 +433,7 @@ export class EditView {
   private async save(): Promise<void> {
     if (this.saving || !this.items.length) return;
     const plan = this.plan();
-    if (plan.quality === 'bad' && !confirm(`${this.size}MB 에 담기에는 길어서 화면이 많이 뭉개집니다 (${plan.height}p).\n그래도 저장할까요?`)) return;
+    if (plan.quality === 'bad' && !(await askConfirm(`그래도 저장할까요?\n${this.size}MB 에 담기에는 길어서 화면이 많이 뭉개집니다 (${plan.height}p).`, { ok: '저장' }))) return;
     this.pause();
     this.done = this.error = null;
     this.saving = { ratio: 0, attempt: 1 };
