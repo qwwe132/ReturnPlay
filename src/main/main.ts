@@ -1439,6 +1439,29 @@ function setupIpc(): void {
     await fs.promises.copyFile(c.filePath, target);
     return target;
   });
+  // 클립 파일을 클립보드에 (탐색기·메신저에 Ctrl+V). Electron 의 clipboard 는 파일 목록을 못 넣어서 PowerShell 로 넣는다.
+  // 경로는 명령 문자열에 끼우지 않고 환경 변수로 넘긴다 (한글·따옴표가 든 경로도 그대로)
+  ipcMain.handle(Invoke.copyClipFile, async (_e, id: string): Promise<void> => {
+    const c = store.clips.find((x) => x.id === id);
+    if (!c) throw new Error('클립을 찾지 못했습니다');
+    if (!fs.existsSync(c.filePath)) throw new Error('클립 파일이 없습니다 (지워졌거나 옮겨짐)');
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -LiteralPath $env:RETURNPLAY_COPY_PATH'],
+        { windowsHide: true, timeout: 10_000, env: { ...process.env, RETURNPLAY_COPY_PATH: c.filePath } },
+        (err) => (err ? reject(new Error('클립 파일을 복사하지 못했습니다')) : resolve()),
+      );
+    });
+  });
+  // 클립을 창 밖(탐색기·메신저)으로 끌어다 놓기
+  ipcMain.on(Invoke.dragClip, (e, id: string) => {
+    const c = store.clips.find((x) => x.id === id);
+    if (!c || !fs.existsSync(c.filePath)) return;
+    const icon = nativeImage.createFromPath(iconPath('icon.png')).resize({ width: 48 });
+    if (icon.isEmpty()) return; // 아이콘이 비면 startDrag 가 던진다
+    e.sender.startDrag({ file: c.filePath, icon });
+  });
 
   ipcMain.handle(Invoke.editProbe, async (_e, ids: string[]): Promise<EditClipInfo[]> => {
     const list = store.clips.filter((c) => ids.includes(c.id));

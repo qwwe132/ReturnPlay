@@ -583,6 +583,10 @@ export interface RendererApi {
   revealClip(id: string): Promise<void>;
   /** 클립 파일을 원본 그대로 다른 곳에 복사. 저장 위치를 묻고, 취소하면 null */
   exportClip(id: string): Promise<string | null>;
+  /** 클립 파일을 클립보드에 복사 (탐색기·메신저에 바로 붙여 넣을 수 있음) */
+  copyClipFile(id: string): Promise<void>;
+  /** 클립 파일을 창 밖으로 끌어다 놓기 시작 (dragstart 안에서 부른다) */
+  dragClip(id: string): void;
   /** 클립 편집: 길이·화면 크기·소리 구성 읽기 (읽지 못한 클립은 빠짐) */
   editProbe(ids: string[]): Promise<EditClipInfo[]>;
   /** 클립 편집 미리 듣기: 게임·게임 외·마이크 6채널 16비트 PCM */
@@ -683,6 +687,8 @@ export const Invoke = {
   deleteClip: 'clip:delete',
   revealClip: 'clip:reveal',
   exportClip: 'clip:export',
+  copyClipFile: 'clip:copy-file',
+  dragClip: 'clip:drag',
   editProbe: 'edit:probe',
   editAudio: 'edit:audio',
   editSave: 'edit:save',

@@ -184,8 +184,9 @@
           <button id="btnKeep" class="icon-btn" title="보관 (자동 정리에서 제외)" data-icon="star"></button>
           <button id="btnEdit" class="icon-btn labeled" data-label="편집" title="이 클립만 편집 — 자르고 소리를 골라 새 영상으로 저장" data-icon="scissors"></button>
           <button id="btnExport" class="icon-btn labeled" data-label="내보내기" title="내보내기 — 클립을 원본 화질 그대로 다른 곳에 저장" data-icon="export"></button>
+          <button id="btnCopy" class="icon-btn" title="클립 파일 복사 (Ctrl+C) — 디스코드·탐색기에 Ctrl+V 로 바로 붙여 넣을 수 있습니다. 영상을 창 밖으로 끌어다 놓아도 됩니다" data-icon="copy"></button>
           <button id="btnReveal" class="icon-btn" title="폴더에서 보기" data-icon="folder"></button>
-          <button id="btnDelete" class="icon-btn" title="이 클립 삭제" data-icon="trash"></button>
+          <button id="btnDelete" class="icon-btn" title="이 클립 삭제 (Delete)" data-icon="trash"></button>
         </div>
 
         <!-- 가운데: 큰 화면 -->
@@ -342,6 +343,46 @@
         </div>
       </div>
     </div>
+    <!-- 단축키 목록 (설정 → 앱 정보) -->
+    <div id="keysModal" class="modal confirm" hidden>
+      <div class="modal-box confirm-box wide keys-box" role="dialog" aria-labelledby="keysTitle">
+        <div class="confirm-body">
+          <b id="keysTitle">단축키 목록</b>
+          <h4>어디서나 (게임 중에도)</h4>
+          <dl class="keys-list">
+            <dt><kbd id="keysHotkey">F9</kbd></dt><dd>방금 장면을 클립으로 저장 (설정 → 클립 → 마커 단축키에서 바꿈)</dd>
+          </dl>
+          <h4>영상 볼 때</h4>
+          <dl class="keys-list">
+            <dt><kbd>Space</kbd></dt><dd>재생 / 일시정지</dd>
+            <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>5초 뒤로 / 앞으로</dd>
+            <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>프레임 뒤로 / 앞으로 (Shift 와 함께 누르면 1프레임)</dd>
+            <dt><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>이전 / 다음 교전</dd>
+            <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>배속 한 단계 느리게 / 빠르게</dd>
+            <dt><kbd>M</kbd></dt><dd>소리 끄기 / 켜기</dd>
+            <dt><kbd>F</kbd></dt><dd>전체 화면 (영상 더블클릭도 같음)</dd>
+          </dl>
+          <h4>보고 있는 클립</h4>
+          <dl class="keys-list">
+            <dt><kbd>S</kbd></dt><dd>★ 보관 / 보관 해제</dd>
+            <dt><kbd>Ctrl</kbd>+<kbd>C</kbd></dt><dd>클립 파일 복사 (디스코드·탐색기에 Ctrl+V)</dd>
+            <dt><kbd>Delete</kbd></dt><dd>클립 삭제 (확인 창이 뜸)</dd>
+          </dl>
+          <h4>편집 화면</h4>
+          <dl class="keys-list">
+            <dt><kbd>Space</kbd></dt><dd>재생 / 일시정지</dd>
+            <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>5초 뒤로 / 앞으로</dd>
+            <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>1프레임 뒤로 / 앞으로</dd>
+            <dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>지금 클립의 시작 / 끝 찍기</dd>
+            <dt><kbd>Ctrl</kbd>+휠</dt><dd>타임라인 확대 / 축소</dd>
+            <dt><kbd>Esc</kbd></dt><dd>클립 고르기 취소</dd>
+          </dl>
+        </div>
+        <div class="confirm-actions">
+          <button id="keysClose" class="btn accent">닫기</button>
+        </div>
+      </div>
+    </div>
     <!-- 노란 테두리 알림창 (윈도우 10 에서 자동이 창 캡처로 내려갔을 때 한 번) -->
     <div id="borderModal" class="modal confirm" hidden>
       <div class="modal-box confirm-box wide" role="dialog" aria-labelledby="borderModalTitle">
@@ -465,7 +506,7 @@
             <label class="field" title="장면이 끝난 뒤 누르는 경우가 많아 앞을 길게 잡습니다"><span class="fl">F9 직접 저장 앞</span><span class="ctl"><input id="setManualPre" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
             <label class="field"><span class="fl">F9 직접 저장 뒤</span><span class="ctl"><input id="setManualPost" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
             <label class="field"><span class="fl">최대 클립 길이</span><span class="ctl"><input id="setMax" class="inp tiny" type="number" min="10" /><span class="unit">초</span></span></label>
-            <label class="field"><span class="fl">마커 단축키</span><span class="ctl"><input id="setHotkey" class="inp tiny" placeholder="F9" /><span class="unit"></span></span></label>
+            <label class="field" title="칸을 누른 뒤 쓸 키를 누르면 바뀝니다 (Ctrl·Alt·Shift 와 함께 눌러도 됩니다). Backspace 는 F9 로 되돌리기, Esc 는 그대로 두기"><span class="fl">마커 단축키</span><span class="ctl"><input id="setHotkey" class="inp tiny hotkey-inp" placeholder="F9" readonly spellcheck="false" /><span id="setHotkeyHint" class="unit"></span></span></label>
             <label class="check" title="끄면 연습 모드는 판 기록과 자동 클립을 남기지 않습니다. F9 직접 저장은 그대로 됩니다"><input id="setSavePractice" type="checkbox" /> 연습 모드도 저장</label>
             <h3 class="sub" title="PvP 점수가 0이고 F9 마커도 없는 클립 (동물 사냥 등)">사냥/불확실 클립</h3>
             <label class="check" title="끄면 PvP 교전과 F9 마커만 저장합니다. 끄고 저장할 때 이미 있는 사냥/불확실 클립을 지울지 묻습니다"><input id="setSaveUncertain" type="checkbox" /> 저장하기</label>
@@ -537,6 +578,7 @@
               <button id="btnReleases" class="btn small" title="GitHub 릴리스 페이지를 브라우저로 엽니다">업데이트 내역</button>
               <button id="btnSite" class="btn small" title="ReturnPlay 소개 페이지를 브라우저로 엽니다">소개 페이지</button>
               <button id="btnWelcome" class="btn small" title="처음 실행할 때 나오는 사용 안내를 다시 봅니다">사용 안내</button>
+              <button id="btnKeys" class="btn small" title="재생·클립·편집 화면에서 쓰는 키보드 단축키를 한 화면에 모아 봅니다">단축키 목록</button>
             </div>
           </section>
           <p class="credit">녹화 엔진: OBS Studio (libobs, GPL-2.0)</p>

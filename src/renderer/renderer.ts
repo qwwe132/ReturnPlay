@@ -30,6 +30,7 @@ import { BAR_COLOR_KEYS, BAR_COLOR_LABELS, BAR_PRESET_COLORS, isProtectedClip, i
 import { APP_NAME } from '../shared/brand';
 import { audioTrackCount, megabytesPerMinute, recordSize, videoBitrateFor } from '../shared/recordQuality';
 import { CHARACTER_NAMES, characterName, countsFromEngagements, gameTitle } from '../shared/characters';
+import { hotkeyFromKey } from '../shared/hotkey';
 import { askConfirm } from './ask';
 import { fillIcons, ICONS } from './icons';
 import { MicTest } from './micTest';
@@ -89,6 +90,7 @@ const el = {
   btnNextEng: $<HTMLButtonElement>('btnNextEng'),
   btnReveal: $<HTMLButtonElement>('btnReveal'),
   btnExport: $<HTMLButtonElement>('btnExport'),
+  btnCopy: $<HTMLButtonElement>('btnCopy'),
   btnKeep: $<HTMLButtonElement>('btnKeep'),
   btnFbYes: $<HTMLButtonElement>('btnFbYes'),
   btnFbNo: $<HTMLButtonElement>('btnFbNo'),
@@ -670,7 +672,8 @@ function keptCard(m: Match, c: ClipView): HTMLElement {
   const text = h('div', 'picker-text');
   text.append(h('b', 'kept-match', matchTitle(m)), h('span', 'muted', n.time), h('span', n.fight ? 'fight' : 'muted', c.missing ? '파일 없음' : n.what));
   open.append(pic, text);
-  open.title = `${matchTitle(m)} · ${n.tip}`;
+  open.title = `${matchTitle(m)} · ${n.tip}\n창 밖으로 끌어다 놓으면 파일이 갑니다`;
+  dragOut(open, () => c);
   open.addEventListener('click', () => {
     setView('player');
     selectMatch(m.key, { autoload: false });
@@ -806,10 +809,11 @@ function renderPlayerHead(): void {
   el.emptyPlayer.style.display = clip ? 'none' : '';
   el.video.style.visibility = clip ? 'visible' : 'hidden';
   el.btnReveal.disabled = el.btnDelete.disabled = el.btnKeep.disabled = el.btnExport.disabled = !clip;
+  el.btnCopy.disabled = !clip || !!clip.missing;
   $<HTMLButtonElement>('btnEdit').disabled = !clip || clip.missing;
   setIcon(el.btnKeep, clip?.kept ? 'starOn' : 'star');
   el.btnKeep.classList.toggle('on', !!clip?.kept);
-  el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨)' : '보관 (자동 정리에서 제외)';
+  el.btnKeep.title = clip?.kept ? '보관 해제 (자동 정리 대상이 됨) (S)' : '보관 (자동 정리에서 제외) (S)';
   for (const b of [el.btnBack5, el.btnBackFrame, el.vcPlay, el.btnFwdFrame, el.btnFwd5]) b.disabled = !clip;
   renderVcMarks();
   updateFbButtons();
@@ -1599,6 +1603,29 @@ el.btnExport.addEventListener('click', () => {
     if (out) toast({ level: 'info', message: `내보냄: ${out}` });
   }).finally(() => el.btnExport.classList.remove('busy'));
 });
+/** 클립 파일을 클립보드에 — 메신저·탐색기에 Ctrl+V 로 바로 붙일 수 있게 */
+function copyClipFile(id: string): void {
+  if (el.btnCopy.classList.contains('busy')) return;
+  el.btnCopy.classList.add('busy');
+  void guard(async () => {
+    await api.copyClipFile(id);
+    toast({ level: 'success', message: '클립 파일을 복사했습니다. 디스코드·탐색기에 Ctrl+V 로 붙여 넣으세요' });
+  }).finally(() => el.btnCopy.classList.remove('busy'));
+}
+el.btnCopy.addEventListener('click', () => {
+  const c = selectedClip();
+  if (c && !c.missing) copyClipFile(c.id);
+});
+/** 끌어서 창 밖(메신저·탐색기)에 놓으면 클립 파일이 간다. 기본 끌기(그림·글자)는 막고 파일 끌기로 바꾼다 */
+function dragOut(node: HTMLElement, clip: () => ClipView | undefined): void {
+  node.draggable = true;
+  node.addEventListener('dragstart', (e) => {
+    e.preventDefault();
+    const c = clip();
+    if (c && !c.missing) api.dragClip(c.id);
+  });
+}
+dragOut(el.video, selectedClip);
 el.btnKeep.addEventListener('click', () => {
   const c = selectedClip();
   if (c) void guard(() => api.setClipKept(c.id, !c.kept));
@@ -2792,6 +2819,7 @@ document.addEventListener('keydown', (e) => {
 // 앱 창에 포커스가 있을 때: Space = 재생/일시정지, ←/→ = 5초, ,/. = 1프레임, Alt+←/→ = 이전/다음 교전, Esc = 설정 닫기
 // 캡처 단계: 영상에 포커스가 있을 때 브라우저 기본 화살표 동작과 겹치지 않게
 document.addEventListener('keydown', (e) => {
+  if (e.target === el.setHotkey) return; // 단축키 칸은 누른 키를 직접 받는다 (Esc 로 설정 창이 닫히지 않게)
   if (e.code === 'Escape' && !el.speedPop.hidden) {
     setSpeedPop(false);
     return;
@@ -2815,6 +2843,15 @@ document.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
     el.video.muted = !el.video.muted;
+  } else if (e.code === 'KeyC' && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && selectedClip() && !window.getSelection()?.toString()) {
+    e.preventDefault();
+    el.btnCopy.click();
+  } else if (e.code === 'KeyS' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat && selectedClip()) {
+    e.preventDefault();
+    el.btnKeep.click();
+  } else if (e.code === 'Delete' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat && selectedClip()) {
+    e.preventDefault();
+    el.btnDelete.click();
   } else if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey && selectedClip()) {
     e.preventDefault();
     toggleFullscreen();
@@ -2925,6 +2962,58 @@ welcomeModal.addEventListener('keydown', (e) => {
   e.stopPropagation();
   closeWelcome();
 });
+// ---------- 단축키 목록 (설정 → 앱 정보) ----------
+const keysModal = $('keysModal');
+$('btnKeys').addEventListener('click', () => {
+  el.settingsModal.hidden = true;
+  $('keysHotkey').textContent = el.hotkeyLabel.textContent || 'F9';
+  keysModal.hidden = false;
+  $('keysClose').focus();
+});
+$('keysClose').addEventListener('click', () => (keysModal.hidden = true));
+keysModal.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  keysModal.hidden = true;
+});
+keysModal.addEventListener('click', (e) => {
+  if (e.target === keysModal) keysModal.hidden = true;
+});
+
+// ---------- 마커 단축키: 칸을 누르고 쓸 키를 누르면 잡힌다 ----------
+{
+  const hint = $('setHotkeyHint');
+  let before = '';
+  el.setHotkey.addEventListener('focus', () => {
+    before = el.setHotkey.value;
+    hint.textContent = '쓸 키를 누르세요';
+  });
+  el.setHotkey.addEventListener('blur', () => (hint.textContent = ''));
+  el.setHotkey.addEventListener('keydown', (e) => {
+    if (e.code === 'Tab' || e.code === 'Enter' || e.code === 'NumpadEnter') return; // 칸 옮기기·저장은 그대로
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (e.code === 'Escape') {
+      el.setHotkey.value = before;
+      el.setHotkey.blur();
+      return;
+    }
+    if (e.code === 'Backspace') {
+      el.setHotkey.value = 'F9';
+      hint.textContent = 'F9 로 되돌림';
+      return;
+    }
+    const r = hotkeyFromKey(e);
+    if (r.kind === 'accel') {
+      el.setHotkey.value = r.accel;
+      hint.textContent = '저장을 누르면 바뀝니다';
+    } else if (r.kind === 'needModifier') hint.textContent = '글자·숫자 키는 Ctrl 이나 Alt 와 함께';
+    else if (r.kind === 'unsupported') hint.textContent = '이 키는 쓸 수 없습니다';
+  });
+}
+
 $('btnWelcome').addEventListener('click', () => {
   el.settingsModal.hidden = true;
   showWelcome();
