@@ -1047,7 +1047,10 @@ function onStoreSaveState(err: NodeJS.ErrnoException | null): void {
 let storeSaveNotification: Notification | null = null;
 
 // ---------- 새 버전 알림 + 앱 안 업데이트 (알려 주고, 사용자가 누르면 받아서 설치. 몰래 설치하지 않음, docs/decisions.md 2026-12-14) ----------
-const UPDATE_FIRST_CHECK_MS = 30_000;
+/** 앱을 켠 뒤 첫 확인까지. 켜자마자 게임을 켜는 사람이 많아, 게임 전에 알림이 뜨도록 바로 확인한다 (docs/decisions.md 2026-12-14) */
+const UPDATE_FIRST_CHECK_MS = 3_000;
+/** 첫 확인을 못 했을 때(PC 를 막 켜서 인터넷이 아직 안 붙음 등) 다시 해 볼 간격 */
+const UPDATE_RETRY_MS = [30_000, 5 * 60_000];
 const UPDATE_INTERVAL_MS = 6 * 3600_000;
 /** 마지막으로 확인한 더 높은 버전 (실패하면 이전 값 유지) */
 let latestUpdate: UpdateInfo | null = null;
@@ -1083,20 +1086,27 @@ async function checkUpdateNow(): Promise<UpdateNotice | null> {
   return latestUpdate && noticeOf(latestUpdate);
 }
 
-/** GitHub 릴리스 목록 확인. 테스트·꺼짐이면 안 하고, 실패(오프라인·GitHub 제한)는 조용히 넘어간다 (오류 보고도 안 보냄) */
-async function runUpdateCheck(): Promise<void> {
-  if (IS_TEST || !store.settings.checkUpdates || updateChecking) return;
+/** GitHub 릴리스 목록 확인. 테스트·꺼짐이면 안 하고, 실패(오프라인·GitHub 제한)는 조용히 넘어간다 (오류 보고도 안 보냄). 확인을 못 했으면 false */
+async function runUpdateCheck(): Promise<boolean> {
+  if (IS_TEST || !store.settings.checkUpdates || updateChecking) return true;
   updateChecking = true;
   try {
     latestUpdate = await fetchUpdate();
   } catch (e) {
     console.info('[update] 확인 못 함:', (e as Error).message);
-    return;
+    return false;
   } finally {
     updateChecking = false;
   }
   send(Events.update, updateNotice());
   maybeNotifyUpdate();
+  return true;
+}
+
+/** 앱을 켠 직후의 첫 확인. 못 했으면 조금 뒤 다시 해 본다 (그 뒤로는 6시간마다 하는 확인에 맡김) */
+async function firstUpdateCheck(retries = UPDATE_RETRY_MS): Promise<void> {
+  if ((await runUpdateCheck()) || !retries.length) return;
+  setTimeout(() => void firstUpdateCheck(retries.slice(1)), retries[0]).unref();
 }
 
 /** 창이 트레이에 숨어 있으면 윈도우 알림 한 번 (같은 버전은 한 번만). 게임 중이면 다음 기회(게임 감시 상태가 바뀔 때)로 */
@@ -1704,12 +1714,11 @@ app.whenReady().then(() => {
   void cleanupUncertain()
     .then(() => cleanupStorage())
     .then(() => ensurePortraits());
-  // 새 버전 확인: 시작 30초 뒤 한 번 + 켜 둔 동안 6시간마다 (테스트는 네트워크에 기대지 않게 안 함)
+  // 새 버전 확인: 켜고 3초 뒤 한 번(못 하면 30초·5분 뒤 다시) + 켜 둔 동안 6시간마다 (테스트는 네트워크에 기대지 않게 안 함)
   if (!IS_TEST) {
-    setTimeout(() => {
-      void cleanInstallers(UPDATE_DIR); // 지난 업데이트 때 받은 설치 파일
-      void runUpdateCheck();
-    }, UPDATE_FIRST_CHECK_MS);
+    setTimeout(() => void firstUpdateCheck(), UPDATE_FIRST_CHECK_MS);
+    // 지난 업데이트 때 받은 설치 파일 정리 (업데이트 직후에는 설치 파일이 아직 떠 있을 수 있어 조금 뒤에)
+    setTimeout(() => void cleanInstallers(UPDATE_DIR, updateFile ? path.basename(updateFile.path) : undefined), 60_000).unref();
     setInterval(() => void runUpdateCheck(), UPDATE_INTERVAL_MS);
   }
 
