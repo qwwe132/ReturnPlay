@@ -1,10 +1,10 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppLink, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type RecordCheckResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice } from '../shared/types';
+import { BAR_COLOR_KEYS, Events, Invoke, isProtectedClip, isUncertainClip, type AppLink, type AppState, type EngagementTag, type ClipFeedback, type DeleteClipsResult, type DeleteMatchRequest, type DeleteMatchesResult, type RecordCheckResult, type Clip, type ClipView, type FrameImage, type GameRecord, type MicDevice, type Rgb, type Settings, type StorageInfo, type UpdateNotice, type UpdateProgress } from '../shared/types';
 import { APP_NAME } from '../shared/brand';
 import { AutoSession } from './autoSession';
 import { BadgeCalibration } from './calibration';
@@ -27,6 +27,7 @@ import { feedbackUrl, flushTelemetry, initTelemetry, reportError, reportMatchMet
 import { buildMatchMetrics, metricsSummary, sampleRateFor, type DetectorMatchKA } from './matchMetrics';
 import { trayState, type TrayLevel } from './trayState';
 import { checkForUpdate, compareVersions, isReleasePage, parseVersion, RELEASE_PAGE_PREFIX, type UpdateInfo } from './updateCheck';
+import { cleanInstallers, downloadInstaller } from './updateDownload';
 import { versionLabel, type BuildInfo } from '../shared/appInfo';
 
 // 테스트(scripts/e2e-detect.mjs)가 사용자 설정을 건드리지 않도록 데이터 폴더를 바꿀 수 있게 함
@@ -127,6 +128,7 @@ function state(): AppState {
     dev: DEV,
     telemetry: { available: telemetryAvailable(), feedback: !!feedbackUrl() },
     update: updateNotice(),
+    updateProgress,
   };
 }
 
@@ -1044,7 +1046,7 @@ function onStoreSaveState(err: NodeJS.ErrnoException | null): void {
 }
 let storeSaveNotification: Notification | null = null;
 
-// ---------- 새 버전 알림 (자동 업데이트 아님: 알려 주고 릴리스 페이지만 엶, docs/decisions.md 2026-12-11) ----------
+// ---------- 새 버전 알림 + 앱 안 업데이트 (알려 주고, 사용자가 누르면 받아서 설치. 몰래 설치하지 않음, docs/decisions.md 2026-12-14) ----------
 const UPDATE_FIRST_CHECK_MS = 30_000;
 const UPDATE_INTERVAL_MS = 6 * 3600_000;
 /** 마지막으로 확인한 더 높은 버전 (실패하면 이전 값 유지) */
@@ -1064,8 +1066,9 @@ function updateNotice(): UpdateNotice | null {
   const s = store?.settings;
   if (!u || !s?.checkUpdates) return null;
   if (s.dismissedUpdate && compareVersions(u.version, s.dismissedUpdate) <= 0) return null;
-  return { version: u.version, url: u.url };
+  return noticeOf(u);
 }
+const noticeOf = (u: UpdateInfo): UpdateNotice => ({ version: u.version, url: u.url, canInstall: !!u.installer });
 
 /** 개발판에서만: 공개 릴리스가 없을 때도 시험하도록 확인 주소를 바꿀 수 있다 (가짜 목록) */
 function fetchUpdate(): Promise<UpdateInfo | null> {
@@ -1077,7 +1080,7 @@ function fetchUpdate(): Promise<UpdateInfo | null> {
 async function checkUpdateNow(): Promise<UpdateNotice | null> {
   latestUpdate = await fetchUpdate();
   send(Events.update, updateNotice());
-  return latestUpdate && { version: latestUpdate.version, url: latestUpdate.url };
+  return latestUpdate && noticeOf(latestUpdate);
 }
 
 /** GitHub 릴리스 목록 확인. 테스트·꺼짐이면 안 하고, 실패(오프라인·GitHub 제한)는 조용히 넘어간다 (오류 보고도 안 보냄) */
@@ -1104,12 +1107,82 @@ function maybeNotifyUpdate(): void {
   // 창이 보이면 배너로 충분 — 이 버전은 알린 것으로 친다
   if (!win || !win.isVisible()) {
     if (!Notification.isSupported()) return;
-    const n = new Notification({ title: `새 버전 ${u.version} 가 나왔어요`, body: '눌러서 ReturnPlay 를 열고 [받기] 를 누르면 릴리스 페이지가 열립니다.', icon: iconPath('icon.png') });
+    const n = new Notification({ title: `새 버전 ${u.version} 가 나왔어요`, body: '눌러서 ReturnPlay 를 열고 [지금 업데이트] 를 누르면 앱이 받아서 설치합니다.', icon: iconPath('icon.png') });
     n.on('click', showWindow);
     n.show();
     updateNotification = n; // 가비지 컬렉션되면 클릭 이벤트가 사라짐
   }
   store.updateSettings({ notifiedUpdate: u.version });
+}
+
+// ----- 앱 안 업데이트: 받기 → 크기·SHA-256 확인 → (판이 없을 때) 설치 파일을 조용히 실행하고 앱 종료 → 설치가 끝나면 앱이 다시 켜짐 -----
+const UPDATE_DIR = path.join(app.getPath('temp'), 'ReturnPlay-update');
+let updateProgress: UpdateProgress = { state: 'idle', version: '', received: 0, total: 0 };
+/** 받아서 확인까지 끝난 설치 파일 */
+let updateFile: { version: string; path: string } | null = null;
+
+function setUpdateProgress(p: UpdateProgress): void {
+  updateProgress = p;
+  send(Events.updateProgress, p);
+}
+
+/** 판이 진행 중이거나 게임이 켜져 있으면 설치하지 않는다 (녹화가 끊기고 판 기록이 잘림) */
+const updateBlockedByGame = () => auto.gameRunning || !!store.openGame();
+
+/** [지금 업데이트]: 받아 둔 파일이 있으면 바로 설치, 없으면 받고 나서 설치 */
+async function startUpdateInstall(): Promise<void> {
+  const u = latestUpdate;
+  if (!u?.installer) {
+    if (u && isReleasePage(u.url)) await shell.openExternal(u.url);
+    return;
+  }
+  if (updateProgress.state === 'downloading' || updateProgress.state === 'installing') return;
+  if (updateFile?.version === u.version && fs.existsSync(updateFile.path)) return runUpdateInstaller(u.version, updateFile.path);
+  const total = u.installer.size;
+  setUpdateProgress({ state: 'downloading', version: u.version, received: 0, total });
+  try {
+    await cleanInstallers(UPDATE_DIR, u.installer.name);
+    const file = await downloadInstaller(u.installer, UPDATE_DIR, {
+      userAgent: `ReturnPlay/${currentVersion()}`,
+      onProgress: (received) => setUpdateProgress({ state: 'downloading', version: u.version, received, total }),
+    });
+    updateFile = { version: u.version, path: file };
+  } catch (e) {
+    console.info('[update] 받지 못함:', (e as Error).message);
+    setUpdateProgress({ state: 'error', version: u.version, received: 0, total, error: (e as Error).message });
+    return;
+  }
+  runUpdateInstaller(u.version, updateFile.path);
+}
+
+/** 설치 파일 실행: /S 조용히, --updated 덮어 설치(바로가기·관리자 작업 유지), --force-run 끝나면 앱 다시 켜기. 설치 위치는 설치 파일이 레지스트리에서 읽는다 */
+function runUpdateInstaller(version: string, file: string): void {
+  const total = updateProgress.total;
+  if (updateBlockedByGame()) {
+    setUpdateProgress({ state: 'ready', version, received: total, total });
+    send(Events.notice, { level: 'info', message: `새 버전 ${version} 을 받아 두었습니다. 게임이 끝난 뒤 위쪽 [설치하고 다시 켜기] 를 눌러 주세요` });
+    return;
+  }
+  if (!app.isPackaged) {
+    // 개발판은 설치본을 건드리지 않는다 (받기·확인까지만 시험)
+    setUpdateProgress({ state: 'ready', version, received: total, total });
+    send(Events.notice, { level: 'info', message: `개발판에서는 설치하지 않습니다. 받은 파일: ${file}` });
+    return;
+  }
+  setUpdateProgress({ state: 'installing', version, received: total, total });
+  try {
+    const child = spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' });
+    child.on('error', (e) => {
+      console.info('[update] 설치 파일 실행 실패:', e.message);
+      setUpdateProgress({ state: 'error', version, received: 0, total, error: '설치 파일을 실행하지 못했습니다' });
+    });
+    child.unref();
+    // 설치 파일이 떴으면 앱을 끈다 (클립 저장 마무리는 before-quit 가 기다림). 설치가 끝나면 설치 파일이 앱을 다시 켠다
+    child.once('spawn', () => setTimeout(quitApp, 500));
+  } catch (e) {
+    console.info('[update] 설치 파일 실행 실패:', (e as Error).message);
+    setUpdateProgress({ state: 'error', version, received: 0, total, error: '설치 파일을 실행하지 못했습니다' });
+  }
 }
 
 function createWindow(): void {
@@ -1237,6 +1310,7 @@ function setupIpc(): void {
     const u = latestUpdate;
     if (u && isReleasePage(u.url)) await shell.openExternal(u.url);
   });
+  ipcMain.handle(Invoke.installUpdate, () => startUpdateInstall());
   ipcMain.handle(Invoke.appVersion, () => versionLabel(currentVersion(), app.isPackaged, __BUILD_INFO__));
   ipcMain.handle(Invoke.checkUpdateNow, () => checkUpdateNow());
   ipcMain.handle(Invoke.openAppLink, async (_e, link: AppLink) => {
@@ -1246,6 +1320,8 @@ function setupIpc(): void {
     const u = updateNotice();
     if (u) store.updateSettings({ dismissedUpdate: u.version });
     send(Events.update, null);
+    // 받아 뒀거나 실패한 상태였으면 배너도 같이 내린다 (받아 둔 파일은 남겨 두고, 설정 → 앱 정보에서 다시 시작할 수 있음)
+    if (updateProgress.state === 'ready' || updateProgress.state === 'error') setUpdateProgress({ state: 'idle', version: '', received: 0, total: 0 });
   });
   ipcMain.handle(Invoke.connectRecorder, () => connectRecorder());
   ipcMain.handle(Invoke.disconnectRecorder, () => recorder.disconnect());
@@ -1630,7 +1706,10 @@ app.whenReady().then(() => {
     .then(() => ensurePortraits());
   // 새 버전 확인: 시작 30초 뒤 한 번 + 켜 둔 동안 6시간마다 (테스트는 네트워크에 기대지 않게 안 함)
   if (!IS_TEST) {
-    setTimeout(() => void runUpdateCheck(), UPDATE_FIRST_CHECK_MS);
+    setTimeout(() => {
+      void cleanInstallers(UPDATE_DIR); // 지난 업데이트 때 받은 설치 파일
+      void runUpdateCheck();
+    }, UPDATE_FIRST_CHECK_MS);
     setInterval(() => void runUpdateCheck(), UPDATE_INTERVAL_MS);
   }
 
