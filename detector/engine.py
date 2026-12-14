@@ -65,6 +65,11 @@ HISTORY_SEC = 600.0
 # 시간으로 끊지 않으면 몇 분 떨어진 두 싸움이 하나로 붙고 최소화 중에는 끝난 교전이 나가지 못한다.
 # 화면 캡처 타임아웃 한 번(15초)으로는 끊기지 않게 그보다 길게
 FRAME_GAP_SEC = 20.0
+# 죽어 있는 동안의 팀원 교전 (2026-12-14). 죽으면 카메라가 팀원을 따라가 내 체력바가 화면에 없다.
+# - 부활 대기: HUD 는 그대로, 초상화만 어둡다 (detect_death). 초상화는 배지가 꺼지고 2~3초 뒤에 어두워지므로 그만큼 앞에서부터 본다
+# - 완전 사망 관전: 아래쪽 HUD(초상화·배지)가 통째로 없고 위쪽 시계는 간다 (analyze 의 spectating)
+# 둘 다 팀원 전투 링 + 화면의 적 체력바가 같이 보이면 교전으로 친다. 실측: 2026-12-10·12-11·12-12 녹화본
+DEATH_LEAD_SEC = 3.0
 # 시각이 뒤로 갔을 때(시스템 시계 보정) 직전 프레임과 새 프레임 사이로 칠 간격
 REBASE_STEP_SEC = 0.5
 
@@ -117,6 +122,9 @@ class Sample:
     team_combat: bool | None = None
     enemy_teams: frozenset[str] | None = None  # 내 캐릭터와 같은 화면에 체력바가 보인 적 팀 색 (enemy_bars 팔레트 키)
     team_trigger: bool = False  # 내 배지는 꺼져 있지만 팀원 전투 + 적이 보임
+    enemy_any: frozenset[str] | None = None  # 내 체력바와 상관없이 화면에 보인 적 팀 색 (죽어 있는 동안에만 쓴다)
+    spectating: bool = False  # 완전 사망 관전 화면: 판 진행 중인데 배지는 없고 위쪽 시계는 가는 프레임
+    watch: bool = False  # 죽어 있는 동안 본 팀원 교전 프레임 (_mark_watch 가 켠다)
     # 숫자 본보기가 없을 때: K/A 칸 글자 모양이 바뀐 시각 (이 샘플에서 확정된 변화)
     k_shape_event: float | None = None
     a_shape_event: float | None = None
@@ -170,6 +178,8 @@ class Engine:
         # (main.py 가 '체력바 색을 바꾸셨나요?' 안내를 띄운다)
         self.cb_hint_frames = 0
         self.bar_stats: dict[str, int] = {"seen": 0, "unknown": 0}
+        # 죽어 있는 동안의 팀원 교전도 잡을지 (앱 설정. 끄면 예전 동작 그대로)
+        self.spectate = True
         self.swords = swords or SwordModel.default()
         self.weights = dict(DEFAULT_WEIGHTS) | EXTRA_WEIGHTS | (weights or {})
         self.k_shape = ShapeChange()
@@ -228,7 +238,14 @@ class Engine:
         s.exit_score = exit_button_score(self.native_crop(frame, "exit_button", EXIT_SIZE))
         self._apply_match_events(self.match.update(t, combat, s.clock_ink, s.lobby, s.exit_score))
         if combat is None:
-            # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다
+            # 배지가 안 보이면 로비·로딩·암전 — 원본처럼 초상화/팀원 판독도 하지 않는다.
+            # 단, 판 진행 중이고 위쪽 시계가 가고 있으면 완전 사망 관전 화면 → 팀원 전투 링과 적 체력바만 읽는다
+            if self.spectate and self.match.in_match and s.clock_ink >= MIN_INK and s.lobby is False:
+                s.spectating = True
+                bars = [p.crop(frame, "team_bar1"), p.crop(frame, "team_bar2")]
+                rings = [p.crop(frame, "team_ring1"), p.crop(frame, "team_ring2")]
+                s.team_combat = bool(combat_slots(rings, bars))
+                s.enemy_any = enemy_teams(read_bars(frame, self.bar_palette))
             self._record_ka(s)
             return s
         face = channel_stats(p.crop(frame, "face"))
@@ -245,7 +262,8 @@ class Engine:
         # 내 체력바(자신 색)가 같은 화면에 있을 때만 적을 센다 — 카메라만 옮겨 멀리 있는 팀원 교전을 구경하는 장면은
         # 내가 갈 수 없는 싸움이라 내 교전이 아님 (2026-12-09 사용자 판정 #4). 킬 교전 25개에서 이 조건으로 잃은 것 없음
         me_on_screen = any(b.team == "self" for b in bars_on_screen)
-        s.enemy_teams = enemy_teams(bars_on_screen) if me_on_screen else frozenset()
+        s.enemy_any = enemy_teams(bars_on_screen)
+        s.enemy_teams = s.enemy_any if me_on_screen else frozenset()
         # 내 배지는 꺼져 있는데 팀원이 싸우고 내 화면에 적이 보임 = 내가 근처에 있는 팀원 교전
         s.team_trigger = not combat and s.team_combat and bool(s.enemy_teams)
         if self.ka_templates:
@@ -395,8 +413,11 @@ class Engine:
 
     def _finalize_ready(self, now: float) -> list[Engagement]:
         samples = list(self.samples)
+        if self.spectate:
+            self._mark_watch(samples)
         window = [
-            (s.t, None if s.combat is None else (s.combat or s.team_trigger))
+            # 관전 화면은 배지가 없어도 '교전 아님/팀원 교전'으로 확정 (None 으로 두면 죽기 직전 상태가 관전 내내 이어진다)
+            (s.t, (s.team_trigger if s.spectating else None) if s.combat is None else (s.combat or s.team_trigger))
             for s in samples
             if s.t > self.closed_until
         ]
@@ -438,6 +459,27 @@ class Engine:
             if waiting:
                 break
         return out
+
+    def _mark_watch(self, samples: list[Sample]) -> None:
+        """죽어 있는 동안 팀원 전투 링 + 적 체력바가 같이 보인 샘플을 팀원 교전으로 표시한다.
+        부활 대기인지는 초상화 밝기(사망 구간)로 보는데, 사망 구간은 5초 넘게 어두워야 확정되므로 뒤늦게 거슬러 표시된다
+        (구간은 끝나고 SETTLE_SEC 뒤에 닫히므로 그 전에 이어진다)."""
+        cand = [s for s in samples if not s.watch and s.t > self.closed_until and s.team_combat and s.enemy_any and not s.enemy_teams]
+        if not cand:
+            return
+        deaths: list[tuple[float, float]] | None = None
+        for s in cand:
+            if s.spectating:
+                dead = s.lobby is False
+            else:
+                if deaths is None:
+                    faces = [FaceStat(t=x.t, value=x.face_value, sat=x.face_sat) for x in samples if x.face_value is not None and x.face_sat is not None]
+                    deaths = real_deaths(detect_death(faces))
+                dead = any(d0 - DEATH_LEAD_SEC <= s.t <= d1 for d0, d1 in deaths)
+            if dead:
+                s.watch = True
+                s.enemy_teams = s.enemy_any
+                s.team_trigger = not s.combat
 
     def _note_interval(self, g: Engagement, status: str) -> None:
         if self.match_ka is not None:
@@ -545,6 +587,8 @@ class Engine:
             score = max(score, self.weights["enemyVisible"])
         if not any(s.swords for s in samples if start <= s.t <= end):
             signals.append("teammate_only")  # 내 배지 없이 팀원만 싸운 구간
+        if any(s.watch for s in samples if start <= s.t <= ext_end):
+            signals.append("spectate")  # 죽어 있는 동안 본 팀원 교전이 들어 있음 (앱이 "관전" 표시)
         extra: dict = {"enemy_samples": len(seen_enemy), "enemy_teams": teams}
         if ka_source:
             extra["ka_source"] = ka_source

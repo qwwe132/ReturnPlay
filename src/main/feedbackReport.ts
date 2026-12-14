@@ -72,6 +72,7 @@ const SIGNAL_TEXT: Record<string, string> = {
   enemy_visible: '적 보임',
   teammate_only: '나 없이 팀원 교전',
   teammate_death_far: '팀원 사망(화면 밖)',
+  spectate: '관전',
 };
 
 const p2 = (n: number) => String(n).padStart(2, '0');

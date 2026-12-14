@@ -2,7 +2,7 @@
 
 Electron 이 stdin 으로 JSON 한 줄씩 보낸다:
   {"type":"config","rois":{...},"reference":{...}|null,"dataDir":"...","collect":true,
-   "barColors":{"preset":"default|protan|deutan|tritan|custom","custom":{"self":[r,g,b],...}|null}}
+   "barColors":{"preset":"default|protan|deutan|tritan|custom","custom":{"self":[r,g,b],...}|null},"spectate":true}
   {"type":"bar_colors","preset":"...","custom":{...}|null}   # 게임 체력바 색 설정만 바꿈 (판·교전 상태 유지)
   {"type":"frame","t":<epoch ms>,"image":"<base64 png/jpg>"}
   {"type":"flush"}                                  # 감지 중지: 열린 교전 구간 마감
@@ -175,6 +175,8 @@ class Sidecar:
             if old:
                 self.engine.adopt_match(old)
             self.config_key = key
+        # 죽어 있는 동안의 팀원 교전 (앱 설정 "죽어 있는 동안 팀원 교전도 저장"). 판 중에 바꿔도 엔진은 그대로 두고 이것만 바꾼다
+        self.engine.spectate = bool(msg.get("spectate", True))
         self.collect = bool(msg.get("collect", True))
         self.size = size
         # 감지 기록: 켜져 있으면 config 마다 새 폴더 (이미 같은 세션이 열려 있으면 이어서 씀)

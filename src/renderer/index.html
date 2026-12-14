@@ -509,6 +509,7 @@
             <label class="field"><span class="fl">최대 클립 길이</span><span class="ctl"><input id="setMax" class="inp tiny" type="number" min="10" /><span class="unit">초</span></span></label>
             <label class="field" title="칸을 누른 뒤 쓸 키를 누르면 바뀝니다 (Ctrl·Alt·Shift 와 함께 눌러도 됩니다). Backspace 는 F9 로 되돌리기, Esc 는 그대로 두기"><span class="fl">마커 단축키</span><span class="ctl"><input id="setHotkey" class="inp tiny hotkey-inp" placeholder="F9" readonly spellcheck="false" /><span id="setHotkeyHint" class="unit"></span></span></label>
             <label class="check" data-hk-title="끄면 연습 모드는 판 기록과 자동 클립을 남기지 않습니다. {hk} 직접 저장은 그대로 됩니다"><input id="setSavePractice" type="checkbox" /> 연습 모드도 저장</label>
+            <label class="check" title="내가 죽어 있는 동안(부활 대기·관전) 팀원이 적과 싸운 장면도 클립으로 남깁니다. 이런 클립에는 &quot;관전&quot;이 붙습니다. 끄면 내가 살아 있을 때의 교전만 남깁니다"><input id="setSaveSpectate" type="checkbox" /> 죽어 있는 동안 팀원 교전도 저장 (관전)</label>
             <h3 class="sub" data-hk-title="PvP 점수가 0이고 {hk} 마커도 없는 클립 (동물 사냥 등)">사냥/불확실 클립</h3>
             <label class="check" data-hk-title="끄면 PvP 교전과 {hk} 마커만 저장합니다. 끄고 저장할 때 이미 있는 사냥/불확실 클립을 지울지 묻습니다"><input id="setSaveUncertain" type="checkbox" /> 저장하기</label>
             <label class="field" title="값을 바꿔 저장할 때와 판이 끝날 때 정리합니다. 넘으면 오래된 것부터 휴지통으로"><span class="fl">최대 개수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepCount" class="inp tiny" type="number" min="0" /><span class="unit">개</span></span></label>

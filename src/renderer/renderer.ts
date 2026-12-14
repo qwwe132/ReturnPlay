@@ -165,6 +165,7 @@ const el = {
   setAuto: $<HTMLInputElement>('setAuto'),
   setKeepSource: $<HTMLInputElement>('setKeepSource'),
   setSaveUncertain: $<HTMLInputElement>('setSaveUncertain'),
+  setSaveSpectate: $<HTMLInputElement>('setSaveSpectate'),
   setSavePractice: $<HTMLInputElement>('setSavePractice'),
   setKeepCount: $<HTMLInputElement>('setKeepCount'),
   setKeepDays: $<HTMLInputElement>('setKeepDays'),
@@ -851,7 +852,7 @@ function renderPlayerHead(): void {
     best
       ? state.dev
         ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}`
-        : `교전 ${engs.length}`
+        : `교전 ${engs.length}${sig.includes('spectate') ? ' · 관전' : ''}`
       : `${hotkeyName()} 마커`,
     clip.kept ? '★ 보관' : '',
     state.dev && clip.feedback?.length ? `판정 ${clip.feedback.length}` : '',
@@ -933,7 +934,7 @@ function renderTimeline(): void {
     const b = h('button', `tl-icon eng${pvp ? ' pvp' : ''}`);
     b.append(icon('swords'));
     const secs = Math.round((e.tag.end - e.tag.start) / 1000);
-    b.title = `교전 ${fmtClock(e.tag.start)} (${secs}초)${state.dev ? ` · PvP ${e.tag.score.toFixed(1)} · ${signalText(e.tag.signals)}` : e.tag.score > 0 ? '' : ' · 사냥/불확실'}`;
+    b.title = `교전 ${fmtClock(e.tag.start)} (${secs}초)${state.dev ? ` · PvP ${e.tag.score.toFixed(1)} · ${signalText(e.tag.signals)}` : e.tag.score > 0 ? (e.tag.signals.includes('spectate') ? ' · 관전' : '') : ' · 사냥/불확실'}`;
     const fb = engFeedback(e.clip, e.tag.start);
     if (fb) {
       b.append(h('span', `fb-badge ${fb.kind}`, fb.kind === 'confirm' ? '✓' : '✗'));
@@ -1494,6 +1495,7 @@ function renderSettings(): void {
   el.setAuto.checked = s.autoStartBuffer;
   el.setKeepSource.checked = s.keepSourceReplay;
   el.setSaveUncertain.checked = s.saveUncertain;
+  el.setSaveSpectate.checked = s.saveSpectate;
   el.setSavePractice.checked = s.savePractice;
   el.setKeepCount.value = String(s.uncertainKeepCount);
   el.setKeepDays.value = String(s.uncertainKeepDays);
@@ -2201,6 +2203,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       hotkey: el.setHotkey.value.trim() || 'F9',
       autoStartBuffer: el.setAuto.checked,
       saveUncertain: el.setSaveUncertain.checked,
+      saveSpectate: el.setSaveSpectate.checked,
       savePractice: el.setSavePractice.checked,
       uncertainKeepCount: Number(el.setKeepCount.value),
       uncertainKeepDays: Number(el.setKeepDays.value),
@@ -2248,6 +2251,7 @@ const SIGNAL_LABELS: Record<string, string> = {
   enemy_visible: '적 보임',
   teammate_only: '나 없이 팀원 교전',
   teammate_death_far: '팀원 사망(화면 밖)',
+  spectate: '관전',
   enemy_rings: '적 표시',
   ultimate_used: '궁극기',
 };
