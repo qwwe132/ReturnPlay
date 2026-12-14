@@ -383,7 +383,7 @@ function clipLine(c: Clip): string {
   const at = new Date(c.startAt);
   const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
   const engs = c.engagements ?? [];
-  if (!engs.length) return `${time} F9 마커 (${Math.round(c.duration)}초)`;
+  if (!engs.length) return `${time} ${store.settings.hotkey} 마커 (${Math.round(c.duration)}초)`;
   if (!DEV) return `${time} 교전 ${engs.length}`;
   const best = engs.reduce((a, b) => (b.score > a.score ? b : a));
   const sig = [...new Set(engs.flatMap((e) => e.signals).map((s) => SIGNAL_TEXT[s]).filter(Boolean))].join('·');
@@ -411,7 +411,7 @@ function notifySession(list: Clip[], g?: GameRecord): void {
   if (sure.length > 4) lines.push(`외 ${sure.length - 4}개`);
   if (unsure) lines.push(`사냥/불확실 ${unsure}개는 접어 둠`);
   const title = head + saved;
-  const body = lines.join('\n') || '교전 감지나 F9 마커로 저장된 클립이 없습니다.';
+  const body = lines.join('\n') || `교전 감지나 ${store.settings.hotkey} 마커로 저장된 클립이 없습니다.`;
   const skip = !store.settings.notifyMatchEnd ? 'off' : g?.practice ? 'practice' : store.openGame() ? 'in-match' : null;
   // E2E(scripts/e2e-auto.mjs)는 윈도우 알림 센터를 볼 수 없어 내용을 파일로 확인한다
   if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-notification.json'), JSON.stringify({ title, body, supported: Notification.isSupported(), skip }));
@@ -1706,7 +1706,7 @@ app.whenReady().then(() => {
       // 판 시작(m.t)은 로딩 화면 때로 잡혀 접속 기록보다 이를 수 있다 — 이벤트는 15초 뒤에 오므로 지금 기준으로 본다
       if (skipAsPractice(Date.now())) {
         skippedPractice = { startAt: m.t };
-        send(Events.notice, { level: 'info', message: '연습 모드 — 자동 저장 안 함 (F9 직접 저장은 됩니다. 설정 → 클립에서 바꿀 수 있음)' });
+        send(Events.notice, { level: 'info', message: `연습 모드 — 자동 저장 안 함 (${store.settings.hotkey} 직접 저장은 됩니다. 설정 → 클립에서 바꿀 수 있음)` });
         return;
       }
       matchTags = [];

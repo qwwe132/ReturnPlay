@@ -3,7 +3,7 @@ import type { Clip, EngagementTag } from './types';
 export interface ClipName {
   /** 판 시작 뒤 "9:40". 판 기록이 없으면 실제 시각 "20:36:41" */
   time: string;
-  /** "1킬 2어시", "교전", "사냥/불확실", "F9 저장" */
+  /** "1킬 2어시", "교전", "사냥/불확실", "직접 저장" */
   what: string;
   /** PvP 교전이 든 클립 */
   fight: boolean;
@@ -36,7 +36,7 @@ export function clipName(clip: Pick<Clip, 'startAt' | 'engagements' | 'markers'>
   ].filter(Boolean);
   return {
     time: matchStart === undefined ? clock : `${Math.floor(s / 60)}:${pad(s % 60)}`,
-    what: !main ? 'F9 저장' : !sure.length ? '사냥/불확실' : parts.join(' ') || '교전',
+    what: !main ? '직접 저장' : !sure.length ? '사냥/불확실' : parts.join(' ') || '교전',
     fight: sure.length > 0,
     tip: matchStart === undefined ? clock : `판 시작 ${Math.floor(s / 60)}분 ${s % 60}초 뒤 (${clock})`,
   };

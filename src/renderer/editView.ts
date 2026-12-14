@@ -566,7 +566,7 @@ export class EditView {
     const it = this.item!;
     $('editRange').textContent = `${this.items.length > 1 ? `${this.cur + 1}번 클립 ` : ''}${fmt(it.end - it.start)} (원본 ${fmt(it.start)} ~ ${fmt(it.end)} / ${fmt(it.info.duration)})`;
     const canFit = !!fightRange(it.clip, it.info.duration);
-    $('editFit').title = canFit ? '지금 클립을 감지된 교전의 3초 앞부터 2초 뒤까지로 자릅니다' : '이 클립에는 감지된 교전이 없습니다 (F9 직접 저장)';
+    $('editFit').title = canFit ? '지금 클립을 감지된 교전의 3초 앞부터 2초 뒤까지로 자릅니다' : '이 클립에는 감지된 교전이 없습니다 (직접 저장한 클립)';
     $('editFitAll').hidden = this.items.length < 2;
     for (const id of ['editIn', 'editOut', 'editWhole', 'editFitAll']) $<HTMLButtonElement>(id).disabled = saving;
     $<HTMLButtonElement>('editFit').disabled = !canFit || saving;

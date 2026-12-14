@@ -254,7 +254,7 @@
             <button id="btnEditPick" class="btn small" hidden title="클립을 골라 자르고 이어 붙여 새 영상으로 저장합니다">편집</button>
             <button id="btnPickDelete" class="btn small" hidden title="이 판의 사냥/불확실 클립을 골라서 영구 삭제">삭제할 클립 고르기</button>
             <div class="spacer"></div>
-            <span class="legend"><i class="lg-eng"></i>교전 <span class="dev-only"><i class="lg-pvp"></i>PvP 신호 </span><i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i>F9</span>
+            <span class="legend"><i class="lg-eng"></i>교전 <span class="dev-only"><i class="lg-pvp"></i>PvP 신호 </span><i class="lg-clip"></i>저장된 구간 <i class="lg-mark"></i><span class="hk">F9</span></span>
           </div>
           <div id="tlIcons" class="tl-icons"></div>
           <div id="tlTrack" class="tl-track" title="저장된 구간을 누르면 그 시점부터 재생">
@@ -328,7 +328,7 @@
               <button id="welcomeBar" class="btn small">체력바 색 설정 열기</button>
             </li>
             <li>
-              <b>자동으로 안 잡힌 장면은 <kbd id="welcomeHotkey">F9</kbd></b>
+              <b>자동으로 안 잡힌 장면은 <kbd class="hk">F9</kbd></b>
               <span>게임 중에 누르면 방금 장면을 바로 클립으로 저장합니다.</span>
             </li>
             <li>
@@ -350,7 +350,7 @@
           <b id="keysTitle">단축키 목록</b>
           <h4>어디서나 (게임 중에도)</h4>
           <dl class="keys-list">
-            <dt><kbd id="keysHotkey">F9</kbd></dt><dd>방금 장면을 클립으로 저장 (설정 → 클립 → 마커 단축키에서 바꿈)</dd>
+            <dt><kbd class="hk">F9</kbd></dt><dd>방금 장면을 클립으로 저장 (설정 → 클립 → 마커 단축키에서 바꿈)</dd>
           </dl>
           <h4>영상 볼 때</h4>
           <dl class="keys-list">
@@ -503,13 +503,13 @@
             <h3>클립</h3>
             <label class="field"><span class="fl">교전 앞</span><span class="ctl"><input id="setPre" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
             <label class="field"><span class="fl">교전 뒤</span><span class="ctl"><input id="setPost" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
-            <label class="field" title="장면이 끝난 뒤 누르는 경우가 많아 앞을 길게 잡습니다"><span class="fl">F9 직접 저장 앞</span><span class="ctl"><input id="setManualPre" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
-            <label class="field"><span class="fl">F9 직접 저장 뒤</span><span class="ctl"><input id="setManualPost" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
+            <label class="field" title="장면이 끝난 뒤 누르는 경우가 많아 앞을 길게 잡습니다"><span class="fl"><span><span class="hk">F9</span> 직접 저장 앞</span></span><span class="ctl"><input id="setManualPre" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
+            <label class="field"><span class="fl"><span><span class="hk">F9</span> 직접 저장 뒤</span></span><span class="ctl"><input id="setManualPost" class="inp tiny" type="number" min="1" /><span class="unit">초</span></span></label>
             <label class="field"><span class="fl">최대 클립 길이</span><span class="ctl"><input id="setMax" class="inp tiny" type="number" min="10" /><span class="unit">초</span></span></label>
             <label class="field" title="칸을 누른 뒤 쓸 키를 누르면 바뀝니다 (Ctrl·Alt·Shift 와 함께 눌러도 됩니다). Backspace 는 F9 로 되돌리기, Esc 는 그대로 두기"><span class="fl">마커 단축키</span><span class="ctl"><input id="setHotkey" class="inp tiny hotkey-inp" placeholder="F9" readonly spellcheck="false" /><span id="setHotkeyHint" class="unit"></span></span></label>
-            <label class="check" title="끄면 연습 모드는 판 기록과 자동 클립을 남기지 않습니다. F9 직접 저장은 그대로 됩니다"><input id="setSavePractice" type="checkbox" /> 연습 모드도 저장</label>
-            <h3 class="sub" title="PvP 점수가 0이고 F9 마커도 없는 클립 (동물 사냥 등)">사냥/불확실 클립</h3>
-            <label class="check" title="끄면 PvP 교전과 F9 마커만 저장합니다. 끄고 저장할 때 이미 있는 사냥/불확실 클립을 지울지 묻습니다"><input id="setSaveUncertain" type="checkbox" /> 저장하기</label>
+            <label class="check" data-hk-title="끄면 연습 모드는 판 기록과 자동 클립을 남기지 않습니다. {hk} 직접 저장은 그대로 됩니다"><input id="setSavePractice" type="checkbox" /> 연습 모드도 저장</label>
+            <h3 class="sub" data-hk-title="PvP 점수가 0이고 {hk} 마커도 없는 클립 (동물 사냥 등)">사냥/불확실 클립</h3>
+            <label class="check" data-hk-title="끄면 PvP 교전과 {hk} 마커만 저장합니다. 끄고 저장할 때 이미 있는 사냥/불확실 클립을 지울지 묻습니다"><input id="setSaveUncertain" type="checkbox" /> 저장하기</label>
             <label class="field" title="값을 바꿔 저장할 때와 판이 끝날 때 정리합니다. 넘으면 오래된 것부터 휴지통으로"><span class="fl">최대 개수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepCount" class="inp tiny" type="number" min="0" /><span class="unit">개</span></span></label>
             <label class="field" title="값을 바꿔 저장할 때와 판이 끝날 때 정리합니다. 지나면 휴지통으로"><span class="fl">보관 일수<small>0 = 무제한</small></span><span class="ctl"><input id="setKeepDays" class="inp tiny" type="number" min="0" /><span class="unit">일</span></span></label>
           </section>

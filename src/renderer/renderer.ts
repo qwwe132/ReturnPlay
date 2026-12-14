@@ -296,7 +296,7 @@ function renderRecorder(s: RecorderStatus): void {
     el.bufferStatus,
     s.bufferActive ? 'rec' : '',
     s.bufferActive ? '녹화 중' : '녹화 꺼짐',
-    s.bufferActive ? '최근 장면을 계속 기록하는 중입니다 (교전·F9 때만 클립으로 저장)' : '게임이 켜지면 자동으로 녹화를 시작합니다',
+    s.bufferActive ? `최근 장면을 계속 기록하는 중입니다 (교전·${hotkeyName()} 때만 클립으로 저장)` : '게임이 켜지면 자동으로 녹화를 시작합니다',
   );
   el.btnMark.disabled = !(s.connected && s.bufferActive);
   renderMainStatus();
@@ -430,6 +430,15 @@ const shownClips = (m: Match) => (seeUncertain() ? m.clips : m.clips.filter((c) 
 /** 화면에 보일 교전: 접었으면 PvP 점수가 있는 것만 */
 const shownEngs = (m: Match) => (seeUncertain() ? m.engs : m.engs.filter((e) => e.tag.score > 0));
 const uncertainCount = (m: Match) => m.clips.filter(isUncertainClip).length;
+
+/** 지금 마커 단축키 (기본 F9) — 안내 글자에 쓴다 */
+const hotkeyName = (): string => state.settings.hotkey || 'F9';
+/** 화면에 박아 둔 단축키 글자(.hk, data-hk-title 의 {hk})를 지금 단축키로 맞춘다 */
+function applyHotkeyText(): void {
+  const k = hotkeyName();
+  document.querySelectorAll<HTMLElement>('.hk').forEach((e) => (e.textContent = k));
+  document.querySelectorAll<HTMLElement>('[data-hk-title]').forEach((e) => (e.title = e.dataset.hkTitle!.replaceAll('{hk}', k)));
+}
 
 function selectedClip(): ClipView | undefined {
   return state.clips.find((c) => c.id === selectedId);
@@ -843,7 +852,7 @@ function renderPlayerHead(): void {
       ? state.dev
         ? `교전 ${engs.length} · PvP ${best.score.toFixed(1)}${sig.length ? ` (${signalText(sig)})` : ''}`
         : `교전 ${engs.length}`
-      : 'F9 마커',
+      : `${hotkeyName()} 마커`,
     clip.kept ? '★ 보관' : '',
     state.dev && clip.feedback?.length ? `판정 ${clip.feedback.length}` : '',
     clip.missing ? '파일 없음' : '',
@@ -936,7 +945,7 @@ function renderTimeline(): void {
   for (const k of m.marks) {
     const b = h('button', 'tl-icon mark');
     b.append(icon('diamond'));
-    b.title = `F9 마커 ${fmtClock(k.at)}`;
+    b.title = `${hotkeyName()} 마커 ${fmtClock(k.at)}`;
     b.addEventListener('click', () => loadClip(k.clip, Math.max(0, k.offset - 3)));
     items.push({ at: k.at, el: b });
   }
@@ -1521,6 +1530,7 @@ function renderSettings(): void {
   el.setDir.textContent = s.outputDir;
   el.setDir.title = s.outputDir;
   el.hotkeyLabel.textContent = s.hotkey;
+  applyHotkeyText();
   el.hotkeyLabel.style.textDecoration = state.hotkeyRegistered ? '' : 'line-through';
   el.btnMark.title = state.hotkeyRegistered ? '지금 장면 저장 (전역 단축키)' : '전역 단축키 등록 실패';
 }
@@ -1556,7 +1566,7 @@ function renderMainStatus(): void {
   } else if (rec && (s.phase === 'off' || s.phase === 'waiting')) {
     text = '녹화 중';
     cls = 'rec';
-    title = '최근 장면을 계속 기록하는 중입니다 (교전·F9 때만 클립으로 저장)';
+    title = `최근 장면을 계속 기록하는 중입니다 (교전·${hotkeyName()} 때만 클립으로 저장)`;
   } else if (s.phase === 'waiting' && !title) title = '게임이 켜지면 자동으로 녹화를 시작합니다';
   chip(el.autoStatus, cls, text, title);
 }
@@ -2931,7 +2941,6 @@ async function answerConsent(on: boolean): Promise<void> {
 // ---------- 처음 실행 안내 ----------
 const welcomeModal = $('welcomeModal');
 function showWelcome(): void {
-  $('welcomeHotkey').textContent = el.hotkeyLabel.textContent || 'F9';
   welcomeModal.hidden = false;
   $('welcomeClose').focus();
 }
@@ -2970,7 +2979,6 @@ welcomeModal.addEventListener('keydown', (e) => {
 const keysModal = $('keysModal');
 $('btnKeys').addEventListener('click', () => {
   el.settingsModal.hidden = true;
-  $('keysHotkey').textContent = el.hotkeyLabel.textContent || 'F9';
   keysModal.hidden = false;
   $('keysClose').focus();
 });
