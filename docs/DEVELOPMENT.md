@@ -16,7 +16,7 @@ npm run dist:release    # 공개용 (위는 시험용)
 - **공개용(GitHub 에 올릴 설치본)은 꼭 `npm run dist:release`** 로 만듭니다. 파일 이름은 `ReturnPlay-Setup-<버전>.exe` 이고, 커밋하지 않은 수정이 있으면 만들지 않고 멈춥니다
 - `npm run dist` 는 시험용입니다. 파일 이름이 `ReturnPlay-Setup-<버전>-test-<커밋>.exe` 이고 설정 → 앱 정보에도 "시험용"과 커밋이 나옵니다
   (커밋 안 한 수정이 섞였으면 이름에 `-dirty`, 앱 정보에 "+ 수정")
-- 녹화 프로그램 빌드(`npm run build:recorder`)는 Visual Studio 2019 Build Tools 와 OBS Studio 공식 배포판·소스가 필요합니다 — [recorder/README.md](../recorder/README.md)
+- 녹화 프로그램 빌드(`npm run build:recorder`)는 Visual Studio 2019 Build Tools 와 OBS Studio 공식 배포판·소스가 필요합니다. 프로젝트 폴더를 옮겼다면 `build\recorder-build` 폴더를 지우고 다시 빌드하세요 (CMake 캐시에 옛 경로가 남아 "CMake 구성 실패"가 남) — [recorder/README.md](../recorder/README.md)
 
 ## 개발 실행
 ```
@@ -108,6 +108,7 @@ npm run test:gamelog    # 게임 로그 → 판별 실험체 (gameLog.ts) + 판 
 npm run test:clipstart  # 교전 클립 시작점: 본게임 시작보다 앞으로 가지 않음 (clipWindow.ts·clipManager.ts, 만든 영상을 실제로 자름)
 npm run test:portrait   # 판 카드 실험체 얼굴 자르기 (portrait.ts)
 npm run test:processwatch  # 게임 감시: tasklist 출력 읽기와 PID 로 살아 있는지 확인 (processWatch.ts)
+npm run test:autosession   # 게임 감시: 게임 도중 녹화가 꺼졌을 때 다시 준비·재시도 횟수 (autoSession.ts, 가짜 녹화 프로그램)
 npm run test:update     # 새 버전 알림: 버전 비교·릴리스 고르기 (updateCheck.ts). 개발판에서 팝업·배너를 보려면 CLIP_ASSIST_FAKE_VERSION=0.3.0 으로 실행 (공개 릴리스가 없으면 CLIP_ASSIST_RELEASES_URL 로 가짜 목록 주소를 줌, 둘 다 개발판에서만)
                         # 윈도우 10 노란 테두리 알림창은 개발판에서 CLIP_ASSIST_FAKE_WIN10=1 로 실행하고 자동이 창 캡처로 내려가면 뜸 (윈도우 11 에서는 원래 안 뜸)
 npm run test:e2e        # 가짜 녹화 프로그램 + 앱 + 감지기 전체 흐름(1080/4K 캔버스) + 배지 보정 화면 + 게임 감시 자동 세션, 단계별 제한 시간
