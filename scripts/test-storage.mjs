@@ -166,4 +166,52 @@ test('판정 리포트: 종류별 개수·오탐 신호·놓친 교전 근처 �
       assert.equal(existsSync(file), true);
     });
   }
+
+  // ---- store.json 쓰기 실패 (디스크 가득 참 등): 던지지 않고, 원래 파일을 지키고, 나중에 다시 쓴다 ----
+  const { Store, writeStoreFile } = await import(pathToFileURL(outS).href);
+  const { rmSync } = await import('node:fs');
+  const wdir = path.join(dir, 'userdata-write');
+  mkdirSync(wdir);
+  const wfile = path.join(wdir, 'store.json');
+  const tmp = `${wfile}.tmp`;
+  // 임시 파일 자리에 폴더를 두면 열기가 실패한다 — 쓰기 실패를 흉내 낸다
+  const block = () => mkdirSync(tmp);
+  const unblock = () => rmSync(tmp, { recursive: true, force: true });
+
+  test('쓰기 실패: 던지고, 원래 store.json 은 그대로 둔다', () => {
+    writeStoreFile(wfile, '{"a":1}');
+    assert.equal(readFileSync(wfile, 'utf8'), '{"a":1}');
+    assert.equal(existsSync(tmp), false);
+    block();
+    assert.throws(() => writeStoreFile(wfile, '{"a":2}'));
+    assert.equal(readFileSync(wfile, 'utf8'), '{"a":1}');
+    unblock();
+  });
+
+  test('Store: 저장이 실패해도 던지지 않고 한 번만 알리며, 풀리면 밀린 내용까지 쓴다', () => {
+    rmSync(wfile, { force: true });
+    const st = new Store(wfile);
+    const seen = [];
+    st.onSaveState = (e) => seen.push(e ? 'fail' : 'ok');
+    const g1 = st.startGame('EternalReturn.exe', 1000);
+    assert.equal(st.savePending, false);
+    block();
+    // 판 끝 기록 — 0.4.0 에서 여기서 예외가 나 판 끝 처리가 끊겼다
+    assert.ok(st.endGame(g1.id, 2000, 'test'));
+    st.startGame('EternalReturn.exe', 3000);
+    assert.equal(st.savePending, true);
+    assert.deepEqual(seen, ['fail']);
+    assert.equal(st.flush(), false);
+    assert.deepEqual(seen, ['fail']);
+    // 파일에는 실패 전 내용이 남아 있다
+    assert.equal(JSON.parse(readFileSync(wfile, 'utf8')).games.length, 1);
+    unblock();
+    assert.equal(st.flush(), true);
+    assert.equal(st.savePending, false);
+    assert.deepEqual(seen, ['fail', 'ok']);
+    const games = JSON.parse(readFileSync(wfile, 'utf8')).games;
+    assert.equal(games.length, 2);
+    assert.equal(games[0].endAt, 2000);
+    assert.equal(existsSync(tmp), false);
+  });
 }
