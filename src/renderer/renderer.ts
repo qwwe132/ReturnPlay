@@ -1351,6 +1351,11 @@ function renderAll(): void {
 }
 
 const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)}GB`;
+/** 막대 옆 짧은 숫자: 10GB 이상은 정수, 그 아래는 소수 한 자리 (단위 없이) */
+const gbShort = (b: number) => {
+  const v = b / 1024 ** 3;
+  return v >= 10 ? String(Math.round(v)) : v.toFixed(1);
+};
 /** 저장할 공간이 사실상 없다고 보는 남은 공간 */
 const STORAGE_FULL_BYTES = 1024 ** 3;
 /** 위쪽 저장공간 막대. 한도를 정했으면 한도 대비 클립 합계, 아니면 저장 드라이브가 찬 정도 */
@@ -1362,10 +1367,10 @@ function renderStorageMeter(i: StorageInfo): void {
   let text = '';
   if (limit > 0) {
     ratio = i.totalBytes / limit;
-    text = `${gb(i.totalBytes)} / ${s.storageLimitGB}GB`;
+    text = `${gbShort(i.totalBytes)}/${s.storageLimitGB}GB`;
   } else if (i.freeBytes !== null && i.driveBytes) {
     ratio = 1 - i.freeBytes / i.driveBytes;
-    text = `클립 ${gb(i.totalBytes)} · 남음 ${gb(i.freeBytes)}`;
+    text = `${gbShort(i.freeBytes)}GB 남음`;
   }
   meter.hidden = ratio === null;
   if (ratio === null) return;
