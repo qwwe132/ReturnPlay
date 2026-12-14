@@ -1659,7 +1659,7 @@ el.tlUncertainChk.addEventListener('change', () => {
   } else renderAll();
 });
 el.video.addEventListener('error', () => {
-  if (selectedClip()) toast({ level: 'error', message: '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)' });
+  if (selectedClip()) toast({ level: 'error', message: CANNOT_PLAY });
 });
 // 한 클립이 끝나면 같은 판의 다음 클립으로
 el.video.addEventListener('ended', () => {
@@ -1676,9 +1676,14 @@ el.navKept.addEventListener('click', () => setView('kept'));
 el.dayLabel.addEventListener('click', () => setView('days'));
 
 // ---------- 재생 버튼 · 시간 · 배속 ----------
+const CANNOT_PLAY = '이 클립을 재생할 수 없습니다 (파일이 없거나 지원하지 않는 코덱)';
 function togglePlay(): void {
   if (!selectedClip()) return;
-  if (el.video.paused) void el.video.play();
+  // 파일이 없거나 못 읽는 클립이면 play() 가 거절된다 — 오류로 새지 않게 받고, 왜 안 되는지 알려 준다
+  if (el.video.paused)
+    void el.video.play().catch(() => {
+      if (el.video.error || !el.video.src) toast({ level: 'error', message: CANNOT_PLAY });
+    });
   else el.video.pause();
 }
 el.vcPlay.addEventListener('click', togglePlay);
@@ -2794,7 +2799,7 @@ document.addEventListener('keydown', (e) => {
       break;
     }
     case 'Space':
-      if (v.paused) void v.play();
+      if (v.paused) void v.play().catch(() => undefined);
       else v.pause();
       break;
     case 'ArrowLeft':
@@ -2838,8 +2843,7 @@ document.addEventListener('keydown', (e) => {
   if (view !== 'player') return;
   if (e.code === 'Space' && selectedClip()) {
     e.preventDefault();
-    if (el.video.paused) void el.video.play();
-    else el.video.pause();
+    togglePlay();
   } else if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
     el.video.muted = !el.video.muted;
