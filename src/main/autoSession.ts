@@ -13,6 +13,8 @@ interface Deps {
   clips: ClipManager;
   /** main.ts 의 connectRecorder (버퍼 자동 시작 포함) */
   connect: () => Promise<RecorderStatus>;
+  /** 녹화 준비 재시도 간격 (검사용. 기본 PREPARE_RETRY_MS) */
+  retryMs?: number[];
 }
 
 /**
@@ -27,6 +29,8 @@ interface Deps {
  */
 /** 게임 시작 때 녹화 준비(녹화 프로그램 연결·버퍼 시작)가 실패하면 이 간격으로 다시 해 본다 (세션이 살아 있는 동안만) */
 export const PREPARE_RETRY_MS = [5_000, 15_000, 30_000, 60_000];
+/** 한 게임 실행에서 '게임 도중 녹화가 꺼진 뒤 다시 준비'를 해 보는 최대 횟수 (계속 죽는 녹화 프로그램을 끝없이 되살리지 않게) */
+export const MAX_RECOVERIES = 3;
 
 export class AutoSession extends EventEmitter {
   private readonly watcher: ProcessWatcher;
@@ -34,12 +38,17 @@ export class AutoSession extends EventEmitter {
   private token = 0;
   /** 진행 중인 게임 종료 정리 — 새 게임 시작은 이게 끝난 뒤에 녹화 상태를 본다 */
   private stopping: Promise<void> | null = null;
+  /** 녹화 준비(재시도 포함)를 돌리고 있는 세션 — 같은 세션에서 겹쳐 돌리지 않는다. 지난 세션의 것은 스스로 멈춘다 */
+  private preparingFor: number | null = null;
+  private recoveries = 0;
   status: AutoStatus = { phase: 'off', game: null };
 
   constructor(private readonly d: Deps) {
     super();
     this.watcher = new ProcessWatcher({ names: () => parseNames(this.settings.gameProcess) });
     this.watcher.on('start', (name: string) => void this.onGameStart(name));
+    // 게임 도중 녹화 프로그램이 죽고 다시 띄우기도 실패함 → 게임이 켜져 있는 동안 다시 준비한다
+    this.d.recorder.on('restart-failed', () => void this.recover());
     this.watcher.on('stop', () => {
       const job = this.onGameStop().finally(() => {
         if (this.stopping === job) this.stopping = null;
@@ -89,21 +98,8 @@ export class AutoSession extends EventEmitter {
     // 직전 게임의 종료 정리가 아직 돌고 있으면 끝난 뒤의 녹화 상태를 보고 준비한다 (정리는 새 세션을 보면 멈춘다)
     if (this.stopping) await this.stopping.catch(() => undefined);
 
-    for (let attempt = 0; alive(); attempt++) {
-      const error = await this.prepare();
-      if (!alive()) return;
-      if (error === null) break;
-      const delay = PREPARE_RETRY_MS[attempt];
-      if (delay === undefined) {
-        this.fail(error);
-        return;
-      }
-      this.fail(`${error} — ${Math.round(delay / 1000)}초 뒤 다시 시도합니다`);
-      await new Promise<void>((r) => setTimeout(r, delay).unref());
-      if (!alive()) return;
-      this.setStatus({ ...this.status, phase: 'connecting', message: '녹화 준비 다시 시도 중' });
-    }
-    if (!alive()) return;
+    this.recoveries = 0;
+    if (!(await this.prepareWithRetry(token, alive))) return;
     if (this.settings.detectEnabled) this.d.detector.start();
     this.setStatus({
       ...this.status,
@@ -111,6 +107,54 @@ export class AutoSession extends EventEmitter {
       message: this.settings.detectEnabled ? '게임 중 — 교전 감지 중' : '게임 중 — 리플레이 버퍼 켜짐 (감지 꺼짐)',
     });
     this.emit('notice', { level: 'info', message: `${game} 감지 — 리플레이 버퍼${this.settings.detectEnabled ? '·교전 감지' : ''} 시작` });
+  }
+
+  /** 녹화 준비를 될 때까지 간격을 두고 다시 해 본다. 됐으면 true, 포기했거나 세션이 끝났으면 false */
+  private async prepareWithRetry(token: number, alive: () => boolean): Promise<boolean> {
+    if (this.preparingFor === token) return false;
+    this.preparingFor = token;
+    try {
+      const waits = this.d.retryMs ?? PREPARE_RETRY_MS;
+      for (let attempt = 0; alive(); attempt++) {
+        const error = await this.prepare();
+        if (!alive()) return false;
+        if (error === null) return true;
+        const delay = waits[attempt];
+        if (delay === undefined) {
+          this.fail(error);
+          return false;
+        }
+        this.fail(`${error} — ${Math.round(delay / 1000)}초 뒤 다시 시도합니다`);
+        await new Promise<void>((r) => setTimeout(r, delay).unref());
+        if (!alive()) return false;
+        this.setStatus({ ...this.status, phase: 'connecting', message: '녹화 준비 다시 시도 중' });
+      }
+      return false;
+    } finally {
+      if (this.preparingFor === token) this.preparingFor = null;
+    }
+  }
+
+  /** 게임 도중 녹화가 꺼졌고 녹화 프로그램 스스로 되살리지 못했을 때: 게임이 켜져 있으면 다시 준비한다 */
+  private async recover(): Promise<void> {
+    const s = this.session;
+    if (!s || this.preparingFor === s.token) return;
+    if (this.recoveries >= MAX_RECOVERIES) {
+      this.fail('녹화 프로그램이 계속 종료되어 이번 게임에서는 더 다시 시작하지 않습니다. 게임을 다시 켜면 다시 시도합니다');
+      return;
+    }
+    this.recoveries++;
+    const alive = () => this.session?.token === s.token;
+    const game = this.status.game;
+    this.setStatus({ ...this.status, phase: 'connecting', message: '녹화가 꺼져 다시 준비하는 중' });
+    if (!(await this.prepareWithRetry(s.token, alive))) return;
+    this.setStatus({
+      ...this.status,
+      phase: 'detecting',
+      game,
+      message: this.settings.detectEnabled ? '게임 중 — 교전 감지 중' : '게임 중 — 리플레이 버퍼 켜짐 (감지 꺼짐)',
+    });
+    this.emit('notice', { level: 'info', message: '녹화를 다시 시작했습니다' });
   }
 
   /** 녹화 프로그램 연결 + 리플레이 버퍼 시작. 됐으면 null, 안 됐으면 이유 */

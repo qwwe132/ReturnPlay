@@ -203,10 +203,17 @@ export class BuiltinRecorder extends EventEmitter {
       this.restartTimes.push(now);
       this.notice('error', '녹화 프로그램이 종료되어 다시 시작합니다');
       setTimeout(() => {
-        void this.connect().then((st) => (st.connected ? this.startBuffer(byApp) : undefined)).catch(() => undefined);
+        // 다시 띄우기·버퍼 시작이 안 되면 'restart-failed' — 게임 감시(autoSession)가 간격을 두고 다시 준비한다
+        void this.connect()
+          .then((st) => {
+            if (!st.connected) throw new Error(st.error ?? '녹화 프로그램을 다시 시작하지 못했습니다');
+            return this.startBuffer(byApp);
+          })
+          .catch(() => this.emit('restart-failed'));
       }, 2000);
     } else if (wasActive) {
       this.notice('error', '녹화 프로그램이 계속 종료됩니다 — 로그: %LOCALAPPDATA%\\ReturnPlay\\recorder\\logs');
+      this.emit('restart-failed');
     }
   }
 
