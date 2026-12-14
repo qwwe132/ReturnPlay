@@ -29,7 +29,8 @@
         <div id="updateBanner" class="update-banner" hidden role="status">
           <span id="updateText"></span>
           <div class="spacer"></div>
-          <button id="updateGet" class="btn small accent" title="릴리스 페이지를 브라우저로 엽니다. 새 설치 파일을 받아 덮어 설치하면 클립과 설정은 그대로 남아요">받기</button>
+          <button id="updatePage" class="btn small" hidden title="GitHub 릴리스 페이지를 브라우저로 엽니다. 설치 파일을 직접 받아 덮어 설치할 수 있어요">릴리스 페이지</button>
+          <button id="updateGet" class="btn small accent">지금 업데이트</button>
           <button id="updateLater" class="btn small" title="이 버전은 다시 알리지 않습니다 (더 새 버전이 나오면 다시 알림)">건너뛰기</button>
         </div>
         <!-- 색약 설정 안내 (감지기가 기본값 설정인데 색약 프리셋 체력바를 자주 봤을 때) -->
@@ -359,12 +360,12 @@
       <div class="modal-box confirm-box" role="dialog" aria-labelledby="updateModalTitle">
         <div class="confirm-body">
           <b id="updateModalTitle"></b>
-          <p class="muted">[받기] 를 누르면 릴리스 페이지가 브라우저로 열립니다. 새 설치 파일을 받아 덮어 설치하면 클립과 설정은 그대로 남아요.</p>
+          <p id="updateModalText" class="muted"></p>
         </div>
         <div class="confirm-actions">
           <button id="updateModalSkip" class="btn" title="이 버전은 다시 알리지 않습니다 (더 새 버전이 나오면 다시 알림)">이 버전 건너뛰기</button>
           <button id="updateModalLater" class="btn" title="지금은 닫습니다. 위쪽 배너에서 언제든 받을 수 있고, 앱을 다시 켜면 또 알려 줍니다">나중에</button>
-          <button id="updateModalGet" class="btn accent">받기</button>
+          <button id="updateModalGet" class="btn accent">지금 업데이트</button>
         </div>
       </div>
     </div>
@@ -529,7 +530,7 @@
             <div class="row">
               <button id="btnCheckUpdate" class="btn small" title="GitHub 릴리스 목록을 지금 확인합니다. 앱 이름과 버전 외에는 아무것도 보내지 않습니다">새 버전 확인</button>
               <span id="checkUpdateResult" class="muted" role="status"></span>
-              <button id="btnGetUpdate" class="btn small accent" hidden title="GitHub 릴리스 페이지를 브라우저로 엽니다">받기</button>
+              <button id="btnGetUpdate" class="btn small accent" hidden>지금 업데이트</button>
             </div>
             <div class="row">
               <button id="btnReleases" class="btn small" title="GitHub 릴리스 페이지를 브라우저로 엽니다">업데이트 내역</button>

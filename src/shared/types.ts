@@ -428,6 +428,8 @@ export interface AppState {
   telemetry: { available: boolean; feedback: boolean };
   /** 새 버전이 있으면 그 버전과 릴리스 페이지 (없거나 [나중에] 누른 버전이면 null) */
   update: UpdateNotice | null;
+  /** 앱 안 업데이트를 받는 중이거나 받아 둔 상태 */
+  updateProgress: UpdateProgress;
 }
 
 /** 설정 → 녹화 "녹화 점검" 결과 (5초 녹화) */
@@ -455,6 +457,18 @@ export type AppLink = 'releases' | 'site';
 export interface UpdateNotice {
   version: string;
   url: string;
+  /** 앱 안에서 받아 설치할 수 있는 릴리스인지 (아니면 릴리스 페이지만 엶) */
+  canInstall: boolean;
+}
+
+/** 앱 안 업데이트 진행 상태. ready = 받아서 확인까지 끝남(게임 중이라 설치를 미룬 상태 포함) */
+export interface UpdateProgress {
+  state: 'idle' | 'downloading' | 'ready' | 'installing' | 'error';
+  version: string;
+  received: number;
+  total: number;
+  /** state 가 error 일 때 사용자에게 보일 이유 */
+  error?: string;
 }
 
 export type NoticeLevel = 'info' | 'success' | 'error';
@@ -608,8 +622,11 @@ export interface RendererApi {
   openFeedback(): Promise<void>;
   /** 새 버전 배너가 바뀜 (null = 숨김) */
   onUpdate(cb: (u: UpdateNotice | null) => void): () => void;
-  /** [받기]: 그 릴리스 페이지를 기본 브라우저로 */
+  /** 릴리스 페이지를 기본 브라우저로 (앱 안에서 못 받을 때·실패했을 때) */
   openUpdate(): Promise<void>;
+  /** [지금 업데이트]: 설치 파일을 받아 확인하고, 판이 없으면 설치한 뒤 앱을 다시 켠다. 진행은 onUpdateProgress 로 */
+  installUpdate(): Promise<void>;
+  onUpdateProgress(cb: (p: UpdateProgress) => void): () => void;
   /** 설정 → 앱 정보: "ReturnPlay 0.4.1", 공개용이 아니면 뒤에 "(시험용 1a2b3c4)" */
   appVersion(): Promise<string>;
   /** 새 버전을 지금 확인. 새 버전이 없으면 null, 확인하지 못하면 예외 */
@@ -638,6 +655,7 @@ export const Events = {
   games: 'evt:games',
   confirmQuit: 'evt:confirm-quit',
   update: 'evt:update',
+  updateProgress: 'evt:update-progress',
 } as const;
 
 /** renderer → main invoke 채널 */
@@ -648,6 +666,7 @@ export const Invoke = {
   reportError: 'app:report-error',
   openFeedback: 'app:open-feedback',
   openUpdate: 'update:open',
+  installUpdate: 'update:install',
   appVersion: 'app:version',
   checkUpdateNow: 'update:check-now',
   openAppLink: 'app:open-link',

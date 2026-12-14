@@ -22,6 +22,7 @@ import type {
   RoiSet,
   Rgb,
   UpdateNotice,
+  UpdateProgress,
   Settings,
 } from '../shared/types';
 import { BAR_COLOR_KEYS, BAR_COLOR_LABELS, BAR_PRESET_COLORS, isProtectedClip, isUncertainClip } from '../shared/types';
@@ -2961,12 +2962,50 @@ let updateShown: UpdateNotice | null = null;
 /** 팝업을 이미 띄운 버전 (앱을 켠 동안 버전마다 한 번만) */
 let updatePopupVersion = '';
 
+/** 앱 안 업데이트 진행 (받는 중·받아 둠·설치 중·실패) */
+let updateProgress: UpdateProgress = { state: 'idle', version: '', received: 0, total: 0 };
+const UPDATE_TIP = '앱이 설치 파일을 받아 확인한 뒤 설치하고 다시 켜집니다. 클립과 설정은 그대로 남아요. 게임 중에는 설치하지 않습니다';
+const PAGE_TIP = '릴리스 페이지를 브라우저로 엽니다. 새 설치 파일을 받아 덮어 설치하면 클립과 설정은 그대로 남아요';
+
 function renderUpdate(u: UpdateNotice | null): void {
   updateShown = u;
-  $('updateBanner').hidden = !u;
-  $('updateText').textContent = u ? `새 버전 ${u.version} 가 나왔어요` : '';
+  renderUpdateBanner();
   if (!u) updateModal.hidden = true;
   else maybeShowUpdatePopup();
+}
+
+/** 위쪽 배너: 새 버전 알림과 받는 중·설치 대기·실패 상태를 한 줄에 */
+function renderUpdateBanner(): void {
+  const u = updateShown;
+  const p = updateProgress;
+  // 받기 시작한 뒤에는 [건너뛰기] 를 누른 버전이어도(설정에서 시작한 경우) 끝날 때까지 배너를 보여 준다
+  const busy = p.state !== 'idle';
+  const version = busy ? p.version : (u?.version ?? '');
+  const get = $<HTMLButtonElement>('updateGet');
+  $('updateBanner').hidden = !u && !busy;
+  $('updatePage').hidden = p.state !== 'error';
+  $('updateLater').hidden = p.state === 'downloading' || p.state === 'installing';
+  get.disabled = p.state === 'downloading' || p.state === 'installing';
+  if (p.state === 'downloading') {
+    const pct = p.total ? Math.floor((p.received / p.total) * 100) : 0;
+    $('updateText').textContent = `새 버전 ${version} 받는 중… ${pct}% (${Math.round(p.received / 1024 ** 2)} / ${Math.round(p.total / 1024 ** 2)}MB)`;
+    get.textContent = '받는 중';
+  } else if (p.state === 'installing') {
+    $('updateText').textContent = `새 버전 ${version} 설치를 시작합니다. 앱이 꺼졌다가 다시 켜집니다`;
+    get.textContent = '설치 중';
+  } else if (p.state === 'ready') {
+    $('updateText').textContent = `새 버전 ${version} 을 받아 두었어요`;
+    get.textContent = '설치하고 다시 켜기';
+    get.title = '앱이 꺼지고 새 버전이 설치된 뒤 다시 켜집니다. 게임 중에는 설치하지 않습니다';
+  } else if (p.state === 'error') {
+    $('updateText').textContent = `새 버전 ${version} 을 받지 못했어요${p.error ? ` — ${p.error}` : ''}`;
+    get.textContent = '다시 시도';
+    get.title = UPDATE_TIP;
+  } else {
+    $('updateText').textContent = u ? `새 버전 ${u.version} 가 나왔어요` : '';
+    get.textContent = u?.canInstall ? '지금 업데이트' : '받기';
+    get.title = u?.canInstall ? UPDATE_TIP : PAGE_TIP;
+  }
 }
 
 /** 새 버전 팝업. 다른 창(설정·동의·확인)이 떠 있으면 가리지 않고, 창에 다시 들어올 때 띄운다 */
@@ -2976,17 +3015,27 @@ function maybeShowUpdatePopup(): void {
   if (document.hidden || document.querySelector('.modal:not([hidden])')) return;
   updatePopupVersion = u.version;
   $('updateModalTitle').textContent = `새 버전 ${u.version} 가 나왔어요`;
+  $('updateModalText').textContent = u.canInstall
+    ? '[지금 업데이트] 를 누르면 앱이 새 버전을 받아 설치하고 다시 켜집니다. 클립과 설정은 그대로 남아요. 게임 중이면 받아만 두고, 끝난 뒤 설치할 수 있어요.'
+    : '[받기] 를 누르면 릴리스 페이지가 브라우저로 열립니다. 새 설치 파일을 받아 덮어 설치하면 클립과 설정은 그대로 남아요.';
+  $('updateModalGet').textContent = u.canInstall ? '지금 업데이트' : '받기';
   updateModal.hidden = false;
   $('updateModalGet').focus();
 }
 function closeUpdatePopup(): void {
   updateModal.hidden = true;
 }
-$('updateGet').addEventListener('click', () => void guard(() => api.openUpdate()));
+// 앱 안에서 받을 수 없는 릴리스면 메인이 릴리스 페이지를 연다
+$('updateGet').addEventListener('click', () => void guard(() => api.installUpdate()));
+$('updatePage').addEventListener('click', () => void guard(() => api.openUpdate()));
+api.onUpdateProgress((p) => {
+  updateProgress = p;
+  renderUpdateBanner();
+});
 $('updateLater').addEventListener('click', () => void guard(() => api.dismissUpdate()));
 $('updateModalGet').addEventListener('click', () => {
   closeUpdatePopup();
-  void guard(() => api.openUpdate());
+  void guard(() => api.installUpdate());
 });
 $('updateModalLater').addEventListener('click', closeUpdatePopup);
 $('updateModalSkip').addEventListener('click', () => {
@@ -3018,13 +3067,15 @@ $('btnCheckUpdate').addEventListener('click', async () => {
     const u = await api.checkUpdateNow();
     result.textContent = u ? `새 버전 ${u.version}가 나왔어요` : '최신 버전이에요';
     $('btnGetUpdate').hidden = !u;
+    $('btnGetUpdate').textContent = u?.canInstall ? '지금 업데이트' : '받기';
+    $('btnGetUpdate').title = u?.canInstall ? UPDATE_TIP : PAGE_TIP;
   } catch {
     result.textContent = '확인하지 못했어요';
   } finally {
     btn.disabled = false;
   }
 });
-$('btnGetUpdate').addEventListener('click', () => void guard(() => api.openUpdate()));
+$('btnGetUpdate').addEventListener('click', () => void guard(() => api.installUpdate()));
 $('btnReleases').addEventListener('click', () => void guard(() => api.openAppLink('releases')));
 $('btnSite').addEventListener('click', () => void guard(() => api.openAppLink('site')));
 
@@ -3157,6 +3208,7 @@ void (async () => {
   renderSettings();
   renderDetector(state.detector);
   renderAuto(state.auto);
+  updateProgress = state.updateProgress;
   renderUpdate(state.update);
   renderAll();
   if (selectedMatch) selectMatch(selectedMatch);
