@@ -64,6 +64,14 @@
   .cap{font-size:13px;color:var(--mute);margin-top:12px;text-align:center}
 
   /* 한 판 → 교전만 */
+  /* 소개 영상: 누르기 전에는 사진만, 누르면 그 자리에서 재생 */
+  .video{position:relative;display:block;margin-top:36px;aspect-ratio:16/9;border-radius:var(--r);overflow:hidden;border:1px solid #cfd4dd;box-shadow:0 20px 50px -24px rgba(30,34,53,.45);background:#111}
+  .video img,.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover}
+  .video .play{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;background:rgba(30,34,53,.82);display:grid;place-items:center;transition:transform .15s,background .15s}
+  .video:hover .play,.video:focus-visible .play{transform:scale(1.07);background:var(--teal)}
+  .video .play svg{width:34px;height:34px;margin-left:5px;fill:#fff}
+  .video-note{margin-top:14px;font-size:14px;color:var(--ink2)}
+
   .cut{background:var(--card);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
   .cut-box{margin-top:36px;display:grid;gap:22px}
   .row-label{display:flex;justify-content:space-between;font-size:14px;font-weight:700;margin-bottom:8px}
@@ -146,6 +154,7 @@
       ReturnPlay
     </a>
     <nav>
+      <a href="#video">영상</a>
       <a href="#how">사용법</a>
       <a href="#features">기능</a>
       <a href="#safe">안전</a>
@@ -171,6 +180,20 @@
       <div class="meta">OBS 따로 설치 필요 없음 · 설치 10분</div>
       <div class="shot"><img src="screenshots/player.png" alt="ReturnPlay 영상 화면: 판 카드, 플레이어, 교전 타임라인" width="1257" height="776"></div>
       <div class="cap">실제 플레이 기록 · 아래 타임라인의 빨간 칸이 자동으로 잡힌 교전</div>
+    </div>
+  </section>
+
+  <!-- 소개 영상 -->
+  <section id="video" style="padding-top:32px">
+    <div class="wrap">
+      <div class="eyebrow">영상으로 보기</div>
+      <h2>4분 영상으로 먼저 보세요</h2>
+      <p class="lead">어떻게 동작하는지, 설치는 어떻게 하는지, 알아 둘 점까지 한 번에 담았습니다.</p>
+      <a class="video" id="introVideo" href="https://www.youtube.com/watch?v=CfgSl3fAbRA" target="_blank" rel="noopener" aria-label="ReturnPlay 소개 영상 재생 (4분 29초)">
+        <img src="https://i.ytimg.com/vi/CfgSl3fAbRA/maxresdefault.jpg" alt="ReturnPlay 소개 영상 미리보기" width="1280" height="720" loading="lazy">
+        <span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg></span>
+      </a>
+      <div class="video-note">누르면 이 자리에서 재생됩니다 · <a href="https://www.youtube.com/watch?v=CfgSl3fAbRA" target="_blank" rel="noopener">YouTube 에서 보기</a></div>
     </div>
   </section>
 
@@ -378,6 +401,28 @@
     <div><a href="https://github.com/qwwe132/ReturnPlay">GitHub</a> · 교전 감지 바탕 <a href="https://github.com/NCookies/lumia-briefing-room">lumia-briefing-room</a></div>
   </div>
 </footer>
+
+<script>
+  // 소개 영상: 누르면 그 자리에서 재생. 스크립트가 꺼져 있으면 링크로 YouTube 가 열림
+  (function () {
+    var a = document.getElementById('introVideo');
+    if (!a) return;
+    a.addEventListener('click', function (e) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      var box = document.createElement('div');
+      box.className = 'video';
+      var f = document.createElement('iframe');
+      f.src = 'https://www.youtube-nocookie.com/embed/CfgSl3fAbRA?autoplay=1&rel=0';
+      f.title = 'ReturnPlay 소개 영상';
+      f.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+      f.allowFullscreen = true;
+      f.referrerPolicy = 'strict-origin-when-cross-origin';
+      box.appendChild(f);
+      a.replaceWith(box);
+    });
+  })();
+</script>
 
 </body>
 </html>

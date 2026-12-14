@@ -6,6 +6,10 @@
 
 <a href="https://github.com/qwwe132/ReturnPlay/releases"><img src="docs/readme/btn-download.svg" alt="설치 파일 받기" height="44"></a> <a href="docs/INSTALL.md"><img src="docs/readme/btn-install.svg" alt="설치 안내" height="44"></a> <a href="docs/GUIDE.md"><img src="docs/readme/btn-guide.svg" alt="사용 설명서" height="44"></a>
 
+<br><br>
+
+▶ <a href="https://www.youtube.com/watch?v=CfgSl3fAbRA"><b>4분 소개 영상 보기</b></a> — 동작 모습, 설치 방법, 알아 둘 점
+
 </div>
 
 ![영상 화면: 판 카드, 플레이어, 교전 타임라인](docs/screenshots/player.png)
