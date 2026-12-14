@@ -24,6 +24,10 @@
 
 ![클립 편집: 클립 세 개를 이어 붙인 타임라인과 넣을 소리, 크기 선택](docs/screenshots/edit.png)
 
+**설정** — 왼쪽 목차와 검색 칸으로 바로 찾기
+
+![설정 창: 왼쪽 목차와 검색 칸, 녹화 설정과 녹음할 소리](docs/screenshots/settings.png)
+
 **일자별 목록** — 날짜마다 판 수·교전·클립 수를 한눈에
 
 ![일자별 목록](docs/screenshots/days.png)
