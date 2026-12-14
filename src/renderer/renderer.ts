@@ -9,6 +9,7 @@ import type {
   CalibVideo,
   ClipFeedback,
   ClipView,
+  StorageInfo,
   DetectorStatus,
   DigitCollection,
   EngagementTag,
@@ -1350,9 +1351,52 @@ function renderAll(): void {
 }
 
 const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)}GB`;
+/** 저장할 공간이 사실상 없다고 보는 남은 공간 */
+const STORAGE_FULL_BYTES = 1024 ** 3;
+/** 위쪽 저장공간 막대. 한도를 정했으면 한도 대비 클립 합계, 아니면 저장 드라이브가 찬 정도 */
+function renderStorageMeter(i: StorageInfo): void {
+  const meter = $<HTMLButtonElement>('storageMeter');
+  const s = state.settings;
+  const limit = s.storageLimitGB * 1024 ** 3;
+  let ratio: number | null = null;
+  let text = '';
+  if (limit > 0) {
+    ratio = i.totalBytes / limit;
+    text = `${gb(i.totalBytes)} / ${s.storageLimitGB}GB`;
+  } else if (i.freeBytes !== null && i.driveBytes) {
+    ratio = 1 - i.freeBytes / i.driveBytes;
+    text = `클립 ${gb(i.totalBytes)} · 남음 ${gb(i.freeBytes)}`;
+  }
+  meter.hidden = ratio === null;
+  if (ratio === null) return;
+  const full = i.freeBytes !== null && i.freeBytes < STORAGE_FULL_BYTES;
+  const low = i.freeBytes !== null && s.lowSpaceWarnGB > 0 && i.freeBytes < s.lowSpaceWarnGB * 1024 ** 3;
+  const warn = low || (limit > 0 && ratio >= 0.9);
+  meter.className = `storage-meter${full ? ' full' : warn ? ' warn' : ''}`;
+  $('storageMeterFill').style.width = `${Math.round(Math.min(1, Math.max(0.02, ratio)) * 100)}%`;
+  $('storageMeterText').textContent = text;
+  meter.title = [
+    limit > 0 ? `클립 용량 한도 ${s.storageLimitGB}GB 중 ${gb(i.totalBytes)} 사용 (넘으면 오래된 클립부터 지웁니다)` : `저장 드라이브 ${i.drive} 가 찬 정도`,
+    `클립 ${i.clipCount}개 · ${gb(i.totalBytes)}`,
+    i.uncertainBytes ? `사냥/불확실 ${gb(i.uncertainBytes)}` : '',
+    i.keptCount ? `★ 보관 ${i.keptCount}개 ${gb(i.keptBytes)}` : '',
+    i.freeBytes !== null ? `${i.drive} 남은 공간 ${gb(i.freeBytes)}${full ? ' — 저장할 공간이 거의 없습니다' : low ? ` — 경고 기준 ${s.lowSpaceWarnGB}GB 아래` : ''}` : '',
+    '누르면 설정 → 저장공간',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+/** 클립이 바뀐 뒤 저장공간 숫자를 다시 읽는다 (잇달아 바뀌면 한 번만) */
+let storageTimer = 0;
+function scheduleStorageInfo(): void {
+  clearTimeout(storageTimer);
+  storageTimer = window.setTimeout(() => void renderStorageInfo(), 800);
+}
+
 async function renderStorageInfo(): Promise<void> {
   try {
     const i = await api.storageInfo();
+    renderStorageMeter(i);
     el.storageInfo.textContent = [
       `클립 ${i.clipCount}개 · ${gb(i.totalBytes)}`,
       i.uncertainBytes ? `사냥/불확실 ${gb(i.uncertainBytes)}` : '',
@@ -1995,6 +2039,7 @@ function openSettings(target?: HTMLElement): void {
   }
 }
 $('btnSettings').addEventListener('click', () => openSettings());
+$('storageMeter').addEventListener('click', () => openSettings(el.setLimitGB));
 $('settingsClose').addEventListener('click', () => (el.settingsModal.hidden = true));
 el.settingsModal.addEventListener('click', (e) => {
   if (e.target === el.settingsModal) el.settingsModal.hidden = true;
@@ -3229,6 +3274,7 @@ api.onClips((clips) => {
   if (selectedId && !clips.some((c) => c.id === selectedId)) unloadClip();
   editView.sync(clips);
   renderAll();
+  scheduleStorageInfo();
   noteNewDay();
 });
 // 새 클립 알림(onClipAdded)은 쓰지 않는다: 바로 뒤에 오는 전체 목록(onClips)으로 판 줄·타임라인이 갱신된다.

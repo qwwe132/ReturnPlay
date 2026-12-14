@@ -636,11 +636,16 @@ function fileSize(file: string): number {
 
 /** 저장 폴더 드라이브의 남은 공간 (폴더가 아직 없으면 가장 가까운 상위 폴더 기준) */
 function freeBytes(dir: string): number | null {
+  return driveSpace(dir)?.free ?? null;
+}
+
+/** 저장 폴더 드라이브의 남은 공간과 전체 크기 */
+function driveSpace(dir: string): { free: number; total: number } | null {
   let d = path.resolve(dir);
   for (;;) {
     try {
       const st = fs.statfsSync(d);
-      return st.bavail * st.bsize;
+      return { free: st.bavail * st.bsize, total: st.blocks * st.bsize };
     } catch {
       const up = path.dirname(d);
       if (up === d) return null;
@@ -651,7 +656,8 @@ function freeBytes(dir: string): number | null {
 
 function storageInfo(): StorageInfo {
   const seen = new Set<string>();
-  const info: StorageInfo = { clipCount: store.clips.length, totalBytes: 0, uncertainBytes: 0, keptCount: 0, keptBytes: 0, freeBytes: freeBytes(store.settings.outputDir), drive: path.parse(path.resolve(store.settings.outputDir)).root };
+  const space = driveSpace(store.settings.outputDir);
+  const info: StorageInfo = { clipCount: store.clips.length, totalBytes: 0, uncertainBytes: 0, keptCount: 0, keptBytes: 0, freeBytes: space?.free ?? null, driveBytes: space?.total ?? null, drive: path.parse(path.resolve(store.settings.outputDir)).root };
   for (const c of store.clips) {
     if (c.kept) info.keptCount++;
     if (seen.has(c.filePath)) continue;

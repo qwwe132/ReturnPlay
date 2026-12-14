@@ -364,6 +364,8 @@ export interface StorageInfo {
   keptBytes: number;
   /** 저장 폴더 드라이브 남은 공간 (모르면 null) */
   freeBytes: number | null;
+  /** 저장 폴더 드라이브 전체 크기 (모르면 null) */
+  driveBytes: number | null;
   drive: string;
 }
 
