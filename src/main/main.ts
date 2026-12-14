@@ -14,7 +14,7 @@ import { BuiltinRecorder, CAPTURE_LABEL } from './builtinRecorder';
 import { trimTail } from './ffmpeg';
 import { EditCancelled, freePath, previewAudio, probeMedia, removeStaleParts, renderEdit } from './clipEditor';
 import { TaskElevation } from './elevation';
-import { EDIT_SIZES, saveBlockedBy, SOUND_KEYS, soundsKnown, type EditClipInfo, type EditRequest, type EditResult } from '../shared/clipEdit';
+import { EDIT_SIZES, limitBytes, saveBlockedBy, SOUND_KEYS, soundsKnown, type EditClipInfo, type EditRequest, type EditResult } from '../shared/clipEdit';
 import { roisFor } from './rois';
 import { Store } from './store';
 import { deleteFileWithRetry } from './deleteWithRetry';
@@ -383,7 +383,7 @@ function clipLine(c: Clip): string {
   const at = new Date(c.startAt);
   const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
   const engs = c.engagements ?? [];
-  if (!engs.length) return `${time} F9 마커 (${Math.round(c.duration)}초)`;
+  if (!engs.length) return `${time} ${store.settings.hotkey} 마커 (${Math.round(c.duration)}초)`;
   if (!DEV) return `${time} 교전 ${engs.length}`;
   const best = engs.reduce((a, b) => (b.score > a.score ? b : a));
   const sig = [...new Set(engs.flatMap((e) => e.signals).map((s) => SIGNAL_TEXT[s]).filter(Boolean))].join('·');
@@ -411,7 +411,7 @@ function notifySession(list: Clip[], g?: GameRecord): void {
   if (sure.length > 4) lines.push(`외 ${sure.length - 4}개`);
   if (unsure) lines.push(`사냥/불확실 ${unsure}개는 접어 둠`);
   const title = head + saved;
-  const body = lines.join('\n') || '교전 감지나 F9 마커로 저장된 클립이 없습니다.';
+  const body = lines.join('\n') || `교전 감지나 ${store.settings.hotkey} 마커로 저장된 클립이 없습니다.`;
   const skip = !store.settings.notifyMatchEnd ? 'off' : g?.practice ? 'practice' : store.openGame() ? 'in-match' : null;
   // E2E(scripts/e2e-auto.mjs)는 윈도우 알림 센터를 볼 수 없어 내용을 파일로 확인한다
   if (IS_TEST) fs.writeFileSync(path.join(app.getPath('userData'), 'last-notification.json'), JSON.stringify({ title, body, supported: Notification.isSupported(), skip }));
@@ -781,6 +781,21 @@ async function deleteMatches(reqs: DeleteMatchRequest[]): Promise<DeleteMatchesR
   return { ...r, matchesRemoved, keptLeft: groups.reduce((a, g) => a + g.kept, 0) };
 }
 
+/**
+ * 파일을 클립보드에 (탐색기·메신저에 Ctrl+V). Electron 의 clipboard 는 파일 목록을 못 넣어서 PowerShell 로 넣는다.
+ * 경로는 명령 문자열에 끼우지 않고 환경 변수로 넘긴다 (한글·따옴표가 든 경로도 그대로)
+ */
+function copyFileToClipboard(file: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -LiteralPath $env:RETURNPLAY_COPY_PATH'],
+      { windowsHide: true, timeout: 10_000, env: { ...process.env, RETURNPLAY_COPY_PATH: file } },
+      (err) => (err ? reject(new Error('클립 파일을 복사하지 못했습니다')) : resolve()),
+    );
+  });
+}
+
 // ---------- 클립 편집: 자르고 이어 붙여 새 파일로 저장 (원본은 읽기만) ----------
 let editJob: AbortController | null = null;
 /** 편집 저장이 인코딩 단계에 들어갔는지 (그 전은 클립 읽기·저장 위치 고르는 창 — 앱을 끌 때 기다리지 않는다) */
@@ -801,7 +816,8 @@ async function editInfo(c: Clip): Promise<EditClipInfo> {
   return { id: c.id, duration: m.duration, width: m.width, height: m.height, fps: m.fps, videoKbps: m.videoKbps, soundsKnown: soundsKnown(c, m.audioStreams) };
 }
 
-async function editSave(req: EditRequest): Promise<EditResult | null> {
+/** fixedDest: 저장 위치를 묻지 않고 이 파일로 (줄여서 복사용 임시 파일 — 같은 이름이 있으면 덮어쓴다) */
+async function editSave(req: EditRequest, fixedDest?: string): Promise<EditResult | null> {
   if (editJob) throw new Error('이미 저장하는 중입니다');
   const why = editBlocked();
   if (why) throw new Error(why);
@@ -831,8 +847,8 @@ async function editSave(req: EditRequest): Promise<EditResult | null> {
     if (!segments.length) throw new Error('저장할 클립이 없습니다');
     if (quitting) return null;
     // E2E 는 저장 대화 상자를 조작할 수 없어 저장 경로를 환경 변수로 넘긴다
-    let dest = process.env.CLIP_ASSIST_TEST_EXPORT || null;
-    let overwrite = false;
+    let dest = fixedDest ?? (process.env.CLIP_ASSIST_TEST_EXPORT || null);
+    let overwrite = !!fixedDest;
     if (!dest) {
       const last = store.settings.lastExportDir;
       const dir = last && fs.existsSync(last) ? last : app.getPath('videos');
@@ -874,7 +890,7 @@ async function editSave(req: EditRequest): Promise<EditResult | null> {
       onProgress: (p) => send(Events.editProgress, p),
     });
     console.info(`[edit] 저장 (${r.encoder}, ${sizeLabel(r.bytes)})`);
-    lastEdit = r.path;
+    if (!fixedDest) lastEdit = r.path;
     return { path: r.path, bytes: r.bytes };
   } catch (e) {
     if (e instanceof EditCancelled) {
@@ -1439,6 +1455,51 @@ function setupIpc(): void {
     await fs.promises.copyFile(c.filePath, target);
     return target;
   });
+  ipcMain.handle(Invoke.copyClipFile, async (_e, id: string): Promise<void> => {
+    const c = store.clips.find((x) => x.id === id);
+    if (!c) throw new Error('클립을 찾지 못했습니다');
+    if (!fs.existsSync(c.filePath)) throw new Error('클립 파일이 없습니다 (지워졌거나 옮겨짐)');
+    await copyFileToClipboard(c.filePath);
+  });
+  // 메신저 용량 제한에 맞게 줄인 사본을 임시 폴더에 만들어 복사한다 (원본 클립은 그대로)
+  ipcMain.handle(Invoke.copyClipSmall, async (_e, id: string, mb: number): Promise<{ bytes: number; shrunk: boolean } | null> => {
+    const c = store.clips.find((x) => x.id === id);
+    if (!c) throw new Error('클립을 찾지 못했습니다');
+    if (!fs.existsSync(c.filePath)) throw new Error('클립 파일이 없습니다 (지워졌거나 옮겨짐)');
+    const size = EDIT_SIZES.find((s) => s !== 'original' && s === mb);
+    if (size === undefined || size === 'original') throw new Error('줄일 크기가 올바르지 않습니다');
+    const bytes = fs.statSync(c.filePath).size;
+    if (bytes <= limitBytes(size)) {
+      await copyFileToClipboard(c.filePath);
+      return { bytes, shrunk: false };
+    }
+    const dir = path.join(app.getPath('temp'), 'ReturnPlay-copy');
+    fs.mkdirSync(dir, { recursive: true });
+    // 예전에 만든 사본은 하루가 지나면 지운다 (방금 복사한 것은 붙여 넣을 때까지 있어야 한다)
+    for (const f of fs.readdirSync(dir)) {
+      const p = path.join(dir, f);
+      try {
+        if (Date.now() - fs.statSync(p).mtimeMs > 24 * 3600_000) fs.rmSync(p, { force: true });
+      } catch {
+        // 다른 프로그램이 잡고 있으면 다음에
+      }
+    }
+    const r = await editSave(
+      { items: [{ clipId: c.id, start: 0, end: Number.MAX_SAFE_INTEGER }], sounds: { game: true, other: true, mic: true }, size },
+      path.join(dir, exportName(c, ` ${size}MB.mp4`)),
+    );
+    if (!r) return null;
+    await copyFileToClipboard(r.path);
+    return { bytes: r.bytes, shrunk: true };
+  });
+  // 클립을 창 밖(탐색기·메신저)으로 끌어다 놓기
+  ipcMain.on(Invoke.dragClip, (e, id: string) => {
+    const c = store.clips.find((x) => x.id === id);
+    if (!c || !fs.existsSync(c.filePath)) return;
+    const icon = nativeImage.createFromPath(iconPath('icon.png')).resize({ width: 48 });
+    if (icon.isEmpty()) return; // 아이콘이 비면 startDrag 가 던진다
+    e.sender.startDrag({ file: c.filePath, icon });
+  });
 
   ipcMain.handle(Invoke.editProbe, async (_e, ids: string[]): Promise<EditClipInfo[]> => {
     const list = store.clips.filter((c) => ids.includes(c.id));
@@ -1683,7 +1744,7 @@ app.whenReady().then(() => {
       // 판 시작(m.t)은 로딩 화면 때로 잡혀 접속 기록보다 이를 수 있다 — 이벤트는 15초 뒤에 오므로 지금 기준으로 본다
       if (skipAsPractice(Date.now())) {
         skippedPractice = { startAt: m.t };
-        send(Events.notice, { level: 'info', message: '연습 모드 — 자동 저장 안 함 (F9 직접 저장은 됩니다. 설정 → 클립에서 바꿀 수 있음)' });
+        send(Events.notice, { level: 'info', message: `연습 모드 — 자동 저장 안 함 (${store.settings.hotkey} 직접 저장은 됩니다. 설정 → 클립에서 바꿀 수 있음)` });
         return;
       }
       matchTags = [];

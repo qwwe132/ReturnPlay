@@ -20,6 +20,7 @@
 |---|---|
 | 문서·문구 | 없음 |
 | UI 모양, 설정 항목 추가 | `npm run build`(타입 검사) |
+| 마커 단축키 칸의 키 변환 `shared/hotkey` | `test:hotkey` + `npm run build` |
 | 감지 로직 `detector/` | `npm run test:detector`, 흐름이 바뀌면 `e2e-detect` |
 | 저장공간 정리·판 제목 | `test:storage`, `test:gamelog` |
 | 새 버전 알림·앱 안 업데이트 `updateCheck`·`updateDownload` | `test:update` + `npm run build` |

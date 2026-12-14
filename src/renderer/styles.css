@@ -329,6 +329,17 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .welcome-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--panel-2); color: var(--text); font-size: 12px; font-weight: 600; display: grid; place-items: center; }
 .welcome-steps li span { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .welcome-steps li .btn { margin-top: 3px; }
+.copy-progress { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.copy-progress[hidden] { display: none; }
+.inp.tiny.hotkey-inp { width: 130px; text-align: center; cursor: pointer; }
+#setHotkeyHint { width: auto; white-space: nowrap; }
+.hotkey-inp:focus { outline: 1px solid var(--accent); }
+.confirm-box.keys-box { width: 520px; max-height: 100%; overflow-y: auto; }
+.keys-box h4 { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.keys-list { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; align-items: baseline; font-size: 13px; }
+.keys-list dt { white-space: nowrap; }
+.keys-list dd { margin: 0; color: var(--text); }
+.keys-list kbd { font: inherit; font-size: 12px; margin-left: 0; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-2); }
 .welcome-steps kbd { font: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-2); }
 .empty-start { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 10px; }
 .empty-start[hidden] { display: none; }

@@ -221,7 +221,7 @@ export class MicTest {
       this.playerUrl = URL.createObjectURL(new Blob(chunks, { type: mr.mimeType }));
       this.player = new Audio(this.playerUrl);
       this.player.onended = () => this.say('다 들었습니다');
-      void this.player.play();
+      void this.player.play().catch(() => this.say('녹음한 소리를 재생하지 못했습니다'));
       this.say('녹음한 소리를 재생합니다');
     };
     mr.start();

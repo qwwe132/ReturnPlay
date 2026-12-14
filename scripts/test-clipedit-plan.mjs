@@ -66,7 +66,7 @@ test('클립 이름: 판 안의 시각과 무슨 일이 있었는지', () => {
   assert.equal(name([eng(start + 75_000, { score: 0 })]), '1:15 사냥/불확실');
   // 교전이 둘이면 시각은 큰 것, 결과는 합쳐서. 사냥에서 읽은 숫자는 세지 않는다
   assert.equal(name([eng(start + 70_000, { kDelta: 1 }), eng(start + 90_000, { kDelta: 1, score: 1 }), eng(start + 120_000, { score: 0, kDelta: 5 })]), '1:30 2킬');
-  assert.equal(name([], [{ kind: 'manual', at: start + 90_000, offset: 30 }]), '1:30 F9 저장');
+  assert.equal(name([], [{ kind: 'manual', at: start + 90_000, offset: 30 }]), '1:30 직접 저장');
   assert.equal(name([eng(start - 5_000)]), '0:00 교전');
   assert.equal(clipName({ startAt: start, engagements: [eng(start + 1_000)], markers: [] }).time, '20:00:01');
 });
