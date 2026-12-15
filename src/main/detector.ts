@@ -347,6 +347,7 @@ export class Detector extends EventEmitter {
           height,
           rois: cfg.rois,
           reference: cfg.reference,
+          baseRois: cfg.baseRois,
           dataDir: this.opts.dataDir,
           collect: true,
           log: this.opts.settings().detectLog,

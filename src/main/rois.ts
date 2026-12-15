@@ -153,6 +153,9 @@ export function detectorConfig(width: number, height: number) {
     set,
     rois: pick(set.rois, DETECT_ALL),
     reference: isBase ? null : pick(BASE.rois, DETECT_ROIS),
+    // 넓은 화면인데 게임만 16:9 로 돌면 양옆이 검은 띠가 된다. 감지기가 그 폭을 재서 좌표를 맞추도록
+    // 16:9 좌표도 같이 넘긴다 (detector/game_area.py). 넓은 화면은 세로 1080 으로 받으므로 1920x1080 좌표
+    baseRois: isWide(width, height) && height === 1080 ? pick(roisFor(1920, 1080).rois, DETECT_ALL) : null,
   };
 }
 
