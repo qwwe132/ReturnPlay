@@ -261,7 +261,7 @@ function quitApp(): void {
 
 /** 앱을 껐다 다시 켠다. 판 진행 중·저장 대기 클립이 있으면 하지 않는다 (녹화가 끊기므로) */
 function restartApp(): void {
-  if (store.openGame() || clips.pendingList.length > 0) {
+  if (store.openGame() || clips.busy) {
     send(Events.notice, { level: 'info', message: '판이 끝난 뒤(대기 중인 클립이 저장된 뒤) 다시 시작해 주세요 — 지금 끄면 녹화가 끊깁니다' });
     return;
   }
@@ -568,18 +568,27 @@ async function endMatch(id: string, endAt: number, reason: string, counts?: { k?
  */
 let recorderSettingsDeferred = false;
 let recorderSettingsApplying = false;
+let recorderSettingsRetry: NodeJS.Timeout | null = null;
 async function applyRecorderSettings(retry = false): Promise<void> {
   if (retry && !recorderSettingsDeferred) return;
   if (!recorder.status.connected || !recorder.status.bufferActive) {
     recorderSettingsDeferred = false;
     return recorder.reconfigure(); // 연결 전이면 다음에 버퍼를 켤 때 들어간다
   }
-  if (store.openGame() || skippedPractice || clips.pendingList.length > 0 || recordChecking || recorderSettingsApplying) {
+  // clips.busy: 대기 중인 클립뿐 아니라 지금 저장하는 중인 것도 본다 — 저장 도중에 버퍼를 끄면 그 클립이 사라진다
+  if (store.openGame() || skippedPractice || clips.busy || recordChecking || recorderSettingsApplying) {
     if (!recorderSettingsDeferred && !retry && !recorderSettingsApplying) {
       const why = recordChecking ? '녹화 점검이 끝나면' : store.openGame() || skippedPractice ? '이번 판이 끝나면' : '대기 중인 클립을 저장한 뒤';
       send(Events.notice, { level: 'info', message: `바꾼 녹화 설정은 ${why} 적용됩니다 (지금 바꾸면 방금 장면이 녹화에서 사라져서)` });
     }
     recorderSettingsDeferred = true;
+    // 판 밖에서 클립 저장만 기다리는 중이면 잠시 뒤 다시 본다 (판 중·점검 중은 끝날 때 부른다)
+    if (!store.openGame() && !skippedPractice && !recordChecking && !recorderSettingsRetry) {
+      recorderSettingsRetry = setTimeout(() => {
+        recorderSettingsRetry = null;
+        void applyRecorderSettings(true);
+      }, 2000);
+    }
     return;
   }
   recorderSettingsDeferred = false;
@@ -1886,10 +1895,7 @@ app.whenReady().then(() => {
     send(Events.recorderStatus, s);
     updateTrayState();
   });
-  clips.on('pending', (p: unknown[]) => {
-    send(Events.pending, p);
-    if (!p.length) void applyRecorderSettings(true); // 미뤄 둔 녹화 설정 (대기 클립이 다 저장된 뒤)
-  });
+  clips.on('pending', (p) => send(Events.pending, p));
   clips.on('notice', (n) => send(Events.notice, n));
   clips.on('clip', (c: Clip) => {
     send(Events.clipAdded, toView(c));
