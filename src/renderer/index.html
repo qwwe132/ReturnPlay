@@ -40,6 +40,13 @@
           <button id="barHintOpen" class="btn small accent" title="설정 → 교전 감지 → 게임 체력바 색">설정 열기</button>
           <button id="barHintNo" class="btn small" title="이 안내를 다시 띄우지 않습니다">아니요, 기본값이에요</button>
         </div>
+        <!-- 앱 화면의 그래픽 가속이 실행 중에 꺼졌을 때 (영상 재생이 끊김 — 앱을 다시 켜면 돌아옴) -->
+        <div id="gpuBanner" class="update-banner hint" hidden role="status">
+          <span>앱 화면의 그래픽 가속이 꺼져서 영상 재생이 끊길 수 있어요. 앱을 다시 시작하면 돌아옵니다. (녹화된 클립에는 영향 없음)</span>
+          <div class="spacer"></div>
+          <button id="gpuRestart" class="btn small accent" title="앱을 껐다 다시 켭니다. 판 진행 중에는 하지 않습니다">다시 시작</button>
+          <button id="gpuLater" class="btn small" title="이번 실행 동안 이 안내를 숨깁니다">나중에</button>
+        </div>
         <!-- 위: 상태 + 마커 -->
         <header class="topbar">
           <div class="crumbs">

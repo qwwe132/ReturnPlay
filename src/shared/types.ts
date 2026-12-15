@@ -434,6 +434,8 @@ export interface AppState {
   update: UpdateNotice | null;
   /** 앱 안 업데이트를 받는 중이거나 받아 둔 상태 */
   updateProgress: UpdateProgress;
+  /** 앱 화면의 그래픽 가속이 실행 중에 꺼졌는지 (GPU 프로세스가 여러 번 죽으면 소프트웨어 렌더링으로 내려가 영상 재생이 끊김 — 앱을 다시 켜야 돌아옴) */
+  gpuDegraded: boolean;
 }
 
 /** 설정 → 녹화 "녹화 점검" 결과 (5초 녹화) */
@@ -452,6 +454,8 @@ export interface RecordCheckResult {
   black: boolean;
   /** 점검 동안 소리 크기 최대값 (dB, 소스별: game / other / mic) */
   peaks: Record<string, number>;
+  /** 게임 소리가 "게임 외 소리" 트랙에도 다시 녹음됨 (합본에서 메아리) — 닮은 정도와 늦은 시간. 아니거나 못 쟀으면 없음 */
+  gameEcho?: { corr: number; lagMs: number };
 }
 
 /** 새 버전 알림 배너 */
@@ -627,6 +631,9 @@ export interface RendererApi {
   /** 창의 X 를 눌렀을 때 — 앱 화면에 종료 확인 창을 띄운다 */
   onConfirmQuit(cb: () => void): () => void;
   quitApp(): Promise<void>;
+  /** 앱을 껐다 다시 켠다 (판 진행 중이면 하지 않고 알림) */
+  restartApp(): Promise<void>;
+  onGpuDegraded(cb: (degraded: boolean) => void): () => void;
   /** 창만 숨기고 트레이에서 계속 실행 */
   hideToTray(): Promise<void>;
   /** 화면 쪽 처리 안 된 오류를 오류 보고로 넘김 (동의했을 때만 실제로 나감) */
@@ -669,12 +676,14 @@ export const Events = {
   confirmQuit: 'evt:confirm-quit',
   update: 'evt:update',
   updateProgress: 'evt:update-progress',
+  gpuDegraded: 'evt:gpu-degraded',
 } as const;
 
 /** renderer → main invoke 채널 */
 export const Invoke = {
   getState: 'state:get',
   quitApp: 'app:quit',
+  restartApp: 'app:restart',
   hideToTray: 'app:hide-to-tray',
   reportError: 'app:report-error',
   openFeedback: 'app:open-feedback',

@@ -1524,6 +1524,7 @@ function renderSettings(): void {
   el.setBarColors.value = s.barColors;
   renderBarColors();
   renderBarHint();
+  renderGpuBanner(state.gpuDegraded);
   maybeShowBorderAsk();
   el.setNotifyMatch.checked = s.notifyMatchEnd;
   $('telemetryRow').hidden = !state.telemetry.available;
@@ -3154,6 +3155,18 @@ $('borderMonitor').addEventListener('click', () => answerBorderAsk(true));
 $('borderKeep').addEventListener('click', () => answerBorderAsk(false));
 window.addEventListener('focus', maybeShowBorderAsk);
 document.addEventListener('visibilitychange', maybeShowBorderAsk);
+
+/** 그래픽 가속 꺼짐 안내 배너 */
+let gpuBannerHidden = false;
+function renderGpuBanner(degraded: boolean): void {
+  $('gpuBanner').hidden = !degraded || gpuBannerHidden;
+}
+$('gpuRestart').addEventListener('click', () => void guard(() => api.restartApp()));
+$('gpuLater').addEventListener('click', () => {
+  gpuBannerHidden = true;
+  renderGpuBanner(false);
+});
+api.onGpuDegraded(renderGpuBanner);
 
 /** 색약 설정 안내 배너: 설정은 기본값인데 감지기가 색약 프리셋 체력바를 자주 봤을 때 */
 function renderBarHint(): void {
