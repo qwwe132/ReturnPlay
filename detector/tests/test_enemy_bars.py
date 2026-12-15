@@ -90,6 +90,39 @@ class ReadBarsTest(unittest.TestCase):
         self.assertEqual(enemy_teams(read_bars(big)), frozenset({"t6"}))
 
 
+class WideScreenTest(unittest.TestCase):
+    """16:9 보다 넓은 화면(21:9, 세로 1080 기준 2580x1080): HUD 는 가로로 안 늘어나고 가운데·오른쪽 끝에 붙는다"""
+
+    W = 2580  # 남는 가로 660
+
+    def wide(self):
+        return np.full((1080, self.W, 3), 90, np.uint8)
+
+    def test_bars_found_across_full_width(self):
+        img = self.wide()
+        draw_bar(img, 100, 500, PALETTE["t3"])
+        draw_bar(img, 1700, 800, PALETTE["t5"])  # 16:9 라면 미니맵 자리지만 넓은 화면에서는 맵
+        draw_bar(img, 2400, 500, PALETTE["t8"])
+        self.assertEqual(enemy_teams(read_bars(img)), frozenset({"t3", "t5", "t8"}))
+
+    def test_hud_moves_with_anchor(self):
+        img = self.wide()
+        draw_bar(img, 1700 + 660, 800, PALETTE["t5"])  # 미니맵 (오른쪽 끝)
+        draw_bar(img, 1600 + 660, 150, PALETTE["t6"])  # 오른쪽 위 아이템 칸
+        draw_bar(img, 700 + 330, 850, PALETTE["t7"])  # 스킬바 위 버프 줄 (가운데)
+        self.assertEqual(read_bars(img), [])
+        img = self.wide()
+        draw_bar(img, 700, 850, PALETTE["t7"])  # 16:9 의 버프 줄 자리는 넓은 화면에서는 맵
+        self.assertEqual(enemy_teams(read_bars(img)), frozenset({"t7"}))
+
+    def test_cb_hint_self_spot_is_centered(self):
+        img = self.wide()
+        draw_real_bar(img, 887 + 330, 362, PRESETS["protan"]["ally"])  # 내 캐릭터 자리(가운데)의 초록 바 하나
+        bars = read_bars(img)
+        self.assertFalse(cb_ally_like(bars, 660))
+        self.assertTrue(cb_ally_like(bars))  # 옮기지 않으면 내 자리 밖으로 봄
+
+
 class PresetTest(unittest.TestCase):
     """게임 색상 커스텀의 색약 간단 설정 (ROADMAP 6번): 짙은 팀 색, 기본값 아군 파랑 = 팀6"""
 
@@ -392,6 +425,24 @@ class WatchWhileDeadTest(unittest.TestCase):
         out, _ = run(e, frames)
         self.assertEqual(out, [])
 
+
+class GrayIsNotATeamTest(unittest.TestCase):
+    """무채색은 옅은 팀 색으로 읽지 않는다 (2026-12-15 친구 클립의 사냥 오탐)."""
+
+    def test_gray_outline_is_unknown(self):
+        import numpy as np
+        from enemy_bars import DEFAULT_PALETTE
+
+        self.assertIsNone(DEFAULT_PALETTE.nearest(np.array([172, 172, 172], np.float32)))
+        self.assertIsNone(DEFAULT_PALETTE.nearest(np.array([232, 241, 240], np.float32)))
+
+    def test_real_pale_teams_still_read(self):
+        import numpy as np
+        from enemy_bars import DEFAULT_PALETTE
+
+        self.assertEqual(DEFAULT_PALETTE.nearest(np.array([204, 178, 142], np.float32)), "t4")
+        self.assertEqual(DEFAULT_PALETTE.nearest(np.array([201, 195, 237], np.float32)), "t8")
+        self.assertEqual(DEFAULT_PALETTE.nearest(np.array([165, 69, 93], np.float32)), "t7")
 
 if __name__ == "__main__":
     unittest.main()

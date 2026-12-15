@@ -16,6 +16,7 @@
     "test:metrics": "node scripts/test-metrics.mjs",
     "test:update": "node scripts/test-update.mjs",
     "test:tray": "node scripts/test-tray.mjs",
+    "test:rois": "node scripts/test-rois.mjs",
     "test:hotkey": "node scripts/test-hotkey.mjs",
     "test:processwatch": "node scripts/test-processwatch.mjs",
     "test:autosession": "node scripts/test-autosession.mjs",

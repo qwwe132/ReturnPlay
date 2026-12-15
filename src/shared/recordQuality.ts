@@ -21,18 +21,28 @@ const TABLE: { pixels: number; fps60: number; fps30: number }[] = [
 ];
 const P720 = { fps60: 7500, fps30: 5000 };
 
-/** 실제로 녹화되는 영상 크기 (1080p·720p 는 16:9 고정, 원본은 게임 화면 크기) */
+/**
+ * 실제로 녹화되는 영상 크기. 1080p·720p 는 세로를 맞추고 가로는 화면 비율을 따른다
+ * (16:9 면 1920x1080·1280x720, 21:9 3440x1440 이면 2580x1080·1720x720). 원본은 게임 화면 크기.
+ * 예전에는 16:9 로 고정해 21:9·16:10 화면이 가로로 눌리거나 늘어나 녹화됐다.
+ */
 export function recordSize(resolution: RecordResolution, base: { width: number; height: number }): { width: number; height: number } {
-  if (resolution === '720p') return { width: 1280, height: 720 };
   if (resolution === 'source') return base;
-  return { width: 1920, height: 1080 };
+  const height = resolution === '720p' ? 720 : 1080;
+  const ratio = base.width > 0 && base.height > 0 ? base.width / base.height : 16 / 9;
+  if (Math.abs(ratio - 16 / 9) < 0.01) return { width: (height * 16) / 9, height };
+  return { width: Math.round((height * ratio) / 2) * 2, height }; // 인코더가 받게 짝수로
 }
 
 /** 해상도·프레임에 맞춘 "보통" 비트레이트 (kbps) */
 export function normalBitrateKbps(resolution: RecordResolution, fps: number, base: { width: number; height: number }): number {
   const key = fps <= 30 ? 'fps30' : 'fps60';
-  if (resolution === '720p') return P720[key];
-  if (resolution === '1080p') return TABLE[0][key];
+  if (resolution !== 'source') {
+    // 16:9 보다 넓은 화면은 픽셀이 그만큼 많으니 같은 비율로 올린다 (좁은 화면은 그대로)
+    const size = recordSize(resolution, base);
+    const wide = Math.max(1, (size.width * 9) / (size.height * 16));
+    return Math.round((resolution === '720p' ? P720[key] : TABLE[0][key]) * wide);
+  }
   const px = Math.max(1, base.width * base.height);
   if (px <= TABLE[0].pixels) return TABLE[0][key];
   for (let i = 1; i < TABLE.length; i++) {
