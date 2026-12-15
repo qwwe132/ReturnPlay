@@ -1444,7 +1444,8 @@ function renderRecordEstimate(): void {
   const mb = megabytesPerMinute(kbps, tracks);
   el.setBitrateRow.hidden = form.recordQuality !== 'custom';
   const size = recordSize(form.recordResolution, base);
-  const sizeText = form.recordResolution === 'source' ? ` · ${size.width}x${size.height}` : '';
+  // 16:9 가 아닌 화면은 1080p·720p 도 화면 비율대로 녹화되므로(21:9 는 2580x1080) 실제 크기를 늘 보여 준다
+  const sizeText = ` · ${size.width}x${size.height}`;
   el.recSizeEstimate.textContent = `1분에 약 ${Math.round(mb)}MB (영상 ${Math.round(kbps / 100) / 10}Mbps${sizeText})`;
 }
 for (const x of [el.setRecRes, el.setRecFps, el.setRecQuality, el.setBitrate, el.setRecGame, el.setRecOther, el.setRecMic]) {
@@ -3176,7 +3177,10 @@ $('gpuLater').addEventListener('click', () => {
   gpuBannerHidden = true;
   renderGpuBanner(false);
 });
-api.onGpuDegraded(renderGpuBanner);
+api.onGpuDegraded((degraded) => {
+  state.gpuDegraded = degraded; // 설정 알림이 와서 다시 그릴 때도 배너가 남게
+  renderGpuBanner(degraded);
+});
 
 /** 색약 설정 안내 배너: 설정은 기본값인데 감지기가 색약 프리셋 체력바를 자주 봤을 때 */
 function renderBarHint(): void {
