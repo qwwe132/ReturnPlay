@@ -63,6 +63,7 @@ PRESETS: dict[str, dict[str, RGB]] = {
 ALLY = frozenset({"self", "ally"})
 IGNORE = frozenset({"env", "monster"})
 MAX_COLOR_DIST = 70.0  # 가장 가까운 팔레트 색과 이보다 멀면 판단 안 함
+CHROMA_RATIO = 0.5  # 잰 색의 색기(최대-최소)가 팔레트 색의 이 비율보다 낮으면 판단 안 함 (무채색 오탐)
 
 # 1080p 기준 플레이어 레벨 상자 크기 (몬스터 상자는 더 작아 여기서 빠진다)
 BOX_W = (19, 26)
@@ -100,7 +101,15 @@ class Palette:
     def nearest(self, rgb: np.ndarray) -> str | None:
         d = np.linalg.norm(self._arr - rgb.astype(np.float32), axis=1)
         i = int(np.argmin(d))  # 같은 거리면 앞쪽(KEYS 순서) — 몬스터는 팀1 뒤로 둔다
-        return self._names[i] if d[i] < MAX_COLOR_DIST else None
+        if d[i] >= MAX_COLOR_DIST:
+            return None
+        # 무채색(회색·흰색)은 옅은 팀 색(팀4 베이지, 팀8 연보라)과 거리가 가까워 그 팀으로 읽혔다.
+        # 2026-12-15 친구 클립: 흰 테두리가 쳐진 채집물이 회색(172,172,172) '팀4 바'로 읽혀 사냥이 교전으로 저장됨
+        # → 잰 색의 색기(최대-최소)가 그 팀 색의 절반에 못 미치면 판단 안 함
+        ref = self._arr[i]
+        if float(rgb.max() - rgb.min()) < CHROMA_RATIO * float(ref.max() - ref.min()):
+            return None
+        return self._names[i]
 
 
 def _rgb(c) -> RGB:  # noqa: ANN001
@@ -144,12 +153,14 @@ class Bar:
         return self.team not in ALLY and self.team not in IGNORE
 
 
-def _hud(x: int, y: int) -> bool:
+def _hud(x: int, y: int, extra: int = 0) -> bool:
     """1080p 화면의 HUD 자리(상단 정보·하단 스킬바·미니맵·오른쪽 위 아이템 칸·스킬바 위 버프 아이콘 줄).
-    버프 아이콘의 숫자 칸이 레벨 상자처럼 보여 오탐이 났다 (2026-12-09 재채점·판정 리포트). 버프 줄 수에 따라 위로 올라온다."""
+    버프 아이콘의 숫자 칸이 레벨 상자처럼 보여 오탐이 났다 (2026-12-09 재채점·판정 리포트). 버프 줄 수에 따라 위로 올라온다.
+    extra: 16:9 보다 남는 가로(세로 1080 기준 px). 미니맵·아이템 칸은 오른쪽 끝, 버프 줄은 가운데에 붙는다."""
+    xr, xc = x - extra, x - extra // 2
     return (
-        y < 130 or y > 950 or (x > 1640 and y > 700) or (x > 1580 and y < 260)
-        or (600 <= x <= 860 and 800 <= y <= 950)
+        y < 130 or y > 950 or (xr > 1640 and y > 700) or (xr > 1580 and y < 260)
+        or (600 <= xc <= 860 and 800 <= y <= 950)
     )
 
 
@@ -175,7 +186,7 @@ def _box_like(stats: np.ndarray) -> np.ndarray:
 
 
 def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None, counts: dict[str, int] | None = None) -> list[Bar]:
-    """RGB 프레임(16:9)에서 플레이어 체력바를 찾아 팀 색으로 분류한다.
+    """RGB 프레임(16:9 또는 더 넓은 화면)에서 플레이어 체력바를 찾아 팀 색으로 분류한다.
 
     counts 를 주면 찾은 바 수(seen)와 색 표에 없는 색이라 버린 바 수(unknown)를 더한다.
     """
@@ -183,12 +194,13 @@ def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None, counts: dic
     h, w = frame_rgb.shape[:2]
     if h != 1080:
         frame_rgb = cv2.resize(frame_rgb, (round(w * 1080 / h), 1080), interpolation=cv2.INTER_AREA)
+    extra = max(0, frame_rgb.shape[1] - 1920)
     gray = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY)
     n, _, stats, _ = cv2.connectedComponentsWithStats(_dark_mask(frame_rgb, gray, pal), connectivity=8)
     bars: list[Bar] = []
     for i in _box_like(stats[:n]):
         x, y, bw, bh, _area = (int(v) for v in stats[i])
-        if _hud(x, y):
+        if _hud(x, y, extra):
             continue
         inner = gray[y + 3:y + bh - 3, x + 3:x + bw - 3]
         if inner.size == 0 or (inner > 150).mean() < 0.06:
@@ -233,15 +245,16 @@ CB_ALLY: RGB = _CB_COMMON["ally"]
 SELF_BOX_AREA = (700, 1060, 220, 520)  # x0, x1, y0, y1 (1080p 레벨 상자 왼쪽 위)
 
 
-def cb_ally_like(bars: list[Bar]) -> bool:
-    """기본 팔레트로 읽은 바 중 색약 프리셋 아군 초록으로 보이는 바가 있는지."""
+def cb_ally_like(bars: list[Bar], extra: int = 0) -> bool:
+    """기본 팔레트로 읽은 바 중 색약 프리셋 아군 초록으로 보이는 바가 있는지.
+    extra: 16:9 보다 남는 가로(세로 1080 기준 px) — 내 캐릭터 자리는 화면 가운데라 절반만큼 옮긴다."""
     me = np.array(PALETTE["self"], np.float32)
     cb = np.array(CB_ALLY, np.float32)
     selfs = [b for b in bars if b.team == "self"]
     for b in selfs:
         c = np.array(b.color, np.float32)
         x0, x1, y0, y1 = SELF_BOX_AREA
-        away = not (x0 <= b.x <= x1 and y0 <= b.y <= y1)
+        away = not (x0 <= b.x - extra // 2 <= x1 and y0 <= b.y <= y1)
         if np.linalg.norm(c - cb) < np.linalg.norm(c - me) and (away or len(selfs) >= 2):
             return True
     return False
