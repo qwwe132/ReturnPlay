@@ -444,5 +444,16 @@ class GrayIsNotATeamTest(unittest.TestCase):
         self.assertEqual(DEFAULT_PALETTE.nearest(np.array([201, 195, 237], np.float32)), "t8")
         self.assertEqual(DEFAULT_PALETTE.nearest(np.array([165, 69, 93], np.float32)), "t7")
 
+    def test_gray_bar_not_counted_for_color_hint(self):
+        """걸러낸 무채색은 '색 표에 없는 색' 집계에 넣지 않는다 (맞춤 색 안내가 채집물 때문에 뜨지 않게). 진짜 맞춤 색은 그대로 센다"""
+        counts: dict[str, int] = {}
+        self.assertEqual(read_bars(draw_real_bar(blank(), 300, 600, (172, 172, 172)), counts=counts), [])
+        self.assertEqual(counts.get("seen", 0), 0)
+        self.assertEqual(counts.get("unknown", 0), 0)
+        counts = {}
+        self.assertEqual(read_bars(draw_real_bar(blank(), 300, 600, (0, 230, 230)), counts=counts), [])
+        self.assertEqual(counts, {"seen": 1, "unknown": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

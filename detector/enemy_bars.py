@@ -64,6 +64,7 @@ ALLY = frozenset({"self", "ally"})
 IGNORE = frozenset({"env", "monster"})
 MAX_COLOR_DIST = 70.0  # 가장 가까운 팔레트 색과 이보다 멀면 판단 안 함
 CHROMA_RATIO = 0.5  # 잰 색의 색기(최대-최소)가 팔레트 색의 이 비율보다 낮으면 판단 안 함 (무채색 오탐)
+ACHROMA = 24.0  # 색기가 이보다 낮은데 어느 팀도 아니면 체력바가 아닌 것으로 봄 (흰 테두리 채집물 등) — 맞춤 색 안내 집계에서 뺀다
 
 # 1080p 기준 플레이어 레벨 상자 크기 (몬스터 상자는 더 작아 여기서 빠진다)
 BOX_W = (19, 26)
@@ -226,6 +227,8 @@ def read_bars(frame_rgb: np.ndarray, palette: Palette | None = None, counts: dic
             fill[:, : left.shape[1]] = left
         color = np.median(hp[fill].astype(np.float32), axis=0)
         team = pal.nearest(color)
+        if team is None and float(color.max() - color.min()) < ACHROMA:
+            continue  # 무채색: 맞춤 색 바가 아니라 흰 테두리 물체 — "체력바 색을 바꾸셨나요?" 안내가 이걸로 뜨지 않게 세지 않는다
         if counts is not None:
             counts["seen"] = counts.get("seen", 0) + 1
             counts["unknown"] = counts.get("unknown", 0) + (team is None)
