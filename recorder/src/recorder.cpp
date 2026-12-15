@@ -122,8 +122,10 @@ void RecorderConfig::load(obs_data_t *d)
 	num("game_volume", game_volume);
 	num("other_volume", other_volume);
 	num("mic_volume", mic_volume);
+	num("mic_gate_db", mic_gate_db);
 	for (int *v : {&game_volume, &other_volume, &mic_volume})
 		*v = std::clamp(*v, 0, 400);
+	mic_gate_db = std::clamp(mic_gate_db, -100, -10);
 }
 
 void RecorderConfig::save(obs_data_t *d) const
@@ -155,6 +157,7 @@ void RecorderConfig::save(obs_data_t *d) const
 	obs_data_set_int(d, "game_volume", game_volume);
 	obs_data_set_int(d, "other_volume", other_volume);
 	obs_data_set_int(d, "mic_volume", mic_volume);
+	obs_data_set_int(d, "mic_gate_db", mic_gate_db);
 }
 
 // ---------------------------------------------------------------- 시작·종료
@@ -715,32 +718,42 @@ void Recorder::add_audio(int slot_idx, const char *id, obs_data_t *settings, uin
 	obs_data_release(g);
 	if (slot.gain)
 		obs_source_filter_add(slot.source, slot.gain);
-	apply_volume(slot, slot_idx == 0 ? cfg_.game_volume : slot_idx == 1 ? cfg_.other_volume : cfg_.mic_volume);
+	if (slot_idx == 2)
+		apply_volume(slot, cfg_.mic_volume, cfg_.mic_gate_db);
+	else
+		apply_volume(slot, slot_idx == 0 ? cfg_.game_volume : cfg_.other_volume);
 	obs_set_output_source(channel, slot.source);
 	slot.meter = obs_volmeter_create(OBS_FADER_LOG);
 	obs_volmeter_attach_source(slot.meter, slot.source);
 	obs_volmeter_add_callback(slot.meter, meter_cb, &slot);
 }
 
-void Recorder::apply_volume(AudioSlot &slot, int percent)
+void Recorder::apply_volume(AudioSlot &slot, int percent, int gate_db)
 {
 	if (!slot.gain)
 		return;
 	obs_data_t *g = obs_data_create();
 	obs_data_set_double(g, "gain", std::clamp(percent, 0, 400) / 100.0);
+	// 입력 감도: dB → 크기 (0~1). -60 이하는 끔
+	obs_data_set_double(g, "gate", gate_db > -60 ? std::pow(10.0, std::min(gate_db, -10) / 20.0) : 0.0);
 	obs_source_update(slot.gain, g);
 	obs_data_release(g);
 }
 
-void Recorder::set_volumes(int game, int other, int mic)
+void Recorder::set_volumes(int game, int other, int mic, int mic_gate_db)
 {
+	cfg_.mic_gate_db = std::clamp(mic_gate_db, -100, -10);
 	cfg_.game_volume = std::clamp(game, 0, 400);
 	cfg_.other_volume = std::clamp(other, 0, 400);
 	cfg_.mic_volume = std::clamp(mic, 0, 400);
 	apply_volume(audio_[0], cfg_.game_volume);
 	apply_volume(audio_[1], cfg_.other_volume);
-	apply_volume(audio_[2], cfg_.mic_volume);
-	blog(LOG_INFO, "[recorder] 소리 크기: 게임 %d%%, 게임 외 %d%%, 마이크 %d%%", cfg_.game_volume, cfg_.other_volume, cfg_.mic_volume);
+	apply_volume(audio_[2], cfg_.mic_volume, cfg_.mic_gate_db);
+	if (cfg_.mic_gate_db > -60)
+		blog(LOG_INFO, "[recorder] 소리 크기: 게임 %d%%, 게임 외 %d%%, 마이크 %d%% (입력 감도 %d dB)", cfg_.game_volume, cfg_.other_volume, cfg_.mic_volume,
+		     cfg_.mic_gate_db);
+	else
+		blog(LOG_INFO, "[recorder] 소리 크기: 게임 %d%%, 게임 외 %d%%, 마이크 %d%%", cfg_.game_volume, cfg_.other_volume, cfg_.mic_volume);
 }
 
 bool Recorder::build_sources(std::string &err)
@@ -794,6 +807,8 @@ bool Recorder::build_sources(std::string &err)
 		mic_device_id_ = resolve_mic(cfg_.mic_device, mic_device_name_);
 		obs_data_set_string(s, "device_id", mic_device_id_.c_str());
 		blog(LOG_INFO, "[recorder] 마이크: %s (%s)%s", mic_device_name_.c_str(), mic_device_id_.c_str(), cfg_.mic_mono ? ", 모노" : "");
+		if (cfg_.mic_gate_db > -60)
+			blog(LOG_INFO, "[recorder] 마이크 입력 감도: %d dB 아래는 녹음 안 함", cfg_.mic_gate_db);
 		add_audio(2, "wasapi_input_capture", s, (1 << 0) | (1 << 3), 3);
 		// OBS 고급 오디오 속성의 "모노"와 같다: 채널을 섞어 양쪽에 똑같이
 		if (cfg_.mic_mono && audio_[2].source)

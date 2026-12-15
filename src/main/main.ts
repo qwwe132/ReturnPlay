@@ -1298,7 +1298,7 @@ function applySettings(patch: Partial<Settings>): void {
   ) {
     void recorder.reconfigure();
   }
-  if (s.gameVolume !== prev.gameVolume || s.otherVolume !== prev.otherVolume || s.micVolume !== prev.micVolume) {
+  if (s.gameVolume !== prev.gameVolume || s.otherVolume !== prev.otherVolume || s.micVolume !== prev.micVolume || s.micGateDb !== prev.micGateDb) {
     void recorder.applyVolumes();
   }
   if (s.detectEnabled !== prev.detectEnabled || s.pythonPath !== prev.pythonPath || s.autoGame !== prev.autoGame) {
@@ -1646,6 +1646,7 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   for (const k of ['gameVolume', 'otherVolume', 'micVolume'] as const) {
     if (patch[k] !== undefined) out[k] = Number.isFinite(Number(patch[k])) ? Math.round(Math.min(300, Math.max(0, Number(patch[k])))) : 100;
   }
+  if (patch.micGateDb !== undefined) out.micGateDb = Number.isFinite(Number(patch.micGateDb)) ? Math.round(Math.min(-10, Math.max(-60, Number(patch.micGateDb)))) : -60;
   if (patch.barColors !== undefined) out.barColors = (['default', 'protan', 'deutan', 'tritan', 'custom'] as const).includes(patch.barColors) ? patch.barColors : 'default';
   if (patch.barCustomColors !== undefined) out.barCustomColors = sanitizeBarColors(patch.barCustomColors);
   if (patch.telemetry !== undefined) out.telemetry = (['unset', 'on', 'off'] as const).includes(patch.telemetry) ? patch.telemetry : 'off';

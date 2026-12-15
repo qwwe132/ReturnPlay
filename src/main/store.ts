@@ -25,6 +25,7 @@ function defaultSettings(): Settings {
     gameVolume: 100,
     otherVolume: 100,
     micVolume: 100,
+    micGateDb: -60,
     recordGame: true,
     recordOther: true,
     preSeconds: 15,

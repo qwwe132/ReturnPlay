@@ -5,6 +5,8 @@
  * 테스트는 앱 화면이 같은 장치를 직접 연다: 윈도우 장치 이름 = 크로뮴 장치 이름(label)으로 짝을 찾는다.
  * 녹화 프로그램이나 게임이 켜져 있지 않아도 된다.
  * 마이크 크기 슬라이더도 반영한다: 녹화 프로그램처럼 키운 뒤 -1dB 를 넘는 소리는 리미터로 누른다 (recorder/src/gain_limiter.h).
+ * 입력 감도(게이트)도 흉내 낸다: 키운 뒤 크기가 기준을 넘으면 열고, 기준 -6dB 아래로 0.25초 머물면 닫는다.
+ * 화면 갱신 주기(약 16ms)로 여닫아서 녹화 프로그램보다 말 첫머리가 조금 더 잘릴 수 있다 — 기준을 잡는 용도.
  */
 import type { MicDevice } from '../shared/types';
 
@@ -17,7 +19,12 @@ export interface MicTestElements {
   msg: HTMLElement;
   mono: HTMLInputElement;
   volume: HTMLInputElement; // 마이크 크기 % (0~300)
+  gate: HTMLInputElement; // 입력 감도 dB (-60 = 끔)
+  gateMark: HTMLElement; // 음량 막대 위의 기준선
 }
+
+const GATE_CLOSE_DB = 6; // 닫는 기준 = 여는 기준 - 6dB
+const GATE_HOLD_MS = 250;
 
 const RECORD_SEC = 5;
 
@@ -26,6 +33,7 @@ export class MicTest {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
+  private gateNode: GainNode | null = null;
   private out: AudioNode | null = null; // 크기·리미터를 거친 소리 (음량 막대·녹음이 이걸 씀)
   private raf = 0;
   private recorder: MediaRecorder | null = null;
@@ -52,6 +60,20 @@ export class MicTest {
     el.volume.addEventListener('input', () => {
       if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(this.volume(), this.ctx.currentTime, 0.02);
     });
+    el.gate.addEventListener('input', () => this.renderGateMark());
+  }
+
+  /** 입력 감도 기준 (dB). 끔이면 null */
+  private gateDb(): number | null {
+    const v = Number(this.el.gate.value);
+    return Number.isFinite(v) && v > -60 ? Math.min(-10, v) : null;
+  }
+
+  /** 음량 막대 위의 기준선 (설정을 열 때·슬라이더를 움직일 때) */
+  renderGateMark(): void {
+    const th = this.gateDb();
+    this.el.gateMark.hidden = th === null;
+    if (th !== null) this.el.gateMark.style.left = `${((th + 60) / 60) * 100}%`;
   }
 
   private volume(): number {
@@ -152,18 +174,38 @@ export class MicTest {
       limiter.ratio.value = 20;
       limiter.attack.value = 0;
       limiter.release.value = 0.15;
-      src.connect(this.gain).connect(limiter);
+      // 입력 감도: 키운 뒤(리미터 앞) 크기를 재서 여닫는다
+      this.gateNode = this.ctx.createGain();
+      this.gateNode.gain.value = this.gateDb() === null ? 1 : 0;
+      src.connect(this.gain).connect(this.gateNode).connect(limiter);
       this.out = limiter;
       const an = this.ctx.createAnalyser();
       an.fftSize = 2048;
-      limiter.connect(an);
+      this.gain.connect(an); // 막대는 게이트 앞 크기 — 잡음이 기준 아래인지 보이게
       const buf = new Float32Array(an.fftSize);
       let hold = 0;
+      let open = false;
+      let quietSince = 0;
       const draw = () => {
         an.getFloatTimeDomainData(buf);
         let peak = 0;
         for (const v of buf) peak = Math.max(peak, Math.abs(v));
         const db = peak > 0 ? 20 * Math.log10(peak) : -100;
+        const th = this.gateDb();
+        if (th === null) {
+          open = true;
+        } else if (db >= th) {
+          open = true;
+          quietSince = 0;
+        } else if (open && db < th - GATE_CLOSE_DB) {
+          const now = performance.now();
+          if (!quietSince) quietSince = now;
+          else if (now - quietSince >= GATE_HOLD_MS) open = false;
+        } else {
+          quietSince = 0;
+        }
+        if (this.gateNode && this.ctx) this.gateNode.gain.setTargetAtTime(open ? 1 : 0, this.ctx.currentTime, open ? 0.002 : 0.05);
+        this.el.level.classList.toggle('closed', !open);
         // -60dB ~ 0dB 를 막대 0~100% 로
         const pct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
         hold = Math.max(pct, hold - 1.5);
@@ -258,9 +300,10 @@ export class MicTest {
     void this.ctx?.close();
     this.ctx = null;
     this.gain = null;
+    this.gateNode = null;
     this.out = null;
     this.el.level.style.width = '0%';
-    this.el.level.classList.remove('hot');
+    this.el.level.classList.remove('hot', 'closed');
     this.el.levelText.textContent = '';
     this.el.btnListen.textContent = '테스트';
   }

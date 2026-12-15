@@ -80,6 +80,9 @@ export interface Settings {
   gameVolume: number;
   otherVolume: number;
   micVolume: number;
+  /** 내장 녹화 마이크 입력 감도 (dB, -59~-10): 키운 뒤 크기가 이보다 작은 소리는 녹음하지 않는다 (노이즈 게이트). -60 = 끔.
+   *  저장하면 녹화 중에도 바로 반영 */
+  micGateDb: number;
   /** 마커 이전 구간 (초) */
   preSeconds: number;
   /** 마커 이후 구간 (초) */

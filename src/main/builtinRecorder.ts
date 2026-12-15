@@ -245,12 +245,12 @@ export class BuiltinRecorder extends EventEmitter {
     };
   }
 
-  private volumes(): { game_volume: number; other_volume: number; mic_volume: number } {
+  private volumes(): { game_volume: number; other_volume: number; mic_volume: number; mic_gate_db: number } {
     const s = this.opts.settings();
-    return { game_volume: s.gameVolume, other_volume: s.otherVolume, mic_volume: s.micVolume };
+    return { game_volume: s.gameVolume, other_volume: s.otherVolume, mic_volume: s.micVolume, mic_gate_db: s.micGateDb ?? -60 };
   }
 
-  /** 소리 크기만 바뀌었을 때 — 녹화 중에도 바로 반영 (헬퍼 재시작·버퍼 재시작 없음) */
+  /** 소리 크기·마이크 입력 감도만 바뀌었을 때 — 녹화 중에도 바로 반영 (헬퍼 재시작·버퍼 재시작 없음) */
   async applyVolumes(): Promise<void> {
     if (!this.status.connected) return; // 다음에 연결할 때 configure 로 들어감
     await this.request('volumes', this.volumes()).catch((e) => this.notice('error', `소리 크기 반영 실패: ${(e as Error).message}`));

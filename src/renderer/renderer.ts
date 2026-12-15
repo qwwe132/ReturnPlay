@@ -68,6 +68,7 @@ const el = {
   setGameVol: $<HTMLInputElement>('setGameVol'),
   setOtherVol: $<HTMLInputElement>('setOtherVol'),
   setMicVol: $<HTMLInputElement>('setMicVol'),
+  setMicGate: $<HTMLInputElement>('setMicGate'),
   setMicDevice: $<HTMLSelectElement>('setMicDevice'),
   btnRecStart: $<HTMLButtonElement>('btnRecStart'),
   recStatusText: $('recStatusText'),
@@ -1462,7 +1463,11 @@ function renderVolumes(): void {
     $(`${range.id}Text`).textContent = `${range.value}%`;
     range.parentElement?.classList.toggle('off', !on.checked);
   }
+  const gate = Number(el.setMicGate.value);
+  $('setMicGateText').textContent = gate > -60 ? `${gate}dB` : '끔';
+  el.setMicGate.parentElement?.classList.toggle('off', !el.setRecMic.checked);
 }
+el.setMicGate.addEventListener('input', renderVolumes);
 for (const [range, on] of volRows) {
   range.addEventListener('input', renderVolumes);
   on.addEventListener('change', renderVolumes);
@@ -1481,6 +1486,7 @@ function renderSettings(): void {
   el.setGameVol.value = String(s.gameVolume);
   el.setOtherVol.value = String(s.otherVolume);
   el.setMicVol.value = String(s.micVolume);
+  el.setMicGate.value = String(s.micGateDb ?? -60);
   renderVolumes();
   el.setPre.value = String(s.preSeconds);
   el.setPost.value = String(s.postSeconds);
@@ -1948,6 +1954,8 @@ const micTest = new MicTest(
     msg: $('micTestMsg'),
     mono: el.setMicMono,
     volume: el.setMicVol,
+    gate: el.setMicGate,
+    gateMark: $('micGateMark'),
   },
   () => api.listMics(),
 );
@@ -2117,6 +2125,7 @@ function openSettings(target?: HTMLElement): void {
   settingsNav.open();
   el.settingsModal.hidden = false;
   void micTest.load(state.settings.micDevice);
+  micTest.renderGateMark();
   if (target) {
     settingsNav.reveal(target);
     target.focus();
@@ -2192,6 +2201,7 @@ el.btnSaveSettings.addEventListener('click', () =>
       gameVolume: Number(el.setGameVol.value),
       otherVolume: Number(el.setOtherVol.value),
       micVolume: Number(el.setMicVol.value),
+      micGateDb: Number(el.setMicGate.value),
       preSeconds: Number(el.setPre.value),
       postSeconds: Number(el.setPost.value),
       manualPreSeconds: Number(el.setManualPre.value),
