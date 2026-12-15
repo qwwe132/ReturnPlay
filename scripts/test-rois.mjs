@@ -20,7 +20,7 @@ rmSync(dir, { recursive: true, force: true });
 const pi = process.argv.indexOf('--print');
 if (pi > 0) {
   const cfg = detectorConfig(Number(process.argv[pi + 1]), Number(process.argv[pi + 2]));
-  console.log(JSON.stringify({ rois: cfg.rois, reference: cfg.reference }));
+  console.log(JSON.stringify({ rois: cfg.rois, reference: cfg.reference, baseRois: cfg.baseRois }));
   process.exit(0);
 }
 
@@ -56,6 +56,12 @@ test('21:9 좌표는 화면 안에 있고 크기는 1080p 와 같다', () => {
     assert.equal(y1 - y0, R[n][3] - R[n][1], n);
   }
   assert.ok(cfg.reference?.badge);
+});
+
+test('넓은 화면 설정에는 16:9 좌표도 같이 간다 (게임만 16:9 일 때 감지기가 씀), 16:9 화면에는 없다', () => {
+  assert.deepEqual(detectorConfig(2560, 1080).baseRois, detectorConfig(1920, 1080).rois);
+  assert.equal(detectorConfig(1920, 1080).baseRois, null);
+  assert.equal(detectorConfig(2560, 1440).baseRois, null);
 });
 
 test('넓은 화면을 원래 크기로 받아도(3440x1440) 같은 규칙으로 맞춘다', () => {

@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from collector import Collector  # noqa: E402
 from engine import Engine, Profile, Sample  # noqa: E402
 from enemy_bars import Palette, palette_for  # noqa: E402
+from game_area import GameArea  # noqa: E402
 from lumia_detect.badge import classify_badge  # noqa: E402
 from swords import SwordModel  # noqa: E402
 from utf8_io import use_utf8_stdio  # noqa: E402
@@ -147,13 +148,14 @@ class Sidecar:
         self.frame_log: FrameLog | None = None
         self.cb_hint_sent = False
         self.config_key: str | None = None  # 엔진을 만든 설정 (좌표·화면 크기·데이터 폴더·가중치)
+        self.area: GameArea | None = None  # 넓은 화면 안의 게임 영역 (게임만 16:9 인 경우)
 
     def configure(self, msg: dict) -> None:
         profile = Profile(msg["rois"], msg.get("reference"))
         w, h = profile.crop_size("k_value")
         data_dir = Path(msg["dataDir"])
         size = (int(msg["width"]), int(msg["height"]))
-        key = json.dumps([msg["rois"], msg.get("reference"), msg.get("weights"), size, str(data_dir)], sort_keys=True)
+        key = json.dumps([msg["rois"], msg.get("reference"), msg.get("baseRois"), msg.get("weights"), size, str(data_dir)], sort_keys=True)
         swords = SwordModel.load(data_dir)
         palette = bar_palette(msg.get("barColors"))
         if self.engine and self.collector and key == self.config_key:
@@ -174,6 +176,7 @@ class Sidecar:
             self.engine = Engine(profile, self.collector.load_templates(), msg.get("weights"), swords, palette)
             if old:
                 self.engine.adopt_match(old)
+            self.area = GameArea(msg["rois"], msg.get("baseRois"), msg.get("reference"), size[0])
             self.config_key = key
         # 죽어 있는 동안의 팀원 교전 (앱 설정 "죽어 있는 동안 팀원 교전도 저장"). 판 중에 바꿔도 엔진은 그대로 두고 이것만 바꾼다
         self.engine.spectate = bool(msg.get("spectate", True))
@@ -201,6 +204,12 @@ class Sidecar:
         img = decode_image(msg["image"])
         if self.size and (img.shape[1], img.shape[0]) != self.size:
             raise ValueError(f"프레임 크기 {img.shape[1]}x{img.shape[0]} 가 설정 {self.size[0]}x{self.size[1]} 와 다름")
+        if self.area:
+            # 넓은 화면인데 게임만 좁게(16:9) 그려지면 양옆 검은 띠를 빼고 그 폭의 좌표로 읽는다
+            img, self.engine.profile = self.area.fit(img)
+            if self.area.changed:
+                full = self.area.game_width >= self.area.width
+                log("info", f"게임 화면 폭 {self.area.game_width}px" + (" (화면 전체)" if full else f" — {self.area.width}px 화면 가운데, 양옆 검은 띠는 빼고 읽습니다"))
         sample = self.engine.analyze(img, t)
         if self.frame_log:
             self.frame_log.write(int(msg["t"]), img, self.engine.profile.crop(img, "badge"), sample)
