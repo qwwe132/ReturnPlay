@@ -576,7 +576,10 @@ async function applyRecorderSettings(retry = false): Promise<void> {
     return recorder.reconfigure(); // 연결 전이면 다음에 버퍼를 켤 때 들어간다
   }
   // clips.busy: 대기 중인 클립뿐 아니라 지금 저장하는 중인 것도 본다 — 저장 도중에 버퍼를 끄면 그 클립이 사라진다
-  if (store.openGame() || skippedPractice || clips.busy || recordChecking || recorderSettingsApplying) {
+  // finishing: 게임 종료 정리가 버퍼·녹화 프로그램을 끄는 중 — 여기서 버퍼를 껐다 켜면 둘이 엇갈려 버퍼가 켜진 채 남는다
+  const isFinishing = (): boolean => auto.status.phase === 'finishing';
+  const finishing = isFinishing();
+  if (store.openGame() || skippedPractice || clips.busy || recordChecking || recorderSettingsApplying || finishing) {
     if (!recorderSettingsDeferred && !retry && !recorderSettingsApplying) {
       const why = recordChecking ? '녹화 점검이 끝나면' : store.openGame() || skippedPractice ? '이번 판이 끝나면' : '대기 중인 클립을 저장한 뒤';
       send(Events.notice, { level: 'info', message: `바꾼 녹화 설정은 ${why} 적용됩니다 (지금 바꾸면 방금 장면이 녹화에서 사라져서)` });
@@ -599,7 +602,23 @@ async function applyRecorderSettings(retry = false): Promise<void> {
     await recorder.startBuffer(byApp); // 시작할 때 지금 설정으로 configure 한다
     send(Events.notice, { level: 'info', message: '바꾼 녹화 설정을 적용했습니다 (리플레이 버퍼를 다시 시작함)' });
   } catch (e) {
-    send(Events.notice, { level: 'error', message: `바꾼 녹화 설정을 적용하지 못했습니다: ${(e as Error).message}` });
+    // 버퍼를 끈 뒤 다시 켜지 못하면 녹화가 꺼진 채 남는다 — 한 번 더 해 보고, 그래도 안 되면 게임 감시에 다시 준비시킨다
+    const reason = (e as Error).message;
+    let back = recorder.status.bufferActive;
+    if (!back && !isFinishing()) {
+      await new Promise<void>((r) => setTimeout(r, 2000));
+      if (!isFinishing()) {
+        back = recorder.status.bufferActive || (await recorder.startBuffer(byApp).then(() => true, () => false));
+      }
+    }
+    if (back) {
+      send(Events.notice, { level: 'info', message: '바꾼 녹화 설정을 적용했습니다 (리플레이 버퍼를 다시 시작함)' });
+    } else if (auto.gameRunning && !isFinishing()) {
+      send(Events.notice, { level: 'error', message: `바꾼 녹화 설정으로 녹화를 다시 켜지 못했습니다: ${reason} — 다시 준비합니다` });
+      recorder.emit('restart-failed');
+    } else {
+      send(Events.notice, { level: 'error', message: `바꾼 녹화 설정으로 녹화를 다시 켜지 못했습니다: ${reason} — 리플레이 버퍼가 꺼져 있습니다` });
+    }
   } finally {
     recorderSettingsApplying = false;
   }
