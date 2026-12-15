@@ -115,6 +115,11 @@ export class RecordCheck {
       });
       lines.push({ text: `소리: ${parts.join(' · ')}${r.source === 'monitor' ? ' (점검하는 동안 소리가 없었다면 무음으로 나옵니다)' : ''}`, cls: 'note' });
     }
+    if (r.gameEcho)
+      lines.push({
+        text: `✗ 게임 소리가 "게임 외 소리"에도 다시 녹음됩니다 (약 ${(r.gameEcho.lagMs / 1000).toFixed(2)}초 늦게) — 클립에서 게임 소리가 메아리처럼 두 번 들립니다. 게임 소리를 받아 다시 내보내는 오디오 프로그램(SteelSeries Sonar 등)을 쓰면 생깁니다. 그 프로그램에서 게임을 빼거나, 위의 "게임 외 소리"를 끄고 저장한 뒤 다시 점검해 보세요.`,
+        cls: 'bad',
+      });
     verdict.replaceChildren(
       ...lines.map((l) => {
         const d = document.createElement('div');

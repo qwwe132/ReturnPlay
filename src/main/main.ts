@@ -11,7 +11,8 @@ import { BadgeCalibration } from './calibration';
 import { ClipManager } from './clipManager';
 import { Detector } from './detector';
 import { BuiltinRecorder, CAPTURE_LABEL } from './builtinRecorder';
-import { trimTail } from './ffmpeg';
+import { trimTail, runToBuffer } from './ffmpeg';
+import { ECHO_CORR_MIN, measureEcho, pcm16ToFloat, type EchoResult } from '../shared/audioEcho';
 import { EditCancelled, freePath, previewAudio, probeMedia, removeStaleParts, renderEdit } from './clipEditor';
 import { TaskElevation } from './elevation';
 import { EDIT_SIZES, limitBytes, saveBlockedBy, SOUND_KEYS, soundsKnown, type EditClipInfo, type EditRequest, type EditResult } from '../shared/clipEdit';
@@ -63,6 +64,10 @@ if (REMOVE_TASK) {
 /** 이미 켜져 있으면 그쪽 창을 띄우고(second-instance) 이 프로세스는 바로 끝낸다 */
 const GOT_LOCK = !REMOVE_TASK && app.requestSingleInstanceLock();
 if (!GOT_LOCK && !REMOVE_TASK) app.exit(0);
+
+// 앱 화면(하이라이트 재생)도 고성능 그래픽카드를 쓰게 한다 — 내장+외장 그래픽 노트북에서 재생이 내장 그래픽으로 도는 것 방지 (0.7.0 피드백).
+// 녹화 프로그램은 따로 고성능 GPU 를 고른다 (recorder.cpp). 그래픽카드가 하나인 PC 에서는 달라지는 것이 없다. 앱이 준비되기 전에 넣어야 한다
+app.commandLine.appendSwitch('force_high_performance_gpu');
 
 // 베타 오류 보고 — 설치본에서만, 사용자가 동의했을 때만 실제로 보냄 (app ready 전에 켜야 함)
 // 곧 끝날 두 번째 실행은 켜지 않는다: 켜면 실행 중인 앱의 세션 기록(sentry/session.json)을 덮어씀
@@ -129,6 +134,7 @@ function state(): AppState {
     telemetry: { available: telemetryAvailable(), feedback: !!feedbackUrl() },
     update: updateNotice(),
     updateProgress,
+    gpuDegraded,
   };
 }
 
@@ -251,6 +257,54 @@ async function confirmQuit(): Promise<void> {
 function quitApp(): void {
   quitting = true;
   app.quit();
+}
+
+/** 앱을 껐다 다시 켠다. 판 진행 중·저장 대기 클립이 있으면 하지 않는다 (녹화가 끊기므로) */
+function restartApp(): void {
+  if (store.openGame() || clips.busy) {
+    send(Events.notice, { level: 'info', message: '판이 끝난 뒤(대기 중인 클립이 저장된 뒤) 다시 시작해 주세요 — 지금 끄면 녹화가 끊깁니다' });
+    return;
+  }
+  app.relaunch();
+  quitApp();
+}
+
+/**
+ * 앱 화면의 그래픽 가속이 실행 중에 꺼졌는지 살핀다 (0.7.0 피드백: 오래 켜 둔 뒤 하이라이트 재생이 심하게 끊기고, 앱을 다시 켜면 나음).
+ * 크롬 엔진은 GPU 프로세스가 여러 번 죽으면(게임 중 드라이버 리셋 등) 소프트웨어 렌더링으로 내려가고, 앱을 다시 켜기 전에는 돌아오지 않는다.
+ * 처음부터 가속이 없는 PC(가상 머신 등)에서는 다시 켜도 소용없으므로, 한 번이라도 켜져 있던 기능이 꺼졌을 때만 알린다.
+ */
+let gpuDegraded = false;
+let gpuCrashes = 0;
+const gpuEverOn: Record<string, boolean> = {};
+const GPU_FEATURES = ['gpu_compositing', 'video_decode'] as const;
+function checkGpu(): void {
+  let status: Record<string, string>;
+  try {
+    status = app.getGPUFeatureStatus() as unknown as Record<string, string>;
+  } catch {
+    return;
+  }
+  let degraded = false;
+  for (const f of GPU_FEATURES) {
+    const on = status[f] === 'enabled';
+    if (on) gpuEverOn[f] = true;
+    else if (gpuEverOn[f]) degraded = true;
+  }
+  if (degraded === gpuDegraded) return;
+  gpuDegraded = degraded;
+  console.warn(`[gpu] 그래픽 가속 ${degraded ? '꺼짐' : '돌아옴'} — GPU 프로세스 종료 ${gpuCrashes}번, ${GPU_FEATURES.map((f) => `${f}=${status[f]}`).join(', ')}`);
+  send(Events.gpuDegraded, gpuDegraded);
+}
+function watchGpu(): void {
+  app.on('child-process-gone', (_e, d) => {
+    if (d.type !== 'GPU') return;
+    gpuCrashes++;
+    console.warn(`[gpu] GPU 프로세스 종료 (${d.reason}, 코드 ${d.exitCode}) — ${gpuCrashes}번째`);
+    setTimeout(checkGpu, 3000);
+  });
+  app.on('gpu-info-update', checkGpu);
+  setTimeout(checkGpu, 5000);
 }
 
 function createTray(): void {
@@ -500,6 +554,57 @@ async function endMatch(id: string, endAt: number, reason: string, counts?: { k?
   await cleanupStorage();
   warnLowSpace();
   void ensurePortraits();
+  void applyRecorderSettings(true);
+}
+
+/**
+ * 녹화 설정(해상도·화질·녹음할 소리·마이크 장치 등)이 바뀌었을 때 녹화 프로그램에 반영한다.
+ * 녹화 프로그램은 리플레이 버퍼가 꺼져 있을 때만 설정을 받는다. 예전에는 버퍼가 켜져 있으면 아무 말 없이 넘어가서,
+ * 설정 화면에는 바뀐 것으로 보이는데 게임을 끌 때까지 옛 설정으로 녹화됐다 (0.7.0 피드백: 끈 마이크·게임 외 소리가 계속 녹음됨).
+ *  - 버퍼가 꺼져 있으면: 바로 반영
+ *  - 버퍼가 켜져 있고 판 중이 아니면: 버퍼를 잠깐 껐다 켜서 반영 (버릴 장면이 없음)
+ *  - 판 진행 중·저장 대기 중인 클립이 있음·녹화 점검 중: 버퍼를 끄면 방금 장면이 사라지므로 미루고 알린 뒤, 판이 끝나면(대기 클립이 다 저장되면) 반영
+ * retry = 미뤄 둔 것을 다시 해 보는 호출 (판 끝·대기 클립 저장 뒤) — 미뤄 둔 것이 없으면 아무것도 안 함
+ */
+let recorderSettingsDeferred = false;
+let recorderSettingsApplying = false;
+let recorderSettingsRetry: NodeJS.Timeout | null = null;
+async function applyRecorderSettings(retry = false): Promise<void> {
+  if (retry && !recorderSettingsDeferred) return;
+  if (!recorder.status.connected || !recorder.status.bufferActive) {
+    recorderSettingsDeferred = false;
+    return recorder.reconfigure(); // 연결 전이면 다음에 버퍼를 켤 때 들어간다
+  }
+  // clips.busy: 대기 중인 클립뿐 아니라 지금 저장하는 중인 것도 본다 — 저장 도중에 버퍼를 끄면 그 클립이 사라진다
+  if (store.openGame() || skippedPractice || clips.busy || recordChecking || recorderSettingsApplying) {
+    if (!recorderSettingsDeferred && !retry && !recorderSettingsApplying) {
+      const why = recordChecking ? '녹화 점검이 끝나면' : store.openGame() || skippedPractice ? '이번 판이 끝나면' : '대기 중인 클립을 저장한 뒤';
+      send(Events.notice, { level: 'info', message: `바꾼 녹화 설정은 ${why} 적용됩니다 (지금 바꾸면 방금 장면이 녹화에서 사라져서)` });
+    }
+    recorderSettingsDeferred = true;
+    // 판 밖에서 클립 저장만 기다리는 중이면 잠시 뒤 다시 본다 (판 중·점검 중은 끝날 때 부른다)
+    if (!store.openGame() && !skippedPractice && !recordChecking && !recorderSettingsRetry) {
+      recorderSettingsRetry = setTimeout(() => {
+        recorderSettingsRetry = null;
+        void applyRecorderSettings(true);
+      }, 2000);
+    }
+    return;
+  }
+  recorderSettingsDeferred = false;
+  recorderSettingsApplying = true;
+  const byApp = recorder.bufferStartedByApp;
+  try {
+    await recorder.stopBuffer();
+    await recorder.startBuffer(byApp); // 시작할 때 지금 설정으로 configure 한다
+    send(Events.notice, { level: 'info', message: '바꾼 녹화 설정을 적용했습니다 (리플레이 버퍼를 다시 시작함)' });
+  } catch (e) {
+    send(Events.notice, { level: 'error', message: `바꾼 녹화 설정을 적용하지 못했습니다: ${(e as Error).message}` });
+  } finally {
+    recorderSettingsApplying = false;
+  }
+  // 다시 시작하는 사이에 설정을 또 바꿨으면 한 번 더
+  if (recorderSettingsDeferred) void applyRecorderSettings(true);
 }
 
 /** 이 판 동안 감지기가 보낸 교전 (저장하지 않은 것 포함) — 판 끝 지표용 */
@@ -562,7 +667,10 @@ async function endMatchFromGameLog(): Promise<void> {
     const ended = await detector.endMatch('game_log');
     // 감지기가 판을 몰랐거나(재시작 등) 응답하지 않으면 로그 시각으로 직접 닫는다
     if (!game) {
-      if (skippedPractice === open) skippedPractice = null;
+      if (skippedPractice === open) {
+        skippedPractice = null;
+        void applyRecorderSettings(true);
+      }
     } else if (!ended && store.openGame()?.id === game.id) await endMatch(game.id, at, 'game_log');
   } finally {
     logEnding = false;
@@ -916,6 +1024,18 @@ let recordChecking = false;
  * 리플레이 버퍼를 저장해 끝 5초만 잘라 userData/record-check 에 두고, 원본 리플레이는 지운다.
  * 판 진행 중에는 하지 않는다 (클립 저장과 겹치지 않게). 끝나면 녹화 프로그램·버퍼를 점검 전 상태로 돌린다
  */
+/** 리플레이 원본의 끝 5초에서 게임 트랙(오디오 2번째)과 게임 외 소리 트랙(3번째)이 밀린 채 같은 소리인지 잰다 */
+async function measureGameEcho(src: string): Promise<EchoResult | null> {
+  const RATE = 8000;
+  const track = async (idx: number): Promise<Float32Array | null> => {
+    const r = await runToBuffer(['-hide_banner', '-v', 'error', '-sseof', `-${CHECK_SECONDS}`, '-i', src, '-map', `0:a:${idx}`, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-']);
+    return r.code === 0 && r.stdout.length ? pcm16ToFloat(r.stdout) : null;
+  };
+  const game = await track(1);
+  const other = await track(2);
+  return game && other ? measureEcho(game, other, RATE) : null;
+}
+
 async function recordCheck(): Promise<RecordCheckResult> {
   if (recordChecking) throw new Error('이미 점검 중입니다');
   if (store.openGame()) throw new Error('판 진행 중에는 점검하지 않습니다 — 판이 끝난 뒤(로비에서) 눌러 주세요');
@@ -976,6 +1096,11 @@ async function recordCheck(): Promise<RecordCheckResult> {
       const out = path.join(dir, `check-${Date.now()}.mp4`);
       await trimTail(src, out, CHECK_SECONDS);
       result.videoUrl = pathToFileURL(out).href;
+      // 게임 소리가 게임 외 소리 트랙에도 다시 녹음되는지 (소리를 받아 다시 내보내는 오디오 프로그램) — 둘 다 녹음할 때만
+      if (gameOn && store.settings.recordGame && store.settings.recordOther) {
+        const echo = await measureGameEcho(src).catch(() => null);
+        if (echo && echo.corr >= ECHO_CORR_MIN) result.gameEcho = echo;
+      }
     } catch (e) {
       result.videoError = (e as Error).message;
     } finally {
@@ -999,6 +1124,7 @@ async function recordCheck(): Promise<RecordCheckResult> {
       if (!wasConnected && recorder.status.connected) await recorder.disconnect();
     }
     updateTrayState();
+    void applyRecorderSettings(true); // 점검 중에 바꿔서 미뤄 둔 녹화 설정
   }
 }
 
@@ -1296,9 +1422,9 @@ function applySettings(patch: Partial<Settings>): void {
     s.gameProcess !== prev.gameProcess ||
     s.outputDir !== prev.outputDir
   ) {
-    void recorder.reconfigure();
+    void applyRecorderSettings();
   }
-  if (s.gameVolume !== prev.gameVolume || s.otherVolume !== prev.otherVolume || s.micVolume !== prev.micVolume) {
+  if (s.gameVolume !== prev.gameVolume || s.otherVolume !== prev.otherVolume || s.micVolume !== prev.micVolume || s.micGateDb !== prev.micGateDb) {
     void recorder.applyVolumes();
   }
   if (s.detectEnabled !== prev.detectEnabled || s.pythonPath !== prev.pythonPath || s.autoGame !== prev.autoGame) {
@@ -1333,6 +1459,7 @@ function setupIpc(): void {
   };
   ipcMain.handle(Invoke.getState, () => state());
   ipcMain.handle(Invoke.quitApp, () => quitApp());
+  ipcMain.handle(Invoke.restartApp, () => restartApp());
   ipcMain.handle(Invoke.hideToTray, () => win?.hide());
   ipcMain.handle(Invoke.reportError, (_e, err: { message: string; stack?: string; kind: string }) => reportRendererError(err));
   ipcMain.handle(Invoke.openFeedback, async () => {
@@ -1646,6 +1773,7 @@ function sanitize(patch: Partial<Settings>): Partial<Settings> {
   for (const k of ['gameVolume', 'otherVolume', 'micVolume'] as const) {
     if (patch[k] !== undefined) out[k] = Number.isFinite(Number(patch[k])) ? Math.round(Math.min(300, Math.max(0, Number(patch[k])))) : 100;
   }
+  if (patch.micGateDb !== undefined) out.micGateDb = Number.isFinite(Number(patch.micGateDb)) ? Math.round(Math.min(-10, Math.max(-60, Number(patch.micGateDb)))) : -60;
   if (patch.barColors !== undefined) out.barColors = (['default', 'protan', 'deutan', 'tritan', 'custom'] as const).includes(patch.barColors) ? patch.barColors : 'default';
   if (patch.barCustomColors !== undefined) out.barCustomColors = sanitizeBarColors(patch.barCustomColors);
   if (patch.telemetry !== undefined) out.telemetry = (['unset', 'on', 'off'] as const).includes(patch.telemetry) ? patch.telemetry : 'off';
@@ -1664,6 +1792,7 @@ app.on('second-instance', () => showWindow());
 app.whenReady().then(() => {
   if (REMOVE_TASK) return;
   app.setAppUserModelId(APP_ID);
+  watchGpu();
   store = new Store();
   store.onSaveState = onStoreSaveState;
   // 동의 여부를 이제 알 수 있으므로, 지난 실행이 남긴 세션(강제 종료·Windows 종료)을 보냄
@@ -1755,6 +1884,7 @@ app.whenReady().then(() => {
       auto.setInMatch(true);
     } else if (skippedPractice) {
       skippedPractice = null;
+      void applyRecorderSettings(true);
     } else if (open) {
       void endMatch(open.id, m.t, m.reason, { k: m.k, tk: m.tk }, m.ka);
     }

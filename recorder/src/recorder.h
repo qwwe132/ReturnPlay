@@ -64,6 +64,8 @@ struct RecorderConfig {
 	int game_volume = 100;
 	int other_volume = 100;
 	int mic_volume = 100;
+	// 마이크 입력 감도 (dB, -59~-10): 키운 뒤 크기가 이보다 작은 소리는 녹음하지 않는다. -60 이하 = 끔. 녹화 중에도 set_volumes 로 바뀜
+	int mic_gate_db = -60;
 
 	void load(obs_data_t *d);    // 들어 있는 값만 덮어쓴다
 	void save(obs_data_t *d) const;
@@ -81,7 +83,7 @@ public:
 	// stop_buffer 는 정지를 시작만 한다 — 출력이 실제로 꺼질 때까지 기다린다 (그 전에는 configure 가 거부됨). 시간 안에 꺼지면 true
 	bool wait_buffer_stopped(int timeout_ms);
 	bool save(std::string &err); // 저장 요청 — 끝나면 on_saved 로 경로가 온다
-	void set_volumes(int game, int other, int mic); // 소리 크기 (%) — 녹화 중에도 바로 반영
+	void set_volumes(int game, int other, int mic, int mic_gate_db); // 소리 크기 (%)·마이크 입력 감도 — 녹화 중에도 바로 반영
 
 	bool buffer_active() const;
 	const RecorderConfig &config() const { return cfg_; }
@@ -127,7 +129,7 @@ private:
 	};
 
 	void release_pipeline();
-	void apply_volume(AudioSlot &slot, int percent);
+	void apply_volume(AudioSlot &slot, int percent, int gate_db = -100);
 	bool build_sources(std::string &err);
 	bool create_encoders(const std::string &video_id, std::string &err);
 	obs_data_t *video_encoder_settings(const std::string &id) const;

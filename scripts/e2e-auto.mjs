@@ -257,6 +257,11 @@ if (PACKAGED) {
 await stage('본게임 시계 → 판 시작 (진행 중 표시)', 60_000, (s) =>
   s.games.length === 1 && s.games[0].endAt === null && s.auto.inMatch && /판 진행 중/.test(s.autoPill) ? s.autoPill : null,
 );
+// 판 진행 중에 녹화 설정을 바꾸면 버퍼를 끄지 않고 미룬다 (알림만) — 판이 끝나면 버퍼를 다시 켜서 적용
+await cdpEval('window.api.updateSettings({ micMono: true }).then(() => true)');
+await stage('판 중 녹화 설정 변경 → 미룸 알림 (버퍼는 그대로)', 10_000, (s) =>
+  s.recorder.bufferActive ? (s.toasts.find((t) => t.includes('이번 판이 끝나면 적용')) ?? null) : null,
+);
 await stage('교전 감지 → 클립 저장 대기', 60_000, (s) => {
   const p = s.pending.find((x) => x.engagements > 0);
   return p ? `저장까지 ${Math.round((p.saveAt - Date.now()) / 1000)}초 남음` : null;
@@ -265,6 +270,9 @@ const ended = await stage('결과 화면 → 판 끝 + 대기 클립 즉시 저�
   s.games[0]?.endAt && !s.auto.inMatch && s.pending.length === 0 && s.clips.some((c) => c.engagements > 0)
     ? `끝난 이유 ${s.games[0].endReason}, 상태 "${s.autoPill}"`
     : null,
+);
+await stage('판 끝 → 미뤄 둔 녹화 설정 적용 (버퍼 다시 시작)', 20_000, (s) =>
+  s.recorder.bufferActive ? (s.toasts.find((t) => t.includes('녹화 설정을 적용했습니다')) ?? null) : null,
 );
 const notiFile = path.join(userData, 'last-notification.json');
 await stage('이번 판 클립 알림', 10_000, () => (fs.existsSync(notiFile) ? JSON.parse(fs.readFileSync(notiFile, 'utf8')).title : null));

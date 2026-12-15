@@ -257,7 +257,8 @@ class Engine:
         s.team_combat = bool(combat_slots(rings, bars))
         default_colors = self.bar_palette == DEFAULT_PALETTE
         bars_on_screen = read_bars(frame, self.bar_palette, self.bar_stats if default_colors else None)
-        if default_colors and cb_ally_like(bars_on_screen):
+        fh, fw = frame.shape[:2]
+        if default_colors and cb_ally_like(bars_on_screen, max(0, round(fw * 1080 / fh) - 1920)):
             self.cb_hint_frames += 1
         # 내 체력바(자신 색)가 같은 화면에 있을 때만 적을 센다 — 카메라만 옮겨 멀리 있는 팀원 교전을 구경하는 장면은
         # 내가 갈 수 없는 싸움이라 내 교전이 아님 (2026-12-09 사용자 판정 #4). 킬 교전 25개에서 이 조건으로 잃은 것 없음

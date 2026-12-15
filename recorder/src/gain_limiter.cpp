@@ -17,7 +17,9 @@ namespace {
 struct GainLimiter {
 	obs_source_t *source = nullptr;
 	std::atomic<float> gain{1.0f};
+	std::atomic<float> gate{0.0f}; // 입력 감도 기준 (0~1 크기, 0 = 끔)
 	LimiterState state;
+	GateState gate_state;
 };
 
 const char *get_name(void *)
@@ -30,6 +32,8 @@ void update(void *data, obs_data_t *settings)
 	auto *f = static_cast<GainLimiter *>(data);
 	double g = obs_data_get_double(settings, "gain");
 	f->gain = (float)std::clamp(std::isfinite(g) ? g : 1.0, 0.0, 4.0);
+	double t = obs_data_get_double(settings, "gate");
+	f->gate = (float)std::clamp(std::isfinite(t) ? t : 0.0, 0.0, 1.0);
 }
 
 void *create(obs_data_t *settings, obs_source_t *source)
@@ -54,7 +58,10 @@ struct obs_audio_data *filter_audio(void *data, struct obs_audio_data *audio)
 	for (size_t c = 0; c < channels && c < MAX_AV_PLANES; c++)
 		if (audio->data[c])
 			ch[n++] = reinterpret_cast<float *>(audio->data[c]);
-	gain_limit(ch, n, audio->frames, f->gain.load(), audio_output_get_sample_rate(obs_get_audio()), f->state);
+	const uint32_t rate = audio_output_get_sample_rate(obs_get_audio());
+	const float gain = f->gain.load();
+	noise_gate(ch, n, audio->frames, gain, f->gate.load(), rate, f->gate_state);
+	gain_limit(ch, n, audio->frames, gain, rate, f->state);
 	return audio;
 }
 

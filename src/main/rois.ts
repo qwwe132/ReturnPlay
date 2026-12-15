@@ -47,7 +47,46 @@ function withExtra(rois: Record<string, Box>, width: number, height: number): Re
   return { ...rois, ...extra };
 }
 
+/**
+ * 16:9 보다 넓은 화면(21:9 등)에서 HUD 가 붙는 쪽. HUD 는 세로 크기에 맞춰 그려지고 가로로 늘어나지 않는다:
+ * 시계·아래쪽 HUD(배지·초상화)는 화면 가운데, TK·K·A·미니맵·팀원 초상화는 오른쪽 끝 기준
+ * (2026-12-15, 3440x1440 방송 녹화 한 판으로 잼. 감지에 쓰는 자리만 확인했고 나머지는 추정).
+ */
+const RIGHT_ANCHORED = new Set([
+  'tk_value', 'k_value', 'a_value', 'team_ring1', 'team_ring2', 'team_bar1', 'team_bar2',
+  'region_text', 'minimap', 'minimap_icons', 'cobalt_tk_value', 'cobalt_k_value', 'cobalt_a_value', 'cobalt_minimap_icons',
+]);
+const LEFT_ANCHORED = new Set(['select_title', 'scoreboard_panel']);
+
+/** 16:9 보다 넓은 화면인지 (가로가 남는 화면) */
+export function isWide(width: number, height: number): boolean {
+  return width / height > 16 / 9 + 0.01;
+}
+
+/** 넓은 화면: 1920x1080 실측 좌표를 세로 비율로 맞추고, 붙는 쪽에 따라 남는 가로만큼 옮긴다 */
+function wideRois(width: number, height: number): Record<string, Box> {
+  const s = height / 1080;
+  const extra = width - 1920 * s; // 16:9 보다 남는 가로
+  const all = withExtra(mapRois((p1080 as BuiltinProfile).rois, (b) => b), 1920, 1080);
+  return Object.fromEntries(
+    Object.entries(all).map(([name, [x0, y0, x1, y1]]) => {
+      const dx = RIGHT_ANCHORED.has(name) ? extra : LEFT_ANCHORED.has(name) ? 0 : extra / 2;
+      return [name, [Math.round(x0 * s + dx), Math.round(y0 * s), Math.round(x1 * s + dx), Math.round(y1 * s)] as Box];
+    }),
+  );
+}
+
 export function roisFor(width: number, height: number): RoiSet {
+  if (isWide(width, height)) {
+    return {
+      width,
+      height,
+      profile: `1920x1080 → ${width}x${height} 넓은 화면 (가운데·오른쪽 기준으로 옮김)`,
+      measured: false,
+      rois: wideRois(width, height),
+      detect: DETECT_ALL,
+    };
+  }
   const exact = BUILTIN.find((p) => p.width === width && p.height === height);
   if (exact) {
     return {
@@ -85,11 +124,17 @@ export const DETECT_CAPTURE = { width: 1920, height: 1080, format: 'jpg' as cons
 
 /**
  * 16:9 캔버스면 녹화 프로그램에서 1920x1080 으로 받는다 (게임 해상도 = 1920x1080 실측 프로필).
- * 비율이 다르면 캔버스 크기 그대로 받고 2560x1440 좌표를 비율로 스케일한다 (추정).
+ * 더 넓으면(21:9 등) 세로 1080 에 맞춰 받는다 (3440x1440 → 2580x1080) — HUD 크기가 1080p 와 같아져 실측 좌표를 옮겨 쓸 수 있다.
+ * 더 좁으면(16:10 등) 캔버스 크기 그대로 받고 2560x1440 좌표를 비율로 스케일한다 (추정, 확인 못 함).
  */
 export function detectCaptureSize(base: { width: number; height: number }): { width: number; height: number } {
   const is169 = Math.abs(base.width / base.height - 16 / 9) < 0.01;
-  return is169 ? { width: DETECT_CAPTURE.width, height: DETECT_CAPTURE.height } : base;
+  if (is169) return { width: DETECT_CAPTURE.width, height: DETECT_CAPTURE.height };
+  if (isWide(base.width, base.height)) {
+    const w = Math.round((base.width * DETECT_CAPTURE.height) / base.height / 2) * 2; // 짝수로
+    return { width: w, height: DETECT_CAPTURE.height };
+  }
+  return base;
 }
 
 /**

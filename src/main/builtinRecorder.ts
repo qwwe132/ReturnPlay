@@ -6,7 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { RecorderStatus, Settings } from '../shared/types';
 import { helperArgs, pipeName, TaskElevation } from './elevation';
-import { videoBitrateFor } from '../shared/recordQuality';
+import { recordSize, videoBitrateFor } from '../shared/recordQuality';
 import { parseNames } from './processWatch';
 
 interface Options {
@@ -221,6 +221,9 @@ export class BuiltinRecorder extends EventEmitter {
 
   private helperConfig(): Record<string, unknown> {
     const s = this.opts.settings();
+    // 화면 비율을 지킨 크기 (21:9 면 2580x1080·1720x720) — 16:9 로 고정하면 넓은 화면이 가로로 눌려 녹화된다
+    const out = recordSize('1080p', this.base);
+    const small = recordSize('720p', this.base);
     return {
       game_exe: parseNames(s.gameProcess)[0] ?? 'EternalReturn.exe',
       capture: this.captureOverride ?? s.captureMode,
@@ -230,10 +233,10 @@ export class BuiltinRecorder extends EventEmitter {
       // 클립은 버퍼 끝부분을 잘라 쓰므로 최대 클립 길이보다 넉넉하게
       buffer_sec: s.maxClipSeconds + 30,
       // 캔버스(감지기 화면의 바탕): 원본이면 모니터 크기, 아니면 예전처럼 1920x1080. 720p 는 인코더에서만 줄인다
-      out_width: s.recordResolution === 'source' ? 0 : 1920,
-      out_height: s.recordResolution === 'source' ? 0 : 1080,
-      scale_width: s.recordResolution === '720p' ? 1280 : 0,
-      scale_height: s.recordResolution === '720p' ? 720 : 0,
+      out_width: s.recordResolution === 'source' ? 0 : out.width,
+      out_height: s.recordResolution === 'source' ? 0 : out.height,
+      scale_width: s.recordResolution === '720p' ? small.width : 0,
+      scale_height: s.recordResolution === '720p' ? small.height : 0,
       fps: s.recordFps === 30 ? 30 : 60,
       bitrate_kbps: videoBitrateFor(s, this.base),
       game_audio: s.recordGame,
@@ -245,12 +248,12 @@ export class BuiltinRecorder extends EventEmitter {
     };
   }
 
-  private volumes(): { game_volume: number; other_volume: number; mic_volume: number } {
+  private volumes(): { game_volume: number; other_volume: number; mic_volume: number; mic_gate_db: number } {
     const s = this.opts.settings();
-    return { game_volume: s.gameVolume, other_volume: s.otherVolume, mic_volume: s.micVolume };
+    return { game_volume: s.gameVolume, other_volume: s.otherVolume, mic_volume: s.micVolume, mic_gate_db: s.micGateDb ?? -60 };
   }
 
-  /** 소리 크기만 바뀌었을 때 — 녹화 중에도 바로 반영 (헬퍼 재시작·버퍼 재시작 없음) */
+  /** 소리 크기·마이크 입력 감도만 바뀌었을 때 — 녹화 중에도 바로 반영 (헬퍼 재시작·버퍼 재시작 없음) */
   async applyVolumes(): Promise<void> {
     if (!this.status.connected) return; // 다음에 연결할 때 configure 로 들어감
     await this.request('volumes', this.volumes()).catch((e) => this.notice('error', `소리 크기 반영 실패: ${(e as Error).message}`));

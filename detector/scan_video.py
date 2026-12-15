@@ -46,7 +46,10 @@ def scan(video: Path, ffmpeg: str, out: Path, roi: list[int], fps: float, durati
     cx0, cy0 = max(0, x0 - PAD), max(0, y0 - PAD)
     cx1, cy1 = min(FRAME_W, x1 + PAD), min(FRAME_H, y1 + PAD)
     cw, ch = cx1 - cx0, cy1 - cy0
-    vf = f"fps={fps},scale={FRAME_W}:{FRAME_H}:flags=area,crop={cw}:{ch}:{cx0}:{cy0}"
+    # 16:9 보다 넓은 녹화본(21:9 등)은 세로 1080 에 맞추고 가운데 1920 을 본다 — 배지는 화면 가운데 기준으로 붙는다.
+    # 16:9 면 예전처럼 1920x1080 으로 맞춘 것과 같다 (좁은 화면은 예전대로 늘려서 맞춤)
+    vf = (f"fps={fps},scale='if(gt(a,1.79),-2,{FRAME_W})':{FRAME_H}:flags=area,"
+          f"crop={cw}:{ch}:(iw-{FRAME_W})/2+{cx0}:{cy0}")
     ffmpeg = os.path.abspath(ffmpeg) if os.path.exists(ffmpeg) else ffmpeg  # 상대 경로면 Windows 가 못 찾음
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(video),
            "-an", "-sn", "-dn", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]

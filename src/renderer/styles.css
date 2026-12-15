@@ -298,9 +298,13 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .settings-body .aud-row .vol.off { opacity: .4; }
 .settings-body .vol-note { margin: 2px 0 6px; }
 .settings-body .mic-test { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
-.mic-meter { flex: 1; height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+.mic-meter { flex: 1; height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; position: relative; }
 .mic-meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width 60ms linear; }
 .mic-meter i.hot { background: var(--err); }
+.mic-meter i.closed { background: var(--muted); opacity: .6; }
+.mic-meter b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text, #fff); }
+.settings-body .gate-row { margin: 4px 0; font-size: 13px; }
+.settings-body .aud-row .vol output.wide { width: 48px; }
 .mic-db { width: 44px; text-align: right; }
 #micTestMsg:empty { display: none; }
 .settings-body .note { font-size: 11px; color: var(--muted); margin: 8px 0 0; line-height: 1.5; }
