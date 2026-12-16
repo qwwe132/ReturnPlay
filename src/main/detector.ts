@@ -28,6 +28,8 @@ type Waiter = { type: string; resolve: (msg: any) => void; reject: (e: Error) =>
 
 const FRAME_TIMEOUT_MS = 10_000;
 const RESTART_DELAYS_MS = [1_000, 3_000, 10_000, 30_000];
+/** 윈도우가 프로세스를 끝냈을 때의 종료 코드 (0x40010004, DBG_TERMINATE_PROCESS) — PC 종료·로그오프 때 나온다 */
+const ENDED_BY_WINDOWS = 0x40010004;
 
 /**
  * Python 감지 사이드카(detector/main.py) 관리 + 녹화 화면 공급.
@@ -157,15 +159,16 @@ export class Detector extends EventEmitter {
       this.proc = null;
       this.rejectAll(new Error('감지 프로세스가 종료되었습니다'));
       if (this.stopping) return;
-      this.fail(`감지 프로세스가 종료됨 (code ${code})`);
+      // PC 를 끄거나 로그오프하면 윈도우가 감지기를 앱보다 먼저 끝낸다 — 고장이 아니므로 오류 보고는 안 보낸다 (다시 띄우기는 그대로)
+      this.fail(`감지 프로세스가 종료됨 (code ${code})`, code !== ENDED_BY_WINDOWS);
     });
   }
 
   /** 오류 보고용 감지기 stderr 마지막 줄들 */
   private recentStderr: string[] = [];
 
-  private fail(message: string): void {
-    if (!this.stopping) this.emit('failure', { message, stderr: [...this.recentStderr] });
+  private fail(message: string, report = true): void {
+    if (report && !this.stopping) this.emit('failure', { message, stderr: [...this.recentStderr] });
     this.proc = null;
     this.configuredFor = null;
     this.inFlight = false;
