@@ -443,7 +443,8 @@ function applyHotkeyText(): void {
 }
 
 function selectedClip(): ClipView | undefined {
-  return state.clips.find((c) => c.id === selectedId);
+  // 앱을 켠 직후 처음 상태를 받기 전에 영상 자리를 누르면 state 가 아직 없다 (Sentry RETURNPLAY-7)
+  return state?.clips.find((c) => c.id === selectedId);
 }
 
 /** 사용자가 직접 골라 틀었거나 만진 클립이 올라와 있는지 — 그동안은 새 판이 시작돼도 보던 것을 바꾸지 않는다 */
