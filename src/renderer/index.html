@@ -405,6 +405,21 @@
         </div>
       </div>
     </div>
+    <!-- 예전 버전에서 켜져 있던 사냥/불확실 클립 저장을 껐다는 안내 (한 번). 이미 있는 클립을 지울지도 묻는다 -->
+    <div id="uncertainModal" class="modal confirm" hidden>
+      <div class="modal-box confirm-box wide" role="dialog" aria-labelledby="uncertainModalTitle">
+        <div class="confirm-body">
+          <b id="uncertainModalTitle">사냥/불확실 클립 저장을 껐습니다</b>
+          <p class="muted">이 옵션은 교전 감지를 다듬으려고 넣었던 것으로, 감지가 교전이 아니라고 본 장면(동물 사냥 등)까지 클립으로 남깁니다. 일반 사용에는 필요하지 않은데 용량을 계속 차지해서, 이번 버전부터 꺼 두었습니다.</p>
+          <p class="muted">교전 클립과 <span class="hk">F9</span> 직접 저장은 그대로 남습니다. 사냥 장면도 계속 남기고 싶다면 설정 → 클립 → 사냥/불확실 클립에서 다시 켤 수 있고, 다시 켠 뒤에는 앱이 끄지 않습니다.</p>
+          <p id="uncertainModalClips" class="muted"></p>
+        </div>
+        <div class="confirm-actions">
+          <button id="uncertainKeep" class="btn"></button>
+          <button id="uncertainDelete" class="btn danger-fill" title="휴지통에 남지 않아 되돌릴 수 없습니다. ★ 보관 · 판정 남긴 클립은 남깁니다">영구 삭제</button>
+        </div>
+      </div>
+    </div>
     <!-- 새 버전 팝업 (앱을 켠 동안 버전마다 한 번. 닫아도 위쪽 배너는 남는다) -->
     <div id="updateModal" class="modal confirm" hidden>
       <div class="modal-box confirm-box" role="dialog" aria-labelledby="updateModalTitle">

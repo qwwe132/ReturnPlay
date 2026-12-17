@@ -1534,6 +1534,7 @@ function renderSettings(): void {
   renderBarHint();
   renderGpuBanner(state.gpuDegraded);
   maybeShowBorderAsk();
+  maybeShowUncertainOff();
   el.setNotifyMatch.checked = s.notifyMatchEnd;
   $('telemetryRow').hidden = !state.telemetry.available;
   $('feedbackRow').hidden = !state.telemetry.feedback;
@@ -3167,6 +3168,45 @@ $('borderMonitor').addEventListener('click', () => answerBorderAsk(true));
 $('borderKeep').addEventListener('click', () => answerBorderAsk(false));
 window.addEventListener('focus', maybeShowBorderAsk);
 document.addEventListener('visibilitychange', maybeShowBorderAsk);
+
+// ---------- 사냥/불확실 클립 저장을 껐다는 안내 (예전 버전에서 켜져 있던 사람에게 한 번, 메인이 uncertainOffNotice 를 켬) ----------
+const uncertainModal = $('uncertainModal');
+/** 지울 수 있는 사냥/불확실 클립 (★ 보관·판정 남긴 클립은 뺀다) */
+const uncertainLeft = () => state.clips.filter((c) => isUncertainClip(c) && !isProtectedClip(c));
+/** 답을 기다리는 중. 다른 창(설정·동의·확인)이 떠 있으면 가리지 않고, 앱 창으로 돌아올 때 띄운다 */
+function maybeShowUncertainOff(): void {
+  if (!state?.settings?.uncertainOffNotice) {
+    uncertainModal.hidden = true;
+    return;
+  }
+  if (!uncertainModal.hidden || document.hidden || document.querySelector('.modal:not([hidden])')) return;
+  const list = uncertainLeft();
+  const bytes = list.reduce((a, c) => a + c.size, 0);
+  $('uncertainModalClips').textContent = list.length
+    ? `이미 저장된 사냥/불확실 클립 ${list.length}개(${sizeText(bytes)})는 이제 목록에 보이지 않고 용량만 차지합니다. 같이 지울까요? 영구 삭제하면 휴지통에 남지 않아 되돌릴 수 없습니다 (★ 보관 · 판정 남긴 클립은 남깁니다).`
+    : '';
+  $('uncertainModalClips').hidden = !list.length;
+  $('uncertainDelete').hidden = !list.length;
+  $('uncertainKeep').textContent = list.length ? '클립은 남겨 두기' : '확인';
+  uncertainModal.hidden = false;
+  $('uncertainKeep').focus();
+}
+function answerUncertainOff(remove: boolean): void {
+  uncertainModal.hidden = true;
+  void guard(async () => {
+    const gone = remove ? uncertainLeft() : [];
+    state = await api.updateSettings({ uncertainOffNotice: false });
+    renderSettings();
+    if (!gone.length) return;
+    if (gone.some((c) => c.id === selectedId)) unloadClip();
+    const r = await api.deleteClipsPermanently(gone.map((c) => c.id));
+    toast({ level: 'success', message: `사냥/불확실 클립 ${r.removed}개를 영구 삭제했습니다 (${sizeText(r.freedBytes)} 확보)` });
+  });
+}
+$('uncertainKeep').addEventListener('click', () => answerUncertainOff(false));
+$('uncertainDelete').addEventListener('click', () => answerUncertainOff(true));
+window.addEventListener('focus', maybeShowUncertainOff);
+document.addEventListener('visibilitychange', maybeShowUncertainOff);
 
 /** 그래픽 가속 꺼짐 안내 배너 */
 let gpuBannerHidden = false;
