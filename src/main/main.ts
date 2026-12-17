@@ -1842,7 +1842,7 @@ app.whenReady().then(() => {
   recorder.on('helper-crashed', (info: { wasActive: boolean; restarting: boolean }) =>
     reportProblem('녹화 프로그램이 예기치 않게 종료됨', { source: 'recorder', extra: { ...info, captureMode: store.settings.captureMode, helperLog: helperLogTail() } }),
   );
-  clips = new ClipManager(store, recorder, DEV);
+  clips = new ClipManager(store, recorder, DEV, () => detector?.liveAt ?? null);
   detector = new Detector(recorder, {
     appRoot: app.getAppPath(),
     dataDir: path.join(app.getPath('userData'), 'detector'),

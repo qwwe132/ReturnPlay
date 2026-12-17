@@ -50,6 +50,8 @@ export class Detector extends EventEmitter {
     return this.status.feeding ? this.captureSize : null;
   }
   private inFlight = false;
+  /** 지금 싸우는 중(내 교전 표시, 또는 팀원 교전 + 적)으로 읽힌 마지막 프레임 시각 (epoch ms). 아직 없으면 null */
+  liveAt: number | null = null;
   /** 보낸 프레임 번호 — 타임아웃 타이머가 자기 프레임만 풀게 */
   private frameSeq = 0;
   private lastSentAt = 0;
@@ -245,6 +247,8 @@ export class Detector extends EventEmitter {
         const now = Date.now();
         this.frameTimes = [...this.frameTimes.filter((t) => now - t < 5000), now];
         this.setStatus({ ...this.status, last: msg.state, fps: Math.round((this.frameTimes.length / 5) * 10) / 10 });
+        // 지금 싸우는 중으로 읽힌 마지막 프레임 시각 — 교전은 끝나고 십여 초 뒤에야 알려지므로, 그 전에 이어지는 싸움을 아는 데 쓴다
+        if (msg.state?.combat || msg.state?.teamTrigger) this.liveAt = typeof msg.t === 'number' ? msg.t : now; // frame_done 의 t 는 보낸 프레임 시각 그대로 (epoch ms)
         break;
       }
       case 'engagement':
