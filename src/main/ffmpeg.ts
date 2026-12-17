@@ -34,7 +34,7 @@ export async function probeDuration(file: string): Promise<number | null> {
  * src의 마지막 seconds초를 재인코딩 없이 잘라 dest(mp4)로 저장.
  * 스트림 복사라 시작점은 직전 키프레임으로 당겨질 수 있다.
  */
-export async function trimTail(src: string, dest: string, seconds: number): Promise<void> {
+export async function trimTail(src: string, dest: string, seconds: number, keepSeconds?: number): Promise<void> {
   const { code, stderr } = await run([
     '-hide_banner',
     '-y',
@@ -42,6 +42,8 @@ export async function trimTail(src: string, dest: string, seconds: number): Prom
     `-${seconds.toFixed(3)}`,
     '-i',
     src,
+    // 늦게 저장한 리플레이: 끝에서 seconds 초 앞부터 keepSeconds 초만 (뒤는 버림)
+    ...(keepSeconds !== undefined ? ['-t', keepSeconds.toFixed(3)] : []),
     '-map',
     '0',
     '-c',
