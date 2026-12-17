@@ -1,5 +1,6 @@
 // 교전 감지 E2E: 가짜 녹화 프로그램(scripts/fake-recorder.mjs) + 실제 앱(Electron) + Python 감지기.
 //   node scripts/e2e-detect.mjs            (먼저 npm run build)
+//   node scripts/e2e-detect.mjs --two-fights   끊긴 싸움이 클립 하나로 합쳐지는지
 // 사용자 설정을 건드리지 않도록 임시 데이터 폴더(CLIP_ASSIST_USER_DATA)에서 실행한다.
 // 단계마다 제한 시간이 있고, 실패하면 어느 단계에서 멈췄는지와 마지막 상태를 출력한다.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
@@ -18,6 +19,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CANVAS = process.argv.includes('--canvas') ? process.argv[process.argv.indexOf('--canvas') + 1] : '1080';
 if (!['1080', '4k'].includes(CANVAS)) throw new Error(`--canvas 1080|4k (받은 값: ${CANVAS})`);
 const IS_4K = CANVAS === '4k';
+// --two-fights: 한 싸움이 10초 틈으로 끊긴 경우 — 교전 두 개가 클립 하나로 합쳐지는지 (앞·뒤 여유 15초, 기본값과 같음)
+// 두 번째 교전은 앞 클립의 끝(교전 끝 + 15초)이 지난 뒤에야 알려지므로, 앱이 저장을 기다려 주지 않으면 클립이 두 개 생긴다
+const TWO_FIGHTS = process.argv.includes('--two-fights');
 const CDP_PORT = 9339;
 const GLOBAL_TIMEOUT_MS = 240_000;
 const POLL_MS = 1000;
@@ -80,9 +84,12 @@ import os; os.makedirs(sys.argv[1], exist_ok=True)
 r = int(sys.argv[2])
 F = lambda **k: T.frame(res=r, **k)
 seq = [F()]*40 + [F(combat=True)]*10 + [F(combat=True, dead=True)]*2 + [F(dead=True)]*20 + [F()]*200
+# --two-fights: 20초 평상시 → 5초 교전 → 10초 틈 → 5초 교전 → 평상시
+if sys.argv[3] == '2': seq = [F()]*40 + [F(combat=True)]*10 + [F()]*20 + [F(combat=True)]*10 + [F()]*200
 for i, f in enumerate(seq): cv2.imwrite(f"{sys.argv[1]}/{i:04d}.png", cv2.cvtColor(f, cv2.COLOR_RGB2BGR))`,
     framesDir,
     '1080', // 어느 캔버스든 감지는 게임 해상도 1920x1080 으로 받는다
+    TWO_FIGHTS ? '2' : '1',
   ],
   { encoding: 'utf8', timeout: 60_000 },
 );
@@ -96,8 +103,10 @@ fs.writeFileSync(
   JSON.stringify({
     settings: {
       autoGame: false, // 게임 감시 없이 바로 녹화 프로그램 시작 (게임 감시는 e2e-auto.mjs)
-      preSeconds: 30,
-      postSeconds: 30,
+      preSeconds: TWO_FIGHTS ? 15 : 30,
+      postSeconds: TWO_FIGHTS ? 15 : 30,
+      // 증거(킬·사망) 없는 교전도 저장하게 — 예전 버전 설정을 한 번 끄는 처리(uncertainOffDone)는 이미 지난 것으로
+      ...(TWO_FIGHTS ? { saveUncertain: true, uncertainOffDone: true } : {}),
       maxClipSeconds: 120,
       hotkey: 'F9',
       outputDir: clipsDir,
@@ -198,6 +207,32 @@ const final = await stage('클립 등록 (트림 + 태그 + 원본 삭제)', 30_
   const c = s.clips.find((x) => x.engagements?.length && x.sourceDeleted);
   return c ? path.basename(c.file) : null;
 });
+
+if (TWO_FIGHTS) {
+  // 따로 저장되는 두 번째 클립이 뒤늦게 생기지 않는지 조금 더 지켜본다 (예전 동작이면 첫 클립 15초쯤 뒤에 생김)
+  await new Promise((r) => setTimeout(r, 25_000));
+  const s = await poll();
+  const fights = (s.clips ?? []).filter((x) => x.engagements?.length);
+  const saves = rec.events().filter((x) => x.ev === 'replay_saved_event').length;
+  const problems = [];
+  if (fights.length !== 1) problems.push(`교전 클립 ${fights.length}개 (기대 1개)`);
+  if (s.pending?.length) problems.push(`아직 대기 중인 클립 ${s.pending.length}개`);
+  if (saves !== 1) problems.push(`리플레이 저장 ${saves}번 (기대 1번)`);
+  const c = fights[0];
+  const es = [...(c?.engagements ?? [])].sort((a, b) => a.start - b.start);
+  if (es.length !== 2) problems.push(`클립 안 교전 ${es.length}개 (기대 2개)`);
+  else {
+    const gap = (es[1].start - es[0].end) / 1000;
+    if (gap < 6 || gap > 13) problems.push(`교전 사이 틈 ${gap}s (기대 약 10s)`);
+    // 앞 15 + 첫 교전 시작~둘째 교전 끝 + 뒤 15 (시작은 키프레임으로 최대 2초 당겨짐)
+    const expect = 15 + (es[1].end - es[0].start) / 1000 + 15;
+    if (c.duration < expect - 2 || c.duration > expect + 4) problems.push(`클립 길이 ${c.duration}s (기대 약 ${expect}s — 기다린 만큼 뒤가 늘어지면 안 됨)`);
+    if (c.markers.filter((x) => x.kind === 'engagement').length !== 2) problems.push('교전 마커가 2개가 아님');
+    if (problems.length) finish(false, problems.join('; '));
+    finish(true, `통과${PACKAGED ? ' [설치본]' : ''} (끊긴 싸움) — 교전 2개(틈 ${gap.toFixed(1)}s)가 클립 1개, 길이 ${c.duration.toFixed(1)}s (기대 약 ${expect.toFixed(1)}s), 저장 1번`);
+  }
+  finish(false, problems.join('; '));
+}
 
 // ---------- 결과 검증 ----------
 const clip = final.clips.find((x) => x.engagements?.length);
