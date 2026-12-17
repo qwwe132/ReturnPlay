@@ -1759,7 +1759,7 @@ function sanitizeBarColors(v: unknown): Settings['barCustomColors'] {
 }
 
 /** 화면(설정 창)이 바꿀 수 있는 켜고 끄는 설정. 여기와 아래 sanitize 에 없는 키는 받지 않는다 */
-const BOOL_SETTINGS = ['recorderAdmin', 'recordGame', 'recordOther', 'recordMic', 'micMono', 'autoStartBuffer', 'detectEnabled', 'saveUncertain', 'saveSpectate', 'savePractice', 'launchAtLogin', 'autoGame', 'checkUpdates', 'notifyMatchEnd', 'barHintDismissed', 'autoSkipWindow', 'borderAskDone'] as const;
+const BOOL_SETTINGS = ['recorderAdmin', 'recordGame', 'recordOther', 'recordMic', 'micMono', 'autoStartBuffer', 'detectEnabled', 'saveUncertain', 'saveSpectate', 'savePractice', 'launchAtLogin', 'autoGame', 'checkUpdates', 'notifyMatchEnd', 'barHintDismissed', 'autoSkipWindow', 'borderAskDone', 'uncertainOffNotice'] as const;
 /** 개발용 설정 — 개발판에서만 받는다 (pythonPath 는 그 경로의 프로그램을 실행한다) */
 const DEV_BOOL_SETTINGS = ['keepSourceReplay', 'detectLog', 'stopBufferOnGameExit'] as const;
 
@@ -1814,6 +1814,12 @@ app.whenReady().then(() => {
   watchGpu();
   store = new Store();
   store.onSaveState = onStoreSaveState;
+  // 사냥/불확실 클립 저장은 감지 개선용인데 판정을 받아 볼 길이 없어 일반 사용에는 용량만 쓴다 —
+  // 예전 버전에서 켜져 있던 사람은 한 번 꺼 준다 (그 뒤에 설정에서 다시 켜면 그대로 둔다)
+  // 켜져 있던 사람에게는 화면이 왜 껐는지 알리고 이미 있는 사냥/불확실 클립을 지울지 묻는다 (uncertainOffNotice, 답하면 화면이 끔)
+  if (!store.settings.uncertainOffDone) {
+    store.updateSettings({ saveUncertain: false, uncertainOffDone: true, ...(store.settings.saveUncertain ? { uncertainOffNotice: true } : {}) });
+  }
   // 동의 여부를 이제 알 수 있으므로, 지난 실행이 남긴 세션(강제 종료·Windows 종료)을 보냄
   sendPreviousSession();
   // 원본 리플레이 유지는 개발용(화면에서 숨김) — 설치본에서 켜져 있으면 보이지 않는 곳에 원본이 쌓이므로 끈다
@@ -1836,7 +1842,7 @@ app.whenReady().then(() => {
   recorder.on('helper-crashed', (info: { wasActive: boolean; restarting: boolean }) =>
     reportProblem('녹화 프로그램이 예기치 않게 종료됨', { source: 'recorder', extra: { ...info, captureMode: store.settings.captureMode, helperLog: helperLogTail() } }),
   );
-  clips = new ClipManager(store, recorder, DEV);
+  clips = new ClipManager(store, recorder, DEV, () => detector?.liveAt ?? null);
   detector = new Detector(recorder, {
     appRoot: app.getAppPath(),
     dataDir: path.join(app.getPath('userData'), 'detector'),

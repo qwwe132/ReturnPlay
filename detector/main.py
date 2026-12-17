@@ -234,6 +234,8 @@ class Sidecar:
                 "tk": sample.tk,
                 "deadTeammates": list(sample.dead_teammates) if sample.dead_teammates is not None else None,
                 "teamCombat": sample.team_combat,
+                # 내 배지는 꺼져 있지만 팀원이 싸우고 적이 보임 (앱이 '싸움이 이어지는 중'을 아는 데 쓴다 — clipManager 의 저장 미루기)
+                "teamTrigger": sample.team_trigger,
             },
         })
         # 새 묶음·새 표본이 생겼으면 30초마다, 개수만 늘었으면 가끔만 저장 (끝낼 때·flush 때는 늘 저장)

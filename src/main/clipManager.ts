@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Clip, EngagementTag, MarkerKind, Notice, PendingCapture } from '../shared/types';
 import type { BuiltinRecorder } from './builtinRecorder';
 import type { Store } from './store';
-import { engagementClipStart, saveDelayMs } from './clipWindow';
+import { engagementClipStart, engagementSaveTime, saveDelayMs, shouldHoldSave } from './clipWindow';
 import { deleteFileWithRetry } from './deleteWithRetry';
 import { probeDuration, trimTail } from './ffmpeg';
 
@@ -20,12 +20,17 @@ interface Pending {
   id: string;
   /** 원하는 클립 시작 시각 (epoch ms) */
   windowStart: number;
-  /** 저장 시각 = 원하는 클립 끝 (epoch ms) */
+  /** 원하는 클립 끝 (epoch ms). F9 클립은 이때 저장하고, 교전 클립은 이어지는 교전을 기다렸다가 저장한다 (saveTime) */
   saveAt: number;
   markers: PendingMarker[];
   engagements: EngagementTag[];
   timer?: NodeJS.Timeout;
 }
+
+/** 저장을 미루는 동안 다시 확인하는 간격 */
+const HOLD_RECHECK_MS = 1000;
+/** 늦게 저장한 시간이 이보다 짧으면 뒤를 자르지 않는다 (타이머 오차·저장 줄 대기) */
+const MIN_CUT_SEC = 2;
 
 /**
  * 마커(F9)·감지된 교전 → 대기 → 리플레이 저장 → 트림 → 클립 등록.
@@ -33,6 +38,11 @@ interface Pending {
  * 리플레이 버퍼는 "저장 시점 직전 N초"를 담고 있으므로,
  * 구간 [A, B] 를 얻으려면 B 시점에 저장하고 결과 파일의 끝에서 (B-A)초를 잘라내면 된다.
  * 겹치는 요청은 최대 클립 길이 안에서 한 클립으로 합친다.
+ *
+ * 교전 클립은 클립 끝에서 앞 여유만큼 더 기다렸다가 저장한다: 감지기는 교전이 끝나고 십여 초 뒤에야 교전을 알리므로,
+ * 바로 저장하면 곧 이어진 교전(한 싸움의 다음 토막)이 겹치는데도 따로 저장된다 (2026-12-16 마지막 판).
+ * 기다리는 동안 싸우는 프레임이 보이면 그 교전이 알려질 때까지 더 기다린다 (clipWindow.shouldHoldSave).
+ * 늦게 저장한 만큼은 잘라 내므로, 합쳐지지 않은 클립의 내용은 예전과 같다.
  *
  * 이벤트: 'pending' (PendingCapture[]), 'clip' (Clip), 'notice' (Notice)
  */
@@ -51,6 +61,8 @@ export class ClipManager extends EventEmitter {
     private readonly recorder: BuiltinRecorder,
     /** 개발판: 알림에 PvP 점수·감지 신호까지 보여 준다 (설치본은 간단히) */
     private readonly dev = false,
+    /** 감지기가 '지금 싸우는 중'으로 읽은 마지막 프레임 시각 (Detector.liveAt) */
+    private readonly liveAt: () => number | null = () => null,
   ) {
     super();
   }
@@ -59,7 +71,7 @@ export class ClipManager extends EventEmitter {
     return this.pending.map((p) => ({
       id: p.id,
       markers: p.markers.map((m) => m.at),
-      saveAt: p.saveAt,
+      saveAt: this.saveTime(p),
       engagements: p.engagements.length,
     }));
   }
@@ -87,7 +99,7 @@ export class ClipManager extends EventEmitter {
       return;
     }
     if (!this.ready()) return;
-    const saveIn = Math.max(0, Math.round((tag.end + postSeconds * 1000 - Date.now()) / 1000));
+    const saveIn = Math.max(0, Math.round((tag.end + (postSeconds + preSeconds) * 1000 - Date.now()) / 1000));
     this.request(
       engagementClipStart(tag, preSeconds),
       tag.end + postSeconds * 1000,
@@ -110,7 +122,10 @@ export class ClipManager extends EventEmitter {
     const maxMs = this.store.settings.maxClipSeconds * 1000;
     const last = this.pending[this.pending.length - 1];
     let merged: Pending | null = null;
-    if (last && from <= last.saveAt && Math.max(to, last.saveAt) - Math.min(from, last.windowStart) <= maxMs) {
+    const fits = !!last && from <= last.saveAt && Math.max(to, last.saveAt) - Math.min(from, last.windowStart) <= maxMs;
+    // 이어지는 교전을 기다리던 클립인데 이번 것과는 못 합친다(멀거나 너무 길어짐) → 더 기다릴 것 없이 저장
+    if (last && !fits && Date.now() >= last.saveAt) void this.finalize(last);
+    if (last && fits) {
       last.windowStart = Math.min(from, last.windowStart);
       last.saveAt = Math.max(to, last.saveAt);
       last.markers.push(marker);
@@ -176,9 +191,31 @@ export class ClipManager extends EventEmitter {
     this.pending = [];
   }
 
+  /** 저장할 시각: 교전 클립은 클립 끝 + 앞 여유 (그 안에 시작한 다음 교전은 이 클립과 겹친다). F9 클립은 클립 끝 */
+  private saveTime(p: Pending): number {
+    if (!p.engagements.length) return p.saveAt;
+    const { preSeconds, maxClipSeconds } = this.store.settings;
+    return engagementSaveTime(p.windowStart, p.saveAt, preSeconds, maxClipSeconds * 1000);
+  }
+
   private schedule(p: Pending): void {
     clearTimeout(p.timer);
-    p.timer = setTimeout(() => void this.finalize(p), Math.max(0, p.saveAt - Date.now()));
+    p.timer = setTimeout(() => this.due(p), Math.max(0, this.saveTime(p) - Date.now()));
+  }
+
+  /** 저장할 시각이 됨: 싸움이 이어지는 중이면 그 교전이 알려질 때까지 더 기다린다 */
+  private due(p: Pending): void {
+    const hold =
+      p.engagements.length > 0 &&
+      shouldHoldSave({
+        now: Date.now(),
+        windowStart: p.windowStart,
+        lastEngagementEnd: Math.max(...p.engagements.map((e) => e.end)),
+        liveAt: this.liveAt(),
+        maxClipMs: this.store.settings.maxClipSeconds * 1000,
+      });
+    if (hold) p.timer = setTimeout(() => this.due(p), HOLD_RECHECK_MS);
+    else void this.finalize(p);
   }
 
   private finalize(p: Pending): Promise<void> {
@@ -199,6 +236,9 @@ export class ClipManager extends EventEmitter {
     try {
       const { src, at: saveCalledAt } = await this.saveReplay();
       const wantLen = (saveCalledAt - p.windowStart) / 1000;
+      // 이어지는 교전을 기다리느라 늦게 저장했으면 원하는 클립 끝 뒤는 잘라 낸다 (판 끝 등으로 일찍 저장하면 지금까지 분량)
+      const extraSec = Math.max(0, (saveCalledAt - p.saveAt) / 1000);
+      const endAt = extraSec >= MIN_CUT_SEC ? p.saveAt : saveCalledAt;
       const srcDuration = await probeDuration(src).catch(() => null);
 
       let filePath = src;
@@ -209,7 +249,7 @@ export class ClipManager extends EventEmitter {
         const prefix = p.engagements.length ? 'fight' : 'clip';
         const dest = uniquePath(path.join(outputDir, `${prefix}_${stamp(new Date(firstAt))}.mp4`));
         const len = srcDuration ? Math.min(wantLen, srcDuration) : wantLen;
-        await trimTail(src, dest, len);
+        await trimTail(src, dest, len, endAt < saveCalledAt ? Math.max(1, len - extraSec) : undefined);
         filePath = dest;
         duration = (await probeDuration(dest).catch(() => null)) ?? len;
         trimmed = true;
@@ -218,14 +258,16 @@ export class ClipManager extends EventEmitter {
         this.notice('error', `트림 실패, 원본 리플레이를 사용합니다: ${(e as Error).message}`);
       }
 
-      // 파일 끝 = 저장 호출 시각 으로 보고 역산
-      const startAt = saveCalledAt - duration * 1000;
+      // 파일 끝 = 저장 호출 시각(늦게 저장해 뒤를 잘랐으면 원하는 클립 끝) 으로 보고 역산.
+      // 트림에 실패해 원본을 그대로 쓰면 파일 끝은 저장 호출 시각이다
+      const fileEnd = trimmed ? endAt : saveCalledAt;
+      const startAt = fileEnd - duration * 1000;
       const clip: Clip = {
         id: randomUUID(),
         filePath,
         sourcePath: src,
         startAt,
-        endAt: saveCalledAt,
+        endAt: fileEnd,
         duration,
         trimmed,
         soundTracks: 'mix-game-other-mic',
