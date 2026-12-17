@@ -118,6 +118,33 @@ class ClockStillTest(unittest.TestCase):
         self.assertNotIn(False, states)
         self.assertEqual(states[-1], True)
 
+    @staticmethod
+    def clock_crop(text):
+        crop = np.zeros((22, 76, 3), np.uint8)
+        if text:
+            cv2.putText(crop, text, (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+        return crop
+
+    def test_same_clock_after_hidden_gap_is_lobby(self):
+        """대기로비에서 설정 창을 열면 시계가 안 읽힌다: 3.5초 보임 → 11.5초 안 보임 → 다시 같은 00:00 이면
+        처음 보인 때부터 멈춰 있던 것 (2026-12-16 19:29 클립)"""
+        from hud_signals import ClockStill
+        cs = ClockStill()
+        seq = ["00:00"] * 7 + [None] * 23 + ["00:00"] * 6
+        states = [cs.update(1000 + i * 0.5, self.clock_crop(c)) for i, c in enumerate(seq)]
+        self.assertEqual(states[:30], [None] * 30)
+        self.assertIs(states[30], True)
+        self.assertEqual(cs.still_since, 1000.0)
+
+    def test_running_clock_after_hidden_gap_is_not_lobby(self):
+        """본게임: 시계가 가려졌다 다시 보이면 숫자가 달라져 있다 → 로비로 보지 않는다"""
+        from hud_signals import ClockStill
+        cs = ClockStill()
+        clock = lambda i: f"02:{59 - i // 2:02d}"  # noqa: E731
+        seq = [clock(i) for i in range(7)] + [None] * 23 + [clock(i) for i in range(30, 36)]
+        states = [cs.update(1000 + i * 0.5, self.clock_crop(c)) for i, c in enumerate(seq)]
+        self.assertNotIn(True, states)
+
 
 class EngineTest(unittest.TestCase):
     def test_blinking_swords_make_one_interval(self):

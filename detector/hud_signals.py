@@ -106,6 +106,9 @@ class ClockStill:
         self.hist: deque[tuple[float, np.ndarray]] = deque()
         # 마지막 update 가 True 였으면, 그 판정에 쓴 '시계가 그대로였던' 구간의 시작 시각
         self.still_since: float | None = None
+        # 지금 모양의 시계가 처음 보인 때 (시각, 글자). 사이에 시계가 안 보인 시간이 끼어도 이어진다 — 대기로비에서 설정 창을
+        # 열면 화면이 어두워져 시계가 안 읽히고, 창을 닫은 몇 초만으로는 still_sec 를 못 채운다 (2026-12-16 19:29 클립)
+        self.run: tuple[float, np.ndarray] | None = None
 
     def update(self, t: float, crop: np.ndarray | None) -> bool | None:
         """True = 로비(시계 멈춤), False = 본게임(시계 움직임), None = 아직 모름/시계 안 보임.
@@ -123,18 +126,25 @@ class ClockStill:
         self.hist.append((t, m))
         while self.hist and self.hist[0][0] < t - self.still_sec:
             self.hist.popleft()
-        if len(self.hist) < 2:
-            return None
+        if self.run is None or int((m ^ self.run[1]).sum()) > CLOCK_STILL_MAX_PIXELS:
+            self.run = (t, m)
         if any(int((m ^ h).sum()) > CLOCK_STILL_MAX_PIXELS for _, h in self.hist):
             return False
-        if t - self.hist[0][0] < self.still_sec - 1.0:
-            return None
-        self.still_since = self.hist[0][0]
-        return True
+        if len(self.hist) >= 2 and t - self.hist[0][0] >= self.still_sec - 1.0:
+            self.still_since = self.hist[0][0]
+            return True
+        # 최근 기록만으로는 모자라도, 안 보이던 시간을 사이에 두고 같은 시계가 다시 보였으면 그동안 멈춰 있던 것
+        # (본게임 시계는 1초마다 바뀌어 몇 초 뒤에 같은 모양으로 다시 보일 수 없다)
+        if t - self.run[0] >= self.still_sec - 1.0:
+            self.still_since = self.run[0]
+            return True
+        return None
 
     def shift(self, d: float) -> None:
         """가진 시각을 d 만큼 옮긴다 (시각이 뒤로 갔을 때 — engine._keep_time_forward)."""
         self.hist = deque((t + d, m) for t, m in self.hist)
+        if self.run is not None:
+            self.run = (self.run[0] + d, self.run[1])
         if self.still_since is not None:
             self.still_since += d
 
