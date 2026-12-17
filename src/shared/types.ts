@@ -61,6 +61,10 @@ export interface Settings {
   borderAskAt?: number;
   /** 노란 테두리 알림창에 답함 — 다시 안 띄움 */
   borderAskDone?: boolean;
+  /** 예전 버전에서 켜져 있던 사냥/불확실 클립 저장을 한 번 꺼 줌 (메인만 정함). 그 뒤에 설정에서 다시 켠 것은 건드리지 않는다 */
+  uncertainOffDone?: boolean;
+  /** 위에서 꺼 준 사람에게 왜 껐는지 알리고 이미 있는 사냥/불확실 클립을 지울지 물어야 함 (메인이 켜고, 화면이 답을 받은 뒤 끔) */
+  uncertainOffNotice?: boolean;
   /** 내장 녹화 프로그램을 관리자 권한으로 실행 (관리자 권한으로 도는 게임을 캡처하려면 필요, 작업 스케줄러 사용).
    *  기본 끔 — 게임이 관리자 권한이라 녹화가 안 되면 앱이 안내한다 */
   recorderAdmin: boolean;
