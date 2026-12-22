@@ -791,9 +791,9 @@ bool Recorder::build_sources(std::string &err)
 	// 트랙(믹서 비트): 1=켠 소리 합본, 2=게임, 3=게임 외 소리, 4=마이크. 꺼진 소리는 소스를 만들지 않아 합본에도 없다
 	if (cfg_.game_audio) {
 		obs_data_t *s = obs_data_create();
-		obs_data_set_string(s, "window", window_string(find_window_by_exe(cfg_.game_exe), cfg_.game_exe).c_str());
-		obs_data_set_int(s, "priority", kPriorityExe);
-		add_audio(0, "wasapi_process_output_capture", s, (1 << 0) | (1 << 1), 1);
+		// OBS 의 wasapi_process_output_capture 가 아니라 우리 소스 — 장치 샘플레이트로 받아야 안 끊긴다 (exclude_audio.cpp)
+		obs_data_set_string(s, "include_exe", cfg_.game_exe.c_str());
+		add_audio(0, kGameAudioSourceId, s, (1 << 0) | (1 << 1), 1);
 		obs_data_release(s);
 	}
 	if (cfg_.other_audio) {
