@@ -561,6 +561,37 @@ function stepFrame(dir: 1 | -1, single = false): void {
   v.currentTime = Math.max(0, Math.min((idx + 0.5) * frameSec, (v.duration || 0) - 0.001));
 }
 
+/** 킬·어시 숫자가 오른 순간. 이 기록을 남기기 전에 저장한 클립에는 없다 */
+interface KillMark {
+  at: number;
+  kind: 'kill' | 'assist';
+  clip: ClipView;
+}
+/** 순간 앞 몇 초부터 보여 줄지 */
+const KILL_LEAD_SEC = 3;
+function killMarks(m: Match): KillMark[] {
+  const out: KillMark[] = [];
+  for (const e of shownEngs(m)) {
+    // 순간이 든 클립을 찾는다 (교전이 걸친 클립이 여럿일 수 있음). 없으면 교전의 클립
+    const clipAt = (at: number) => m.clips.find((c) => !c.missing && at >= c.startAt && at <= c.endAt) ?? e.clip;
+    for (const at of e.tag.killTimes ?? []) out.push({ at, kind: 'kill', clip: clipAt(at) });
+    for (const at of e.tag.assistTimes ?? []) out.push({ at, kind: 'assist', clip: clipAt(at) });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+const killSeek = (k: KillMark) => Math.min(Math.max(0, (k.at - k.clip.startAt) / 1000 - KILL_LEAD_SEC), Math.max(0, k.clip.duration - 1));
+/** 다음(+1)/이전(-1) 킬 순간의 몇 초 앞으로 */
+function stepKill(dir: 1 | -1): void {
+  const m = currentMatch();
+  if (!m) return;
+  const kills = killMarks(m).filter((k) => k.kind === 'kill');
+  if (!kills.length) return void toast({ level: 'info', message: '이 판에는 기록된 킬 순간이 없습니다 (이 버전부터 저장한 클립에만 남습니다)' });
+  const t = nowAt();
+  const lead = KILL_LEAD_SEC * 1000;
+  const target = dir > 0 ? kills.find((k) => t === null || k.at - lead > t + 500) : [...kills].reverse().find((k) => t !== null && k.at - lead < t - 1500);
+  if (target) loadClip(target.clip, killSeek(target));
+}
+
 function stepEng(dir: 1 | -1): void {
   const m = currentMatch();
   const t = nowAt();
@@ -652,6 +683,7 @@ function renderKept(force = false): void {
   keptDrawn = sig;
   const body = $('keptBody');
   $('keptInfo').textContent = list.length ? `★ 보관한 클립 ${list.length}개 · 누르면 그 판에서 재생됩니다` : '';
+  $('keptEdit').hidden = !list.some((x) => !x.c.missing);
   if (!list.length) {
     const empty = h('div', 'kept-empty');
     empty.append(h('b', undefined, '아직 ★ 보관한 클립이 없습니다'), h('div', undefined, '영상 화면에서 남기고 싶은 클립에 ★ 를 누르면 여기에 모입니다.'));
@@ -945,6 +977,17 @@ function renderTimeline(): void {
     b.addEventListener('click', () => playEng(e));
     items.push({ at: (e.tag.start + e.tag.end) / 2, el: b });
   }
+  // 킬(빨강)·어시(주황) 순간은 클립 막대 위에 점으로
+  for (const k of killMarks(m)) {
+    const b = h('button', `tl-kill${k.kind === 'assist' ? ' assist' : ''}`);
+    b.style.left = `${x(k.at)}%`;
+    b.title = `${k.kind === 'kill' ? '킬' : '어시'} ${fmtClock(k.at)} — 누르면 ${KILL_LEAD_SEC}초 앞부터 재생`;
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      loadClip(k.clip, killSeek(k));
+    });
+    el.tlSpans.appendChild(b);
+  }
   for (const k of m.marks) {
     const b = h('button', 'tl-icon mark');
     b.append(icon('diamond'));
@@ -1124,6 +1167,11 @@ $('btnEdit').addEventListener('click', () => {
 $('btnEditPick').addEventListener('click', () => {
   const m = currentMatch();
   if (m) pickForEdit(m);
+});
+// ★ 모아 보기에서 편집: 보관한 클립만 보이는 고르기 화면으로 (미리 골라 두지는 않는다)
+$('keptEdit').addEventListener('click', () => {
+  if (editView.busy) return void openEdit([]);
+  picker.open({ keys: [], checked: [], keptOnly: true, confirmText: '편집하기', done: (list) => openEdit(list), cancel: () => setView('kept') });
 });
 
 // ---------- 사냥/불확실 골라서 삭제 ----------
@@ -1794,11 +1842,36 @@ document.addEventListener('click', () => {
   if (!el.speedPop.hidden) setSpeedPop(false);
 });
 // 새 클립을 불러오면 브라우저가 배속을 기본값으로 되돌리므로 다시 맞춘다. 영상 자체 메뉴로 바꾼 것도 따라간다
-el.video.addEventListener('loadedmetadata', () => (el.video.playbackRate = speed));
+el.video.addEventListener('loadedmetadata', () => (el.video.playbackRate = boosting ? boostRate() : speed));
 el.video.addEventListener('ratechange', () => {
+  if (boosting) return; // 꾹 눌러 잠깐 빠르게 한 것은 기억하지 않는다
   if (el.video.readyState > 0 && Math.abs(el.video.playbackRate - speed) > 0.001) setSpeed(el.video.playbackRate);
 });
 setSpeed(Number(localStorage.getItem('playbackSpeed')) || 1);
+
+// ---------- 꾹 누르는 동안만 빠르게 (Space 나 영상을 길게 누름) ----------
+/** 이보다 짧게 누르면 평소대로 재생/일시정지 */
+const HOLD_MS = 300;
+let boosting = false;
+let boostWasPaused = false;
+/** 2배속. 이미 2배속 이상으로 보고 있으면 3배속 */
+const boostRate = () => (speed >= 2 ? 3 : 2);
+function startBoost(): void {
+  if (boosting || view !== 'player' || !selectedClip() || el.video.error) return;
+  boosting = true;
+  boostWasPaused = el.video.paused;
+  el.video.playbackRate = boostRate();
+  $('boostBadge').textContent = `${fmtSpeed(boostRate())} 빠르게 보는 중`;
+  $('boostBadge').hidden = false;
+  if (el.video.paused) void el.video.play().catch(() => endBoost());
+}
+function endBoost(): void {
+  if (!boosting) return;
+  boosting = false;
+  $('boostBadge').hidden = true;
+  el.video.playbackRate = speed;
+  if (boostWasPaused) el.video.pause(); // 멈춰 둔 채로 눌렀으면 놓았을 때 다시 멈춤
+}
 
 // ---------- 영상 위 조작 (크롬 기본 컨트롤 대신) ----------
 /** 재생 막대 위치(0~1) → 영상 시간 */
@@ -1819,6 +1892,17 @@ function renderVcMarks(): void {
     bar.style.left = `${a * 100}%`;
     bar.style.width = `${(b - a) * 100}%`;
     el.vcEngs.appendChild(bar);
+  }
+  for (const e of c.engagements ?? []) {
+    for (const [kind, list] of [['kill', e.killTimes], ['assist', e.assistTimes]] as const) {
+      for (const at of list ?? []) {
+        const off = (at - c.startAt) / 1000;
+        if (off < 0 || off > d) continue;
+        const dot = h('div', kind);
+        dot.style.left = `${(off / d) * 100}%`;
+        el.vcMarks.appendChild(dot);
+      }
+    }
   }
   // 노란 표시는 직접 찍은 마커(F9)만 — 자동 교전 마커는 위 교전 구간과 겹친다
   for (const k of c.markers) {
@@ -1887,7 +1971,30 @@ el.vcSeek.addEventListener('pointerleave', () => (el.vcHover.hidden = true));
 
 // 영상을 누르면 재생/일시정지, 두 번 누르면 전체 화면
 let clickTimer = 0;
+let pressTimer = 0;
+/** 길게 눌러 빠르게 본 뒤 손을 뗄 때 따라오는 click 은 재생/일시정지로 치지 않는다 */
+let pressBoosted = false;
+el.video.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !selectedClip()) return;
+  pressBoosted = false;
+  clearTimeout(pressTimer);
+  pressTimer = window.setTimeout(() => {
+    startBoost();
+    pressBoosted = boosting;
+  }, HOLD_MS);
+});
+const endPress = () => {
+  clearTimeout(pressTimer);
+  if (pressBoosted) endBoost();
+};
+el.video.addEventListener('pointerup', endPress);
+el.video.addEventListener('pointercancel', endPress);
+el.video.addEventListener('pointerleave', endPress);
 el.video.addEventListener('click', () => {
+  if (pressBoosted) {
+    pressBoosted = false;
+    return;
+  }
   if (!selectedClip()) return;
   clearTimeout(clickTimer);
   clickTimer = window.setTimeout(() => togglePlay(), 200);
@@ -2884,7 +2991,25 @@ document.addEventListener('keydown', (e) => {
   e.stopPropagation();
 }, true); // 캡처 단계: 영상 컨트롤의 기본 단축키보다 먼저
 
-// 앱 창에 포커스가 있을 때: Space = 재생/일시정지, ←/→ = 5초, ,/. = 1프레임, Alt+←/→ = 이전/다음 교전, Esc = 설정 닫기
+let spaceDown = false;
+let spaceTimer = 0;
+document.addEventListener('keyup', (e) => {
+  if (e.code !== 'Space' || !spaceDown) return;
+  e.preventDefault();
+  spaceDown = false;
+  clearTimeout(spaceTimer);
+  if (boosting) endBoost();
+  else if (view === 'player' && selectedClip() && !document.querySelector('.modal:not([hidden])')) togglePlay();
+}, true);
+// 누른 채로 다른 창으로 넘어가면 keyup 이 오지 않는다
+window.addEventListener('blur', () => {
+  spaceDown = false;
+  clearTimeout(spaceTimer);
+  clearTimeout(pressTimer);
+  endBoost();
+});
+
+// 앱 창에 포커스가 있을 때: Space = 재생/일시정지(길게 누르면 빠르게), ←/→ = 5초, ,/. = 1프레임, Alt+←/→ = 이전/다음 교전, Esc = 설정 닫기
 // 캡처 단계: 영상에 포커스가 있을 때 브라우저 기본 화살표 동작과 겹치지 않게
 document.addEventListener('keydown', (e) => {
   if (e.target === el.setHotkey) return; // 단축키 칸은 누른 키를 직접 받는다 (Esc 로 설정 창이 닫히지 않게)
@@ -2905,8 +3030,11 @@ document.addEventListener('keydown', (e) => {
   }
   if (view !== 'player') return;
   if (e.code === 'Space' && selectedClip()) {
+    // 짧게 누르면 (뗄 때) 재생/일시정지, 길게 누르면 누르는 동안만 빠르게
     e.preventDefault();
-    togglePlay();
+    if (e.repeat || spaceDown) return;
+    spaceDown = true;
+    spaceTimer = window.setTimeout(startBoost, HOLD_MS);
   } else if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
     el.video.muted = !el.video.muted;
@@ -2923,6 +3051,9 @@ document.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey && selectedClip()) {
     e.preventDefault();
     toggleFullscreen();
+  } else if (e.code === 'KeyK' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat) {
+    e.preventDefault();
+    stepKill(e.shiftKey ? -1 : 1);
   } else if (e.code === 'ArrowRight' && e.altKey) {
     e.preventDefault();
     stepEng(1);

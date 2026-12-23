@@ -208,6 +208,11 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(out[0].score, 1.0)
         self.assertIn("kill_delta", out[0].signals)
         self.assertEqual(out[0].extra.get("ka_source"), "shape")
+        # 킬 숫자가 오른 시각이 교전 안에 하나 남는다 (앱이 타임라인에 찍음)
+        times = out[0].extra.get("kill_times")
+        self.assertEqual(len(times), 1)
+        self.assertTrue(out[0].start <= times[0] <= out[0].end + 1.0)
+        self.assertNotIn("assist_times", out[0].extra)
 
     def test_ka_shape_unchanged_scores_nothing(self):
         e = Engine(PROFILE)
@@ -215,6 +220,7 @@ class EngineTest(unittest.TestCase):
         frames += [frame(k=2, a=1) for _ in range(40)]
         out, _ = run(e, frames)
         self.assertEqual((out[0].k_delta, out[0].a_delta, out[0].score), (0, 0, 0.0))
+        self.assertNotIn("kill_times", out[0].extra)
 
     def test_team_fight_is_signal_only(self):
         """팀원 교전 링은 팀원이 사냥할 때도 빨개지므로 신호로만 남기고 점수는 주지 않는다"""

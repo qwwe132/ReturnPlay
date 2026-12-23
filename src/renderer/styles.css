@@ -567,3 +567,14 @@ kbd { font: 11px Consolas, monospace; background: rgba(0,0,0,.25); border: 1px s
 .picker-len { position: absolute; right: 6px; bottom: 6px; z-index: 1; padding: 1px 5px; border-radius: 3px; background: rgba(0, 0, 0, .75); font-size: 11px; font-variant-numeric: tabular-nums; }
 .picker-text { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .picker-text .fight { color: var(--accent); }
+
+/* 꾹 눌러 빠르게 보는 동안의 표시 */
+.boost-badge { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 5px 12px; background: rgba(20,21,24,.82); color: #fff; border-radius: 14px; font-size: 13px; font-weight: 600; pointer-events: none; z-index: 3; }
+/* 켜고 끄는 단추 (★ 보관한 클립만) */
+.btn.toggle.on { border-color: #e8b931; color: #e8b931; background: color-mix(in srgb, #e8b931 14%, var(--panel-2)); }
+/* 킬·어시 순간: 재생 막대 위의 점, 판 타임라인의 세모 */
+.vc-marks > div.kill, .vc-marks > div.assist { top: -8px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(0,0,0,.75); }
+.vc-marks > div.assist { background: #ffb347; }
+.tl-kill { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(0,0,0,.75); cursor: pointer; z-index: 2; }
+.tl-kill.assist { background: #ffb347; }
+.tl-kill:hover { transform: scale(1.35); }
