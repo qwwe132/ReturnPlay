@@ -21,6 +21,8 @@ interface Request {
   /** 처음부터 펼쳐 둘 판 */
   keys: string[];
   checked: string[];
+  /** ★ 보관한 클립만 보는 상태로 열기 */
+  keptOnly?: boolean;
   confirmText: string;
   /** 고른 클립으로 편집 열기. 화면이 넘어가지 않았으면(읽기 실패) 고르기에 머문다 */
   done: (clips: ClipView[]) => Promise<void>;
@@ -51,12 +53,19 @@ export class ClipPicker {
   private req: Request | null = null;
   private keys: string[] = [];
   private checked = new Set<string>();
+  /** ★ 보관한 클립만: 보관한 클립이 있는 모든 판을 펼치고 보관한 클립(과 이미 고른 클립)만 보여 준다 */
+  private keptOnly = false;
   private busy = false;
   private drawn = '';
 
   constructor(private readonly d: Deps) {
     $('pickerGo').addEventListener('click', () => void this.go());
     $('pickerCancel').addEventListener('click', () => this.cancel());
+    $('pickerKept').addEventListener('click', () => {
+      this.keptOnly = !this.keptOnly;
+      this.render();
+      $('pickerBody').scrollTop = 0;
+    });
     const add = $<HTMLSelectElement>('pickerAdd');
     add.addEventListener('change', () => {
       const key = add.value;
@@ -79,6 +88,7 @@ export class ClipPicker {
     this.req = req;
     this.keys = [...req.keys];
     this.checked = new Set(req.checked);
+    this.keptOnly = !!req.keptOnly;
     this.busy = false;
     $('pickerGo').dataset.text = req.confirmText;
     this.d.show();
@@ -112,8 +122,13 @@ export class ClipPicker {
     // 기록 없는 구간은 클립이 지워지면 key 가 바뀔 수 있어, 고른 클립이 든 판도 항상 넣는다
     return this.d
       .groups()
-      .filter((g) => this.keys.includes(g.key) || g.clips.some((c) => this.checked.has(c.id)))
+      .filter((g) => (this.keptOnly ? g.clips.some((c) => this.listed(c)) : this.keys.includes(g.key) || g.clips.some((c) => this.checked.has(c.id))))
       .sort((a, b) => a.startAt - b.startAt);
+  }
+
+  /** 지금 목록에 보이는 클립인지 */
+  private listed(c: ClipView): boolean {
+    return !c.missing && (!this.keptOnly || !!c.kept || this.checked.has(c.id));
   }
 
   private chosen(): ClipView[] {
@@ -121,20 +136,26 @@ export class ClipPicker {
   }
 
   private signature(): string {
-    return JSON.stringify(this.d.groups().map((g) => [g.key, this.d.titleOf(g), g.clips.map((c) => [c.id, !!c.missing, fights(c)])]));
+    return JSON.stringify(this.d.groups().map((g) => [g.key, this.d.titleOf(g), g.clips.map((c) => [c.id, !!c.missing, fights(c), !!c.kept])]));
   }
 
   private render(): void {
     this.drawn = this.signature();
     const shown = this.groups();
-    this.keys = shown.map((g) => g.key);
-    $('pickerBody').replaceChildren(...shown.map((g) => this.section(g)));
+    if (!this.keptOnly) this.keys = shown.map((g) => g.key); // 보관한 클립만 보는 동안은 펼쳐 둔 판을 그대로 기억
+    const body = $('pickerBody');
+    if (this.keptOnly && !shown.length) body.replaceChildren(h('p', 'muted', '★ 보관한 클립이 없습니다. 영상 화면에서 남기고 싶은 클립에 ★ 를 누르면 여기에 나옵니다.'));
+    else body.replaceChildren(...shown.map((g) => this.section(g)));
+    const kept = $<HTMLButtonElement>('pickerKept');
+    kept.hidden = !this.keptOnly && !this.d.groups().some((g) => g.clips.some((c) => c.kept && !c.missing));
+    kept.classList.toggle('on', this.keptOnly);
+    kept.setAttribute('aria-pressed', String(this.keptOnly));
     const rest = this.d
       .groups()
       .filter((g) => !this.keys.includes(g.key) && g.clips.some((c) => !c.missing))
       .sort((a, b) => b.startAt - a.startAt);
     const add = $<HTMLSelectElement>('pickerAdd');
-    add.hidden = !rest.length;
+    add.hidden = this.keptOnly || !rest.length;
     const option = (value: string, text: string) => {
       const o = h('option', undefined, text);
       o.value = value;
@@ -156,7 +177,7 @@ export class ClipPicker {
   }
 
   private section(g: PickGroup): HTMLElement {
-    const clips = g.clips.filter((c) => !c.missing);
+    const clips = g.clips.filter((c) => this.listed(c));
     const box = h('section', 'picker-group');
     box.dataset.key = g.key;
     const head = h('div', 'picker-group-head');

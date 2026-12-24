@@ -432,6 +432,8 @@ function toTag(m: any): EngagementTag {
     countersAvailable: m.counters_available,
     enemySamples: m.extra?.enemy_samples,
     enemyTeams: m.extra?.enemy_teams,
+    ...(Array.isArray(m.extra?.kill_times) ? { killTimes: m.extra.kill_times.map((t: number) => Math.round(t * 1000)) } : {}),
+    ...(Array.isArray(m.extra?.assist_times) ? { assistTimes: m.extra.assist_times.map((t: number) => Math.round(t * 1000)) } : {}),
     ...(typeof m.live_start === 'number' ? { matchStart: Math.round(m.live_start * 1000) } : {}),
   };
 }

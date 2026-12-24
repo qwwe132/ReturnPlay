@@ -536,6 +536,13 @@ class Engine:
             a_delta = sum(1 for t in a_shape if near(t, TAG_TOLERANCE_SEC))
             ka_source = "shape" if k_delta or a_delta else None
         tk_delta = sum(e.delta for e in tk_events if near(e.t, TAG_TOLERANCE_SEC))
+        # 킬·어시 숫자가 오른 시각 (앱이 타임라인에 점으로 찍는다). 위에서 센 것과 같은 범위, 한 번에 2 오르면 두 번
+        if self.ka_templates:
+            kill_times = [e.t for e in k_events if e.delta > 0 and near(e.t, TAG_TOLERANCE_SEC) for _ in range(e.delta)]
+            assist_times = [e.t for e in a_events if e.delta > 0 and near(e.t, TAG_TOLERANCE_SEC) for _ in range(e.delta)]
+        else:
+            kill_times = [t for t in k_shape if near(t, TAG_TOLERANCE_SEC)]
+            assist_times = [t for t in a_shape if near(t, TAG_TOLERANCE_SEC)]
 
         # 사망: 최근 HISTORY_SEC 동안의 초상화 밝기/채도 중앙값 대비 하락 (원본 detect_death)
         face_stats = [
@@ -593,6 +600,10 @@ class Engine:
         extra: dict = {"enemy_samples": len(seen_enemy), "enemy_teams": teams}
         if ka_source:
             extra["ka_source"] = ka_source
+        if kill_times:
+            extra["kill_times"] = [round(t, 2) for t in sorted(kill_times)]
+        if assist_times:
+            extra["assist_times"] = [round(t, 2) for t in sorted(assist_times)]
         return Engagement(
             start=start,
             end=ext_end,

@@ -74,7 +74,11 @@
 
         <!-- ★ 보관한 클립 모아 보기 (왼쪽 별 아이콘) -->
         <section id="keptView" class="kept-view" hidden>
-          <div class="picker-head"><span id="keptInfo"></span></div>
+          <div class="picker-head">
+            <span id="keptInfo"></span>
+            <div class="spacer"></div>
+            <button id="keptEdit" class="btn" title="보관한 클립 중에서 골라 한 영상으로 편집합니다" hidden>보관한 클립으로 편집</button>
+          </div>
           <div id="keptBody" class="picker-body"></div>
         </section>
 
@@ -83,6 +87,7 @@
           <div class="picker-head">
             <span id="pickerInfo"></span>
             <div class="spacer"></div>
+            <button id="pickerKept" class="btn toggle" title="★ 보관한 클립이 있는 모든 판에서 보관한 클립만 모아 보여 줍니다. 다시 누르면 원래 목록으로">★ 보관한 클립만</button>
             <select id="pickerAdd" class="inp" title="다른 판의 클립을 섞어 한 영상으로 만들 수 있습니다"></select>
             <button id="pickerCancel" class="btn" title="고르지 않고 돌아가기 (Esc)">취소</button>
             <button id="pickerGo" class="btn accent"></button>
@@ -200,6 +205,7 @@
         <!-- 가운데: 큰 화면 -->
         <section class="stage">
           <video id="video" preload="metadata"></video>
+          <div id="boostBadge" class="boost-badge" hidden></div>
           <!-- 영상 위 조작 (크롬 기본 컨트롤 대신): 재생 막대에 교전·마커 표시 -->
           <div id="vc" class="vc" hidden>
             <div id="vcSeek" class="vc-seek">
@@ -362,10 +368,11 @@
           </dl>
           <h4>영상 볼 때</h4>
           <dl class="keys-list">
-            <dt><kbd>Space</kbd></dt><dd>재생 / 일시정지</dd>
+            <dt><kbd>Space</kbd></dt><dd>재생 / 일시정지 · 길게 누르면 누르는 동안 2배속 (영상을 길게 눌러도 같음)</dd>
             <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>5초 뒤로 / 앞으로</dd>
             <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>프레임 뒤로 / 앞으로 (Shift 와 함께 누르면 1프레임)</dd>
             <dt><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>이전 / 다음 교전</dd>
+            <dt><kbd>K</kbd></dt><dd>다음 킬 순간으로 (Shift 와 함께 누르면 이전 킬)</dd>
             <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>배속 한 단계 느리게 / 빠르게</dd>
             <dt><kbd>M</kbd></dt><dd>소리 끄기 / 켜기</dd>
             <dt><kbd>F</kbd></dt><dd>전체 화면 (영상 더블클릭도 같음)</dd>
